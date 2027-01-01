@@ -7,9 +7,11 @@ import {
   type FoundMerge,
   type Judged,
   type Kept,
+  type KnownMerges,
   NO_WORDING,
   READ_KEY,
   OWED,
+  DONE,
   type Pressed,
   type Said,
   type Standing,
@@ -23,7 +25,10 @@ import {
   cardUnapprovedOf,
   claimArgv,
   claimedOf,
-  draftUnapprovedOf,
+  draftChangedOf,
+  draftNotCheckedOf,
+  draftUncheckedOf,
+  draftUnmatchedOf,
   notCopiedOf,
   unapprovedOf,
   firstPromptOf,
@@ -40,14 +45,16 @@ import {
   draftOutcomeOf,
   draftable,
   entryFrom,
-  failedKeyOf,
   hasRow,
   idOf,
+  isHeld,
   isReadDue,
   judgeArgv,
   judgedOf,
   keptOf,
+  knownOf,
   labelsOf,
+  mergedAtOf,
   notArmedOf,
   notKeptOf,
   outKey,
@@ -57,9 +64,11 @@ import {
   readerArgv,
   rowIdOf,
   settledOf,
+  sinceOf,
   sweepArgv,
   sweptOf,
   unpinnedOf,
+  unreadKeyOf,
   unreadMergesOf,
   unreadOf,
   unreadPromptOf,
@@ -220,17 +229,19 @@ export async function announcementKept($: EngineInterface, repo: string, pr: num
   return keptUnder($, idOf(repo, pr))
 }
 
-async function everyKept($: EngineInterface): Promise<(Kept & { entry: IsItLiveAnnouncement })[]> {
-  const all: (Kept & { entry: IsItLiveAnnouncement })[] = []
+type KeptEntry = Kept & { entry: IsItLiveAnnouncement }
+
+async function everyKept($: EngineInterface): Promise<KeptEntry[]> {
+  const all: KeptEntry[] = []
   for (const k of await $.store.keys()) {
     if (!k.startsWith(OWED)) continue
     const kept = await keptUnder($, k.slice(OWED.length))
     if (kept.entry) all.push({ ...kept, entry: kept.entry })
   }
-  return all.sort((a, b) => a.entry.at - b.entry.at)
+  return all.sort((a, b) => sinceOf(a.entry) - sinceOf(b.entry))
 }
 
-async function standingNow($: EngineInterface, kept: Kept & { entry: IsItLiveAnnouncement }): Promise<Standing> {
+async function standingNow($: EngineInterface, kept: KeptEntry): Promise<Standing> {
   const out = (await $.store.get(outKey(idOf(kept.entry.repo, kept.entry.pr)))) as { at?: unknown } | null | undefined
   return {
     a: kept.entry,
@@ -285,7 +296,7 @@ export async function noteAnnouncement($: EngineInterface, repo: string, pr: num
   if (before.entry && before.entry.why === undefined) return asked
   // Nor is one written once it is settled: settled is never taken back, here or by any reader.
   if (before.done) return asked
-  await $.store.set(owedKey(idOf(repo, pr)), entryFrom(repo, pr, asked, before.entry?.at ?? at))
+  await $.store.set(owedKey(idOf(repo, pr)), entryFrom(repo, pr, asked, before.entry?.at ?? at, mergedAtOf(read) ?? before.entry?.mergedAt))
   return asked
 }
 
@@ -337,7 +348,7 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
     const { entry, done } = before
     if (done) return []
     if (!entry) return asked?.kind === 'unread' ? [cardUnreadOf({ repo, pr }, asked.why)] : []
-    if (!isOut(state)) return [cardWaitsOf(entry)]
+    if (!isOut(state)) return [before.draft ? cardDraftedOf(entry) : cardWaitsOf(entry)]
     if (!(await standingNow($, { ...before, entry })).isOut) await $.store.set(outKey(idOf(repo, pr)), { at: await $.clock.now() })
     let kept = entry
     let refused: Unapproved | undefined
@@ -363,11 +374,10 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
 type Called = { deny?: unknown; isError?: unknown; text?: unknown; result?: unknown; context?: readonly string[] }
 const answerText = (o: Called): string => (typeof o.text === 'string' ? o.text : typeof o.result === 'string' ? o.result : JSON.stringify(o.result ?? ''))
 
-// One draft against one announcement, by the hooks' one judgement.
-async function judge($: EngineInterface, a: IsItLiveAnnouncement, message: unknown, done: Called): Promise<Judged> {
+async function judge($: EngineInterface, compared: IsItLiveAnnouncement[], message: unknown, done: Called): Promise<Judged> {
   try {
-    const stdin = JSON.stringify({ text: a.text, message, answer: { text: answerText(done), isError: done.isError === true } })
-    return judgedOf(await $.process.run(judgeArgv((await $.env.get('HOME')) ?? ''), { stdin, timeoutMs: 20_000 }))
+    const stdin = JSON.stringify({ texts: compared.map(a => a.text), message, answer: { text: answerText(done), isError: done.isError === true } })
+    return judgedOf(await $.process.run(judgeArgv((await $.env.get('HOME')) ?? ''), { stdin, timeoutMs: 20_000 }), compared.length)
   } catch (err) {
     return { state: 'unjudged', why: `the judgement could not be run: ${msg(err)}` }
   }
@@ -389,40 +399,46 @@ async function keepChecked($: EngineInterface, a: IsItLiveAnnouncement): Promise
   return checked
 }
 
+const comparedWith = (kept: KeptEntry[], channel: string): { undrafted: KeptEntry[]; all: KeptEntry[] } => {
+  const there = kept.filter(k => k.entry.channel === channel && k.entry.text.trim() !== '')
+  const undrafted = there.filter(k => !k.done && !k.draft)
+  return { undrafted, all: [...undrafted, ...there.filter(k => !k.done && k.draft), ...there.filter(k => k.done?.how === 'sent' && !k.draft)] }
+}
+
 export async function announcementDrafted<T extends Called>($: EngineInterface, call: { channel: string; message: unknown }, done: T): Promise<T> {
   if (done.deny !== undefined) return done
+  const tell = (toast: string, context: string): T => {
+    $.ui.toast(toast)
+    return { ...done, context: [...(done.context ?? []), context] }
+  }
+  let savedAs: IsItLiveAnnouncement | undefined
   try {
     const answeredAt = await $.clock.now()
-    const inChannel = (await everyKept($)).filter(k => k.entry.channel === call.channel && k.entry.text.trim() !== '')
-    const candidates = inChannel.filter(k => !k.done || (k.done.how === 'sent' && !k.draft))
-    if (!candidates.length) return done
-    const said: { context: string; toast: string }[] = []
-    const unsaved: { context: string; toast: string }[] = []
-    let isSaved = false
-    for (const k of candidates) {
-      const j = await judge($, k.entry, call.message, done)
-      const saved = !isSaved && j.state === 'saved' ? j : undefined
-      if (k.done && !saved) continue
-      const c = await claimed($, k.entry)
-      const a = c.state === 'approved' ? await keepChecked($, k.entry) : await keepUnapproved($, k.entry, c)
-      const wasKnown = k.draft !== undefined || k.entry.why !== undefined
-      if (saved) {
-        isSaved = true
-        await keepDraft($, a, answeredAt, saved.draftId)
-      } else if (wasKnown) continue
-      const row = await pinIfDue($, a)
-      if (c.state !== 'approved') said.push(draftUnapprovedOf(a, c))
-      else if (saved) said.push(draftOutcomeOf(a, saved, NEVER, row))
-      else unsaved.push(draftOutcomeOf(a, j, NEVER, row))
+    const { undrafted, all } = comparedWith(await everyKept($), call.channel)
+    if (!all.length) return done
+    const j = await judge($, all.map(k => k.entry), call.message, done)
+    if (j.state !== 'saved') {
+      const [one, ...others] = undrafted
+      if (!one) return done
+      const said = others.length ? draftUnmatchedOf(undrafted.map(k => k.entry), call.channel, j, NEVER) : draftOutcomeOf(one.entry, j, NEVER, await pinIfDue($, one.entry))
+      return tell(said.toast, said.context)
     }
-    if (!isSaved) said.push(...unsaved)
-    if (!said.length) return done
-    for (const s of said) $.ui.toast(s.toast)
-    return { ...done, context: [...(done.context ?? []), ...said.map(s => s.context)] }
+    const k = all[j.match] as KeptEntry
+    const c = await claimed($, k.entry)
+    if (c.state === 'changed') {
+      if (!k.done) await pinIfDue($, await keepUnapproved($, k.entry, c))
+      const said = draftChangedOf(k.entry, k.done !== undefined)
+      return tell(said.toast, said.context)
+    }
+    const a = c.state === 'approved' ? await keepChecked($, k.entry) : await keepUnapproved($, k.entry, c)
+    await keepDraft($, a, answeredAt, j.draftId)
+    savedAs = a
+    const row = await pinIfDue($, a)
+    const said = c.state === 'approved' ? draftOutcomeOf(a, j, NEVER, row) : draftUncheckedOf(a, c)
+    return tell(said.toast, said.context)
   } catch (err) {
-    const why = `Is it live could not check the Slack draft in channel ${call.channel} against the announcements for agents not marked sent (${msg(err)}), so it is not kept as the draft of any.`
-    $.ui.toast(why)
-    return { ...done, context: [...(done.context ?? []), `${why} Tell Dan that.`] }
+    const why = draftNotCheckedOf(call.channel, savedAs, msg(err))
+    return tell(why, `${why} Tell Dan that.`)
   }
 }
 
@@ -468,7 +484,7 @@ export async function announcementsAtStart($: EngineInterface, isInteractive: bo
     const now = await $.clock.now()
     const read = readOf(await $.store.get(READ_KEY))
     const unread = unreadMergesOf(read, now)
-    await $.state.set(readSaidRef, unread !== undefined && read?.last ? failedKeyOf(read.last.failed) : '')
+    await $.state.set(readSaidRef, unreadKeyOf(read?.last))
     await sayOwed($, await announcementsOwed($), unread)
     if (isReadDue(read, now)) $.clock.after(0, () => void readMerged($).catch(err => $.ui.toast(`Is it live could not read merged changes on GitHub for announcements for agents: ${msg(err)}`)))
   } catch (err) {
@@ -494,33 +510,42 @@ async function readMerged($: EngineInterface): Promise<void> {
   if (!isReadDue(before, started)) return
   const under = { started, since: before?.since ?? started, ...(before?.last ? { last: before.last } : {}) } satisfies IsItLiveAnnounceRead
   await $.store.set(READ_KEY, under)
-  const { found, failed } = await sweepMerged($)
+  const { found, failed, more } = await sweepMerged($)
   const fresh: string[] = []
-  for (const m of found) if (await keepFound($, m)) fresh.push(idOf(m.repo, m.pr))
+  for (const m of found) if (await keepFound($, m, started)) fresh.push(idOf(m.repo, m.pr))
   const at = await $.clock.now()
-  const read = { started, last: { at, failed } } satisfies IsItLiveAnnounceRead
+  const read = { started, last: { at, failed, ...(more ? { more } : {}) } } satisfies IsItLiveAnnounceRead
   await $.store.set(READ_KEY, read)
-  const isNews = failed.length > 0 && (await $.state.get(readSaidRef)).value !== failedKeyOf(failed)
-  if (isNews) await $.state.set(readSaidRef, failedKeyOf(failed))
+  const unreadKey = unreadKeyOf(read.last)
+  const isNews = unreadKey !== '' && (await $.state.get(readSaidRef)).value !== unreadKey
+  if (isNews) await $.state.set(readSaidRef, unreadKey)
   const isLineWaiting = Boolean((await $.state.get(lineRef)).value)
   const owed = await announcementsOwed($)
   const news = owed.filter(s => fresh.includes(idOf(s.a.repo, s.a.pr)))
   if (!news.length && !isNews) return
-  await sayOwed($, isLineWaiting ? owed : news, isNews ? unreadMergesOf(read, at) : undefined)
+  await sayOwed($, isLineWaiting ? owed : news, isNews || isLineWaiting ? unreadMergesOf(read, at) : undefined)
+}
+
+async function knownMerges($: EngineInterface): Promise<KnownMerges> {
+  const ids = (await $.store.keys()).flatMap(k => (k.startsWith(OWED) ? [k.slice(OWED.length)] : k.startsWith(DONE) ? [k.slice(DONE.length)] : []))
+  const kept: (Kept & { id: string })[] = []
+  for (const id of new Set(ids)) kept.push({ id, ...(await keptUnder($, id)) })
+  return knownOf(kept)
 }
 
 async function sweepMerged($: EngineInterface): Promise<ReturnType<typeof sweptOf>> {
   try {
-    return sweptOf(await $.process.run(sweepArgv((await $.env.get('HOME')) ?? ''), { timeoutMs: SWEEP_MS }))
+    const stdin = JSON.stringify(await knownMerges($))
+    return sweptOf(await $.process.run(sweepArgv((await $.env.get('HOME')) ?? ''), { stdin, timeoutMs: SWEEP_MS }))
   } catch (err) {
-    return { found: [], failed: [{ repo: '', why: `the reader could not be run: ${msg(err)}` }] }
+    return { found: [], failed: [{ repo: '', why: `the reader could not be run: ${msg(err)}` }], more: 0 }
   }
 }
 
-async function keepFound($: EngineInterface, m: FoundMerge): Promise<boolean> {
+async function keepFound($: EngineInterface, m: FoundMerge, now: number): Promise<boolean> {
   const before = await announcementKept($, m.repo, m.pr)
-  if (before.done || (before.entry && before.entry.channel !== '')) return false
-  await $.store.set(owedKey(idOf(m.repo, m.pr)), entryFrom(m.repo, m.pr, m.asked, before.entry?.at ?? m.merged))
+  if (isHeld(before)) return false
+  await $.store.set(owedKey(idOf(m.repo, m.pr)), entryFrom(m.repo, m.pr, m.asked, before.entry?.at ?? now, m.merged))
   return before.entry === undefined
 }
 

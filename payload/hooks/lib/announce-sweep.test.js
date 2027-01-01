@@ -46,7 +46,7 @@ function pull(n, more) {
 }
 
 let cases = 0;
-function world(repos, files, more) {
+function world(repos, files, more, known) {
   const dir = path.join(SCRATCH, 'case-' + (++cases));
   fs.mkdirSync(path.join(dir, 'allowance'), { recursive: true });
   const config = path.join(dir, 'repos.json');
@@ -60,14 +60,17 @@ function world(repos, files, more) {
     HOME: dir, FAKE_DIR: dir, PENNIE_DEV_UPDATE_GH: FAKE_GH,
     GH_ALLOWANCE_STATE_DIR: path.join(dir, 'allowance'), GH_ALLOWANCE_RETRIES: '0',
   }, more || {});
-  const r = spawnSync(process.execPath, [SWEEP, config], { encoding: 'utf8', env: env, timeout: 60000 });
+  const r = spawnSync(process.execPath, [SWEEP, config], { encoding: 'utf8', env: env, timeout: 60000, maxBuffer: 64 * 1024 * 1024, input: known === undefined ? '' : typeof known === 'string' ? known : JSON.stringify(known) });
   let json = null;
   try { json = JSON.parse(r.stdout); } catch (e) { json = null; }
   const log = path.join(dir, 'asked.log');
   return {
     code: r.status,
     all: r.stdout + r.stderr,
+    bytes: Buffer.byteLength(r.stdout),
+    err: r.stderr,
     why: json ? json.why : null,
+    more: json ? json.more : null,
     repos: json && Array.isArray(json.repos) ? json.repos : [],
     asked: fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [],
   };
@@ -139,6 +142,53 @@ const NONE = { why: null, pulls: [] };
   const r = world([WIDGET], { 'acme/widget.1.json': [pull(7)] }, { GHA_RUN: 'sweep-stopped', GH_ALLOWANCE_STATE_DIR: stopped });
   check(r.asked.length === 0 && /STOPPED FOR THE GITHUB ALLOWANCE/.test((r.repos[0] || NONE).why),
     'under the allowance floor GitHub is not asked, and the repository says it was not read (R3)', r.all);
+}
+
+const numbersOf = function (r) { return JSON.stringify(r.repos.map(function (x) { return x.pulls.map(function (p) { return p.pr; }); })); };
+const at = function (day) { return { pull_request: { merged_at: '2026-12-' + String(day).padStart(2, '0') + 'T00:00:00Z' } }; };
+{
+  const files = { 'acme/widget.1.json': [pull(7), pull(8), pull(9), pull(10, { labels: [] })] };
+  const all = world([WIDGET], files);
+  check(numbersOf(all) === '[[7,8,9]]' && all.more === 0, 'with nothing known every merge that owes one is given, and one that owes none is not', all.all);
+  const some = world([WIDGET], files, {}, { held: ['acme/widget#7', 'acme/widget#9'], unread: [] });
+  check(numbersOf(some) === '[[8]]' && some.more === 0 && some.repos[0].why === '', 'what the caller already holds is not given again', some.all);
+  const asked = (some.repos[0] || NONE).pulls[0].asked;
+  check(asked.text === POST && !('normalized' in asked) && some.all.split('Handing a call back').length === 2, 'each wording is given once', some.all);
+  const mixed = world([Object.assign({}, WIDGET, { repo: 'Acme/Widget' })], { 'Acme/Widget.1.json': [pull(7)] }, {}, { held: ['acme/widget#7'], unread: [] });
+  check(numbersOf(mixed) === '[[]]', 'a repository is one name in any case', mixed.all);
+}
+{
+  const files = { 'acme/widget.1.json': [pull(7), pull(8, { body: 'No such section.' })] };
+  const why = (world([WIDGET], files).repos[0].pulls[1] || { asked: {} }).asked.why;
+  const r = world([WIDGET], files, {}, { held: [], unread: [{ id: 'acme/widget#7', why: 'the registry could not be read' }, { id: 'acme/widget#8', why: why }] });
+  check(Boolean(why) && numbersOf(r) === '[[7]]', 'one kept unread is given once it reads, and not while it would be kept as it is', r.all);
+  const now = world([WIDGET], files, {}, { held: [], unread: [{ id: 'acme/widget#8', why: 'another reason' }] });
+  check(numbersOf(now) === '[[7,8]]', 'and given again when why it does not read has changed', now.all);
+}
+['not json', '[]', '{"held":"x","unread":[]}', '{"held":[7],"unread":[]}', '{"held":[],"unread":[{"id":"a"}]}'].forEach(function (known) {
+  const r = world([WIDGET], { 'acme/widget.1.json': [pull(7)] }, {}, known);
+  check(r.code === 2 && r.why === null && /already kept/.test(r.err) && r.asked.length === 0, 'what the caller holds that cannot be read is refused, never read as nothing held: ' + known, r.all);
+});
+{
+  const LIMIT = 4194304;
+  const long = 'Words for agents. '.repeat(3500);
+  const big = function (n, day) { return pull(n, Object.assign({ body: '## Changelog\nx\n\n## Announcement\n@here ' + n + ' ' + long }, at(day))); };
+  const files = { 'acme/widget.1.json': [], 'acme/other.1.json': [] };
+  for (let n = 1; n <= 50; n++) { files['acme/widget.1.json'].push(big(n, 20)); files['acme/other.1.json'].push(big(n, 10)); }
+  files['acme/widget.1.json'].push(pull(99, Object.assign({ body: 'No such section.' }, at(1))));
+  const held = [];
+  const unread = [{ id: 'acme/widget#99', why: 'an older reason' }];
+  const reads = [];
+  for (let i = 0; i < 6; i++) {
+    const r = world([WIDGET, OTHER], files, {}, { held: held, unread: unread });
+    reads.push(r);
+    r.repos.forEach(function (x) { x.pulls.forEach(function (p) { if (p.asked.state === 'owed') held.push(x.repo + '#' + p.pr); else unread[0].why = p.asked.why; }); });
+    if (!r.more) break;
+  }
+  const first = reads[0];
+  check(first.code === 0 && first.bytes < LIMIT && first.bytes > LIMIT / 2 && first.more > 0, 'an answer past what the mod is given back is cut to what fits, and says how many are left', first.bytes + ' bytes, ' + first.more + ' more');
+  check(first.repos[1].pulls.length === 50 && first.repos[0].pulls.every(function (p) { return p.pr !== 99; }), 'the oldest merges nothing is kept for come first, across repositories, and before any that would only be kept again', numbersOf(first));
+  check(reads.length === 2 && reads[1].more === 0 && held.length === 100 && new Set(held).size === 100 && unread[0].why !== 'an older reason', 'and the next read goes on from there until each was given once', reads.map(function (r) { return r.more; }).join(',') + ' ' + held.length);
 }
 
 fs.rmSync(SCRATCH, { recursive: true, force: true });

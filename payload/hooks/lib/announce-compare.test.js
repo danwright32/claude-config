@@ -140,6 +140,28 @@ c = cli(['draft'], 'not json');
 check(c.status === 2 && c.json === null && /could not be read as JSON/.test(c.stderr), 'the draft command judged an input that is not JSON', JSON.stringify(c));
 c = cli(['draft'], JSON.stringify({ message: POST, answer: KEPT }));
 check(c.status === 2 && c.json === null && /wording/.test(c.stderr), 'the draft command judged an input with no wording', JSON.stringify(c));
+{
+  const among = function (texts, message, answer) { return cli(['draft'], JSON.stringify({ texts: texts, message: message, answer: answer || KEPT })); };
+  const other = function (n) { return '@here\n**Change ' + n + '**\n\nAnother change, number ' + n + '.'; };
+  const many = [];
+  for (let n = 0; n < 60; n++) many.push(other(n));
+  let m = among(many.concat([POST], many), POST);
+  check(m.status === 0 && m.json && m.json.state === 'saved' && m.json.draftId === 'Dr0123ABC' && m.json.match === 60, 'a draft is not judged against every wording in one run, naming the one it holds', JSON.stringify(m));
+  m = among([POST, POST], POST);
+  check(m.json && m.json.match === 0, 'a draft holding the words of two is not given to the first', JSON.stringify(m));
+  m = among(many, POST);
+  check(m.status === 0 && m.json && m.json.state === 'differs' && m.json.match === undefined && /none of the 60/.test(m.json.why), 'a draft holding the words of none is not said to differ from all of them', JSON.stringify(m));
+  m = among([POST], POST.replace('pick a reason', 'choose a reason'));
+  check(m.json && m.json.state === 'differs' && /choose/.test(m.json.why), 'a draft judged against one wording does not name where they part', JSON.stringify(m));
+  m = among(many, POST, NOT_KEPT);
+  check(m.json && m.json.state === 'not-kept', 'a draft Slack did not keep is not judged that, whatever it is compared with', JSON.stringify(m));
+  m = among(['**', POST], POST);
+  check(m.json && m.json.state === 'saved' && m.json.match === 1, 'one wording with no words stops the others being compared', JSON.stringify(m));
+  [[], ['**', ' '], [POST, 7], 'x'].forEach(function (texts) {
+    const r = among(texts, POST);
+    check(r.status === 2 && r.json === null && /wording/.test(r.stderr), 'a list of wordings that cannot be compared with was judged', JSON.stringify([texts, r]));
+  });
+}
 c = cli([], '');
 check(c.status === 2 && /Usage/.test(c.stderr), 'no command did not print the usage and exit 2', JSON.stringify(c));
 c = cli(['constructor'], '');

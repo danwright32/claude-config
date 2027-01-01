@@ -24,9 +24,9 @@ const text = (v: unknown): v is string => typeof v === 'string'
 /** An entry as kept, or undefined for anything else under its key: a value read from the store is never trusted to be whole. */
 export const entryOf = (v: unknown): IsItLiveAnnouncement | undefined => {
   const o = record(v)
-  if (!o || !text(o.repo) || !Number.isInteger(o.pr) || !text(o.channel) || !text(o.text) || !text(o.normalized) || !text(o.hash) || typeof o.at !== 'number') return undefined
+  if (!o || !text(o.repo) || !Number.isInteger(o.pr) || !text(o.channel) || !text(o.text) || !text(o.hash) || typeof o.at !== 'number') return undefined
   if (o.why !== undefined && !text(o.why)) return undefined
-  return { repo: o.repo, pr: o.pr as number, channel: o.channel, text: o.text, normalized: o.normalized, hash: o.hash, at: o.at, ...(text(o.why) ? { why: o.why } : {}) }
+  return { repo: o.repo, pr: o.pr as number, channel: o.channel, text: o.text, hash: o.hash, at: o.at, ...(text(o.why) ? { why: o.why } : {}), ...(typeof o.mergedAt === 'number' ? { mergedAt: o.mergedAt } : {}) }
 }
 
 /** How an announcement was settled, as kept, or undefined for anything else under its key. */
@@ -53,6 +53,10 @@ export const keptOf = (entry: unknown, done: unknown, saved: unknown): Kept => {
   return { ...(a ? { entry: a } : {}), ...(settled && isSettled ? { done: settled } : {}), ...(draft ? { draft } : {}), ...(isMarkedBeforeDraft ? { isMarkedBeforeDraft } : {}) }
 }
 
+export const isHeld = (k: Kept): boolean => k.done !== undefined || (k.entry !== undefined && k.entry.channel !== '')
+
+export const sinceOf = (a: IsItLiveAnnouncement): number => a.mergedAt ?? a.at
+
 export const draftable = (a: IsItLiveAnnouncement): boolean => a.why === undefined && a.channel !== '' && a.text.trim() !== ''
 
 /** What running a command line gave. */
@@ -69,15 +73,10 @@ export const readerArgv = (home: string, repo: string): string[] => ['node', `${
  */
 export type Asked =
   | { kind: 'none' }
-  | { kind: 'owed'; channel: string; text: string; normalized: string; hash: string }
-  | { kind: 'unknown'; why: string; text: string; normalized: string; hash: string }
+  | { kind: 'owed'; channel: string; text: string; hash: string }
+  | { kind: 'unknown'; why: string; text: string; hash: string }
   | { kind: 'unread'; why: string }
 
-/**
- * What GitHub's answer to `gh pr view --json labels,body` holds for the reader: the answer itself, to
- * hand on as it came, or `none` for a pull request carrying no label at all, which cannot carry the
- * one that owes an announcement (so the reader is not run for it), or why it could not be read.
- */
 export const labelsOf = (read: { out: string } | { error: string }): { kind: 'ask'; json: string } | { kind: 'none' } | { kind: 'unread'; why: string } => {
   if ('error' in read) return { kind: 'unread', why: `GitHub could not be asked for its labels: ${read.error}` }
   let o: Record<string, unknown> | null
@@ -88,6 +87,17 @@ export const labelsOf = (read: { out: string } | { error: string }): { kind: 'as
   }
   if (!o || !Array.isArray(o.labels)) return { kind: 'unread', why: "GitHub's answer named no list of labels" }
   return o.labels.length ? { kind: 'ask', json: read.out } : { kind: 'none' }
+}
+
+export const mergedAtOf = (read: { out: string } | { error: string }): number | undefined => {
+  if ('error' in read) return undefined
+  try {
+    const at = record(JSON.parse(read.out))?.mergedAt
+    const ms = text(at) ? Date.parse(at) : NaN
+    return Number.isNaN(ms) ? undefined : ms
+  } catch {
+    return undefined
+  }
 }
 
 const SHAPE = 'its answer was not one this reader knows'
@@ -107,24 +117,23 @@ export const askedOf = (r: Ran): Asked => {
 
 const owedAnswerOf = (v: unknown): Asked | undefined => {
   const o = record(v)
-  if (!o || !text(o.channel) || !text(o.text) || !text(o.normalized) || !text(o.hash) || !text(o.why)) return undefined
+  if (!o || !text(o.channel) || !text(o.text) || !text(o.hash) || !text(o.why)) return undefined
   if (o.state === 'none') return { kind: 'none' }
-  const words = { text: o.text, normalized: o.normalized, hash: o.hash }
+  const words = { text: o.text, hash: o.hash }
   if (o.state === 'unknown') return { kind: 'unknown', why: o.why.trim() || 'the reader gave no reason', ...words }
   if (o.state !== 'owed' || !o.channel || !o.text.trim() || !o.hash) return undefined
   return { kind: 'owed', channel: o.channel, ...words }
 }
 
-/** The entry to keep for an answer that owes one, first kept at `at`. */
-export const entryFrom = (repo: string, pr: number, a: Extract<Asked, { kind: 'owed' | 'unknown' }>, at: number): IsItLiveAnnouncement => ({
+export const entryFrom = (repo: string, pr: number, a: Extract<Asked, { kind: 'owed' | 'unknown' }>, at: number, mergedAt?: number): IsItLiveAnnouncement => ({
   repo,
   pr,
   channel: a.kind === 'owed' ? a.channel : '',
   text: a.text,
-  normalized: a.normalized,
   hash: a.hash,
   at,
   ...(a.kind === 'unknown' ? { why: a.why } : {}),
+  ...(mergedAt === undefined ? {} : { mergedAt }),
 })
 
 /** The marker line either side of the wording in the card's answer, so its first and last lines are not in doubt. */
@@ -207,28 +216,36 @@ export const cardUnapprovedOf = (a: { repo: string; pr: number }, c: Unapproved,
     row ? 'It stays listed in the band and in /live until he marks it sent or says it is not being announced.' : 'It stays listed in /live until it is settled.'
   }`
 
-/** What a draft call's answer carries, and what Dan is toasted, when a draft was made where such an announcement is owed. */
-export const draftUnapprovedOf = (a: IsItLiveAnnouncement, c: Unapproved): { context: string; toast: string } => ({
-  context: `A Slack draft was just made in channel ${a.channel}, and it is not counted as the announcement for agents for ${nameOf(a)}: ${unapprovedOf(c)}. The announcement is still owed. Tell Dan that, and that if the draft now waiting in that channel is this announcement he should not send it as it stands.`,
-  toast: `A Slack draft in channel ${a.channel} is not counted as the announcement for agents for ${nameOf(a)}: ${unapprovedOf(c)}. It is still owed.`,
+type Told = { context: string; toast: string }
+
+export const draftChangedOf = (a: IsItLiveAnnouncement, isSettled: boolean): Told => {
+  const stands = isSettled ? 'stays marked sent' : 'is still owed'
+  const why = unapprovedOf({ state: 'changed' })
+  return {
+    context: `A Slack draft was just made in channel ${a.channel}, and it is not counted as the announcement for agents for ${nameOf(a)}: ${why}. The announcement ${stands}. Tell Dan that, and that the draft now waiting in that channel holds the changed wording, so he should not send it as it stands. Save no other draft of it unless Dan says to.`,
+    toast: `A Slack draft in channel ${a.channel} is not counted as the announcement for agents for ${nameOf(a)}: ${why}. It ${stands}.`,
+  }
+}
+
+export const draftUncheckedOf = (a: IsItLiveAnnouncement, c: Exclude<Unapproved, { state: 'changed' }>): Told => ({
+  context: `The draft just made in Slack channel ${a.channel} is kept as the announcement for agents for ${nameOf(a)}, and its wording could not be checked: ${unapprovedOf(c)}. Tell Dan it is a draft waiting in that channel for him to send, that nothing was sent, that its wording is to be checked before he sends it, with the reason, and that it stays listed until he marks it sent. Save no other draft of it.`,
+  toast: `Announcement for agents drafted in Slack: ${nameOf(a)}. Check its wording before you send it: ${unapprovedOf(c)}. It stays listed until you mark it sent.`,
 })
 
 /** Copy pressed for wording that is not known to be the recorded one: nothing is copied. */
 export const notCopiedOf = (a: { repo: string; pr: number }, c: Unapproved): string => `Not copied: the wording kept for ${nameOf(a)} is not known to be the wording recorded at its merge (${unapprovedOf(c)}).`
 
-/** How the one judgement of a draft is asked: its command line, {text, message, answer} as JSON on standard input. */
 export const judgeArgv = (home: string): string[] => ['node', `${home}/.claude/hooks/lib/announce-compare.js`, 'draft']
 
 /** The judgement of one draft, or why none could be made (`unjudged`), which is never taken for saved. */
 export type Judged =
-  | { state: 'saved'; draftId: string }
+  | { state: 'saved'; draftId: string; match: number }
   | { state: 'differs'; why: string }
   | { state: 'not-kept'; why: string }
   | { state: 'error'; why: string }
   | { state: 'unjudged'; why: string }
 
-/** The judgement, from what running its command line printed. Anything but a whole answer is unjudged. */
-export const judgedOf = (r: Ran): Judged => {
+export const judgedOf = (r: Ran, compared: number): Judged => {
   if (r.exitCode !== 0) return { state: 'unjudged', why: r.stderr.trim().split('\n').pop() || `the judgement exited ${r.exitCode}` }
   if (r.isStdoutTruncated) return { state: 'unjudged', why: 'its answer was cut short' }
   let o: Record<string, unknown> | null
@@ -237,8 +254,8 @@ export const judgedOf = (r: Ran): Judged => {
   } catch {
     return { state: 'unjudged', why: 'its answer was not JSON' }
   }
-  // Saved is Slack's id for the draft and nothing less.
-  if (o?.state === 'saved' && text(o.draftId) && o.draftId) return { state: 'saved', draftId: o.draftId }
+  if (o?.state === 'saved' && text(o.draftId) && o.draftId && typeof o.match === 'number' && Number.isInteger(o.match) && o.match >= 0 && o.match < compared)
+    return { state: 'saved', draftId: o.draftId, match: o.match }
   if ((o?.state === 'differs' || o?.state === 'not-kept' || o?.state === 'error') && text(o.why) && o.why.trim()) return { state: o.state, why: o.why.trim() }
   return { state: 'unjudged', why: SHAPE }
 }
@@ -277,6 +294,39 @@ export const draftOutcomeOf = (a: IsItLiveAnnouncement, j: Judged, never: string
   }
 }
 
+const NAMED_AT_MOST = 3
+
+export const draftUnmatchedOf = (owed: IsItLiveAnnouncement[], channel: string, j: Exclude<Judged, { state: 'saved' }>, never: string): Told => {
+  const names = owed.slice(0, NAMED_AT_MOST).map(nameOf)
+  const rest = owed.length - names.length
+  const them = `the ${owed.length} announcements for agents owed there (${and(rest ? [...names, `${rest} more`] : names)})`
+  const still = 'Each is still owed, and /live lists them.'
+  if (j.state === 'differs')
+    return {
+      context: `The draft just made in Slack channel ${channel} is not counted as the draft of any of ${them}: ${j.why}. ${still} Tell Dan that. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
+      toast: `The draft in Slack channel ${channel} is not counted as the draft of any of ${them}. ${still}`,
+    }
+  if (j.state === 'not-kept')
+    return {
+      context: `No draft was saved in Slack channel ${channel} for any of ${them}: ${j.why}. ${still} Tell Dan a draft is already waiting in that channel, which Slack did not show, so whether it is one of them is not known. Do not tell him to delete it, and never save an announcement to another channel instead. ${never}`,
+      toast: `No Slack draft was saved in channel ${channel} for any of ${them}: a draft is already waiting there. ${still}`,
+    }
+  if (j.state === 'error')
+    return {
+      context: `No draft was saved in Slack channel ${channel} for any of ${them}: ${j.why}. ${still} Tell Dan that, with the reason. Never save an announcement to another channel instead. ${never}`,
+      toast: `No Slack draft was saved in channel ${channel} for any of ${them}: ${j.why}. ${still}`,
+    }
+  return {
+    context: `Whether the draft just made in Slack channel ${channel} is one of ${them} could not be checked (${j.why}). ${still} Tell Dan that.`,
+    toast: `A draft in Slack channel ${channel} could not be checked against ${them} (${j.why}). ${still}`,
+  }
+}
+
+export const draftNotCheckedOf = (channel: string, savedAs: IsItLiveAnnouncement | undefined, why: string): string =>
+  savedAs
+    ? `The Slack draft in channel ${channel} is kept as the announcement for agents for ${nameOf(savedAs)}, and Is it live could not finish what follows a draft (${why}).`
+    : `Is it live could not check the Slack draft in channel ${channel} against the announcements for agents not marked sent (${why}), so it is not kept as the draft of any.`
+
 export type Standing = { a: IsItLiveAnnouncement; isOut: boolean; outAt?: number; draft?: IsItLiveAnnounceDraft; isMarkedBeforeDraft?: true }
 
 const MINUTE = 60_000
@@ -292,7 +342,7 @@ export const agoOf = (at: number, now: number): string => {
   return counted(Math.floor(ms / DAY), 'day')
 }
 
-export const hasRow = (s: Standing, now: number): boolean => s.isOut || s.draft !== undefined || now - s.a.at >= DAY
+export const hasRow = (s: Standing, now: number): boolean => s.isOut || s.draft !== undefined || now - sinceOf(s.a) >= DAY
 
 const inChannel = (a: IsItLiveAnnouncement): string => (a.channel ? ` in channel ${a.channel}` : ' in Slack')
 const undraftedOf = (s: Standing): string =>
@@ -307,7 +357,7 @@ export const standingOf = (s: Standing): string => {
 }
 
 export const datedOf = (s: Standing, now: number): string => {
-  const since = !s.isOut ? `merged ${agoOf(s.a.at, now)}` : s.outAt === undefined ? 'found live' : `found live ${agoOf(s.outAt, now)}`
+  const since = !s.isOut ? `${s.a.mergedAt === undefined ? 'first seen' : 'merged'} ${agoOf(sinceOf(s.a), now)}` : s.outAt === undefined ? 'found live' : `found live ${agoOf(s.outAt, now)}`
   if (s.draft) return `${since}, and a Slack draft saved ${agoOf(s.draft.at, now)} waits${inChannel(s.a)}${noted([...(s.isMarkedBeforeDraft ? ['it was marked sent before that draft was saved'] : []), ...checkFirstOf(s.a)])}`
   return `${since}, ${s.isOut ? undraftedOf(s) : NOT_LIVE_YET}`
 }
@@ -333,10 +383,16 @@ export const sweepArgv = (home: string): string[] => ['node', `${home}/.claude/h
 
 type Unread = { repo: string; why: string }
 export type FoundMerge = { repo: string; pr: number; merged: number; asked: Extract<Asked, { kind: 'owed' | 'unknown' }> }
-export type Swept = { found: FoundMerge[]; failed: Unread[] }
+export type Swept = { found: FoundMerge[]; failed: Unread[]; more: number }
+
+export type KnownMerges = { held: string[]; unread: { id: string; why: string }[] }
+export const knownOf = (kept: (Kept & { id: string })[]): KnownMerges => ({
+  held: kept.filter(isHeld).map(k => k.id),
+  unread: kept.flatMap(k => (k.entry && !isHeld(k) ? [{ id: k.id, why: k.entry.why ?? '' }] : [])),
+})
 
 export const sweptOf = (r: Ran): Swept => {
-  const failed = (why: string): Swept => ({ found: [], failed: [{ repo: '', why }] })
+  const failed = (why: string): Swept => ({ found: [], failed: [{ repo: '', why }], more: 0 })
   if (r.exitCode !== 0) return failed(r.stderr.trim().split('\n').pop() || `the reader exited ${r.exitCode}`)
   if (r.isStdoutTruncated) return failed('its answer was cut short')
   let o: Record<string, unknown> | null
@@ -345,9 +401,9 @@ export const sweptOf = (r: Ran): Swept => {
   } catch {
     return failed('its answer was not JSON')
   }
-  if (!o || !text(o.why) || !Array.isArray(o.repos)) return failed(SHAPE)
+  if (!o || !text(o.why) || !Array.isArray(o.repos) || typeof o.more !== 'number') return failed(SHAPE)
   if (o.why.trim()) return failed(o.why.trim())
-  const out: Swept = { found: [], failed: [] }
+  const out: Swept = { found: [], failed: [], more: o.more }
   for (const v of o.repos) {
     const read = record(v)
     if (!read || !text(read.repo) || !read.repo || !text(read.why) || !Array.isArray(read.pulls)) return failed(SHAPE)
@@ -373,7 +429,7 @@ export const readOf = (v: unknown): IsItLiveAnnounceRead | undefined => {
   return {
     started: o.started,
     ...(typeof o.since === 'number' ? { since: o.since } : {}),
-    ...(last && typeof last.at === 'number' ? { last: { at: last.at, failed } } : {}),
+    ...(last && typeof last.at === 'number' ? { last: { at: last.at, failed, ...(typeof last.more === 'number' ? { more: last.more } : {}) } } : {}),
   }
 }
 
@@ -385,24 +441,28 @@ const UNFINISHED_MS = DAY
 export const isReadDue = (read: IsItLiveAnnounceRead | undefined, now: number): boolean => {
   if (!read) return true
   if (now - read.started < READ_UNDER_WAY_MS) return false
-  return !read.last || now - read.last.at >= (read.last.failed.length ? READ_AGAIN_MS : READ_EVERY_MS)
+  return !read.last || now - read.last.at >= (read.last.failed.length || read.last.more ? READ_AGAIN_MS : READ_EVERY_MS)
 }
 
-export const failedKeyOf = (failed: Unread[]): string => JSON.stringify(failed.map(f => [f.repo, f.why]).sort())
+export const unreadKeyOf = (last: IsItLiveAnnounceRead['last']): string =>
+  last && (last.failed.length || last.more) ? JSON.stringify([...last.failed.map(f => [f.repo, f.why]).sort(), ...(last.more ? ['more'] : [])]) : ''
 
 const MAY_MISS = 'so an announcement for agents may be missing here'
+const failedOf = (last: NonNullable<IsItLiveAnnounceRead['last']>, now: number): string => {
+  if (!last.failed.length) return ''
+  const ago = agoOf(last.at, now)
+  const whole = last.failed.find(f => !f.repo)
+  return whole
+    ? `Merged changes could not be read on GitHub ${ago} (${whole.why}), ${MAY_MISS}.`
+    : `Merged changes could not be read on GitHub ${ago} for ${and(last.failed.map(f => `${f.repo} (${f.why})`))}, ${MAY_MISS}.`
+}
+const moreOf = (last: NonNullable<IsItLiveAnnounceRead['last']>): string =>
+  last.more ? `One read of GitHub holds only so much, and ${last.more} merged change${last.more === 1 ? '' : 's'} to announce ${last.more === 1 ? 'was' : 'were'} left for the next read, ${MAY_MISS}.` : ''
 export const unreadMergesOf = (read: IsItLiveAnnounceRead | undefined, now: number): string | undefined => {
-  if (read?.last?.failed.length) {
-    const ago = agoOf(read.last.at, now)
-    const whole = read.last.failed.find(f => !f.repo)
-    return whole
-      ? `Merged changes could not be read on GitHub ${ago} (${whole.why}), ${MAY_MISS}.`
-      : `Merged changes could not be read on GitHub ${ago} for ${and(read.last.failed.map(f => `${f.repo} (${f.why})`))}, ${MAY_MISS}.`
-  }
+  if (read?.last && (read.last.failed.length || read.last.more)) return [failedOf(read.last, now), moreOf(read.last)].filter(Boolean).join(' ')
   if (read?.since !== undefined && now - read.since > UNFINISHED_MS) return `A read of merged changes on GitHub started ${agoOf(read.since, now)} and none has finished since, ${MAY_MISS}.`
   return undefined
 }
-
 /** The turn end's refusal for the announcements this session's card found live and that are still not drafted. */
 export const holdOf = (due: IsItLiveAnnouncement[], said: Said): string => due.map(a => `The announcement for agents for ${nameOf(a)} is not yet a Slack draft. ${saveOf(a, said)}`).join('\n\n')
 
@@ -464,9 +524,9 @@ const THE_ROW = 'the "Announcement for agents" row in the band'
 // when it was, so none says a row came down that is still there.
 const stuckOf = (stuck: string): string => `Its row could not be taken down (${stuck}).`
 
-export const settledOf = (a: { repo: string; pr: number }, how: 'sent' | 'not-announcing', hasDraft: boolean, stuck?: string): string => {
+export const settledOf = (a: IsItLiveAnnouncement, how: 'sent' | 'not-announcing', hasDraft: boolean, stuck?: string): string => {
   const said = how === 'sent' ? `Marked sent: the announcement for agents for ${nameOf(a)}. It is no longer asked for.` : `Not announcing: the announcement for agents for ${nameOf(a)} is no longer asked for.`
-  const undrafted = how === 'sent' && !hasDraft ? ' No Slack draft of it was saved from this Mac, so if it was never posted, saving its draft lists it again.' : ''
+  const undrafted = how === 'sent' && !hasDraft && a.channel !== '' && a.text.trim() !== '' ? ' No Slack draft of it was saved from this Mac, so if it was never posted, saving its draft lists it again.' : ''
   return `${said}${undrafted}${stuck === undefined ? '' : ` ${stuckOf(stuck)}`}`
 }
 

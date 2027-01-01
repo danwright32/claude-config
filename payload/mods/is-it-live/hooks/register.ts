@@ -234,7 +234,7 @@ const textsOf = async ($: EngineInterface, repo: string, pr: number): Promise<{ 
 const announcementOf = async ($: EngineInterface, repo: string, pr: number): Promise<Asked | undefined> => {
   try {
     if (!(await announcementUnread($, repo, pr))) return undefined
-    return await noteAnnouncement($, repo, pr, await readGitHub($, ['pr', 'view', String(pr), '--repo', repo, '--json', 'labels,body']))
+    return await noteAnnouncement($, repo, pr, await readGitHub($, ['pr', 'view', String(pr), '--repo', repo, '--json', 'labels,body,mergedAt']))
   } catch (err) {
     const why = `what is kept for it could not be read or written: ${msg(err)}`
     $.ui.toast(unreadOf({ repo, pr }, why))

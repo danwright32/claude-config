@@ -81,11 +81,6 @@ declare module 'claude-code' {
        * landed step it carried until #2849 is no longer kept.
        */
       unrelated: Record<string, never>
-      /**
-       * #3667: the announcements for agents this session's own card found out and told the session
-       * to draft, by their id (`owner/name#pr`, the repository in lowercase). The turn end of this
-       * session is refused once for each still owed; a session that only lists one holds nothing.
-       */
       announceAsked: string[]
       /** #3667: the announcement holds already refused in this chain of turn ends, and those let go and said, as `refused`. */
       announceRefused: { keys: string[]; told: string[] }
@@ -108,17 +103,17 @@ export type IsItLiveAnnouncement = {
   pr: number
   channel: string
   text: string
-  normalized: string
   hash: string
   why?: string
   at: number
+  mergedAt?: number
 }
 
 export type IsItLiveAnnounceDone = { how: 'drafted' | 'sent' | 'not-announcing'; at: number; draftId?: string }
 
 export type IsItLiveAnnounceDraft = { at: number; draftId?: string }
 
-export type IsItLiveAnnounceRead = { started: number; since?: number; last?: { at: number; failed: { repo: string; why: string }[] } }
+export type IsItLiveAnnounceRead = { started: number; since?: number; last?: { at: number; failed: { repo: string; why: string }[]; more?: number } }
 
 /**
  * A Slack thread a session started from (#2436): its channel and its parent message's time, the

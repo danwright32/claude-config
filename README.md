@@ -288,9 +288,9 @@ read it through one reader, `hooks/lib/dev-update-registry.js`, and refuse, nami
 what goes in it, when a Mac has none. It used to travel as `skills/pennie-dev-update/repos.json`.
 An entry may say `"managerUpdate": false`, which leaves that app out of the managers' update for
 good while it goes on using the changelog labels and announcing to agents (#6205): `gather.js`
-never reads or introduces it, and `lint-post.js` refuses a post that gives it a section or names
-it in the opener. Left off, or `true`, the app is in the update as before; anything else refuses
-the run.
+reads its finished milestones and nothing else of it, and `lint-post.js` refuses a post that gives
+it a section or names it in the opener, matching whole words so a shorter name is not found inside
+another. Left off, or `true`, the app is in the update as before; anything else refuses the run.
 A file that leaves the payload is deleted from every Mac by the next pull, so `claude-sync` lists
 such files in `MOVED_TO_LOCAL`: each apply first moves the old copy to its local name (setting it
 aside beside the local one if both exist and differ), and the old name is never sent or deleted
@@ -4171,13 +4171,22 @@ Dan marks it sent or says it is not being announced:
   requests of every repository in this Mac's dev update registry, each as the account its entry
   names (`hooks/lib/gh-account.js`, which the dev update skill shares) and through the GitHub
   allowance floor. It runs at most once in six hours across every session, or half an hour after a
-  read that failed. It adds what is missing and never writes over an entry already kept or
-  settled. A read that failed is said with the repository and why, at that moment, at each session
-  start until one works, and in `/live`; so is a day in which no read finished.
+  read that failed or left some behind. The mod hands it the announcements already kept or settled,
+  so its answer holds only the missing ones, oldest first, and a history that grows for years does
+  not grow the answer. Claude Code keeps the first 4,194,304 bytes a program prints, so an answer
+  stops under 4,000,000 and counts what it left, and the next read goes on from there. It never
+  writes over a settled announcement or one whose channel was read; one kept with no channel, since
+  its channel could not be read, is replaced once it can be. A read that failed is said with the
+  repository and why, at that moment, at each session start until one works, and in `/live`; so are
+  changes left for the next read, and a day in which no read finished.
+- Each announcement is listed with how long ago its change merged, as GitHub gives it. One kept
+  with no merge time, as every one was before #6205, says how long ago it was first seen instead.
 - A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
-  loads the same copy). A draft that differs, an answer with no `draft_id`, each error Slack names,
-  and a judgement that could not be made each have a sentence of their own and leave it owed. Once
+  loads the same copy), which reads the draft against every announcement of that channel in one
+  run. A draft that differs, an answer with no `draft_id`, each error Slack names, and a judgement
+  that could not be made each have a sentence of their own and leave it owed, said once for the
+  channel however many are owed there: at most the three oldest are named, then a count. Once
   drafted it is never asked for again, and it stays listed: a saved draft is where the draft is, and
   never that it was sent. Until #6205 a saved draft settled it.
 - Marking one sent before any draft of it existed does not hide a draft saved after that: the draft
@@ -4201,6 +4210,11 @@ Dan marks it sent or says it is not being announced:
   a listing that fails says so, and names the record. Nothing is drafted for it until Dan has been
   shown the wording and decided. A pull request that
   went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
+  Where a draft of the recorded wording was saved all the same, what is recorded follows what the
+  check found. Wording edited since the merge is not recorded as the draft, and the turn end does
+  not ask for it again. Where the check could not be made, the draft is recorded, since Slack keeps
+  one per channel and a second would be refused, and it is said to be kept with its wording
+  unchecked, and why.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
   row never draws the wording, and Copy copies nothing for wording that failed the claimed check,

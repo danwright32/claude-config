@@ -177,6 +177,22 @@ function judgeDraft(input) {
   return { state: 'saved', draftId: draftId };
 }
 
+function judgeDraftAmong(input) {
+  const texts = input.texts;
+  if (!Array.isArray(texts) || !texts.every(function (t) { return typeof t === 'string'; })) throw new Error('the recorded wordings were not given as a list of text, so there is no wording to compare the draft with');
+  const differs = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (words(texts[i]).length === 0) continue;
+    const judged = judgeDraft({ text: texts[i], message: input.message, answer: input.answer });
+    if (judged.state === 'saved') return Object.assign({ match: i }, judged);
+    if (judged.state !== 'differs') return judged;
+    differs.push(judged);
+  }
+  if (differs.length === 0) throw new Error('none of the recorded wordings given has any words, so there is no wording to compare the draft with');
+  if (differs.length === 1) return differs[0];
+  return { state: 'differs', draftId: differs[0].draftId, why: 'its words are those of none of the ' + differs.length + ' recorded wordings it was compared with' };
+}
+
 // ---- is the wording about to be drafted the wording the pull request merged on? (#3667) ----
 // The post is read from the pull request's description, and a description can be edited after the
 // merge by an ordinary command no hook judges. The merge gate, though, let the pull request through
@@ -273,7 +289,7 @@ function claimedNow(repo, pr, text, withinMs) {
   return claimedWording({ repo: repo, pr: pr, text: text, listed: listable ? listApprovals(repo.trim(), pr, withinMs) : null });
 }
 
-module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, claimedWording: claimedWording, claimedNow: claimedNow };
+module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, judgeDraftAmong: judgeDraftAmong, claimedWording: claimedWording, claimedNow: claimedNow };
 
 // The command lines, for the is it live mod, which cannot load this file (claude-config#3667).
 //   draft
@@ -290,7 +306,7 @@ module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraf
 if (require.main === module) {
   const usage = function (why) {
     // One line, since a reader of a failed run quotes the last line it printed.
-    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
+    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input, or texts, a list, in place of text, which answers with match, the place in that list of the wording the draft holds | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
     process.exit(2);
   };
   const args = process.argv.slice(3);
@@ -313,7 +329,7 @@ if (require.main === module) {
     let input;
     try { input = JSON.parse(raw); } catch (e) { return usage('The draft to judge could not be read as JSON on standard input'); }
     let judged;
-    try { judged = judgeDraft(input); } catch (e) { return usage('The draft could not be judged: ' + e.message); }
+    try { judged = input && Array.isArray(input.texts) ? judgeDraftAmong(input) : judgeDraft(input); } catch (e) { return usage('The draft could not be judged: ' + e.message); }
     process.stdout.write(JSON.stringify(judged) + '\n');
   });
 }
