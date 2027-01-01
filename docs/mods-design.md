@@ -1360,15 +1360,18 @@ and open to his correction.
   `/remote-control <name>` on a session with no entry gives the exact name, which later messages
   keep; on a connected session it opens a menu; during a turn it waits for the turn's end, by when
   Claude Code may have connected the session, so mod-kit's hook cancels a mod's command there, and
-  also where the session's record cannot be read. The hook is in mod-kit because a mod's own
+  also where the session's record cannot be read, or where Dan disconnected the session by hand while
+  the command waited (#6138: a session can be typed into, and then disconnected, before its own request
+  by name is let go). The hook is in mod-kit because a mod's own
   `command.run` hook does not hear the command that mod runs. A trial of this code with only the
   account's answer made up connected a session 12 seconds after it lost its entry, and left one
   disconnected by hand alone. A switch is a change of account since the last look, never since the last
   entry, so one away and back while a turn runs still counts. The command answers a mod with nothing
   when it connects, and what a refusal answers was not measured, so no entry 15 seconds
-  after the answer counts as refused, and so does no answer in 3 minutes. The prefix and the changed spacing of #5752 stay for what this does not
-  reach: a message sent before the mod looks, a refused command, and a later entry Claude Code opens
-  itself. Its line is: "Auto session name could not connect this session to the Claude app under its
+  after the answer counts as refused, and so does no answer in 3 minutes, counted from the turn's end
+  where the request waits behind a turn (#6138). The prefix and the changed spacing of #5752 stay for
+  what this does not reach: a message sent before the mod looks, a refused command, and a later entry
+  Claude Code opens itself. Its line is: "Auto session name could not connect this session to the Claude app under its
   exact name (the reason), so the app may show "Chat on" and the name."
   The first real switches with this on, on 2026-12-27, showed the 12 seconds of that trial was near the
   edge. Of the sessions a switch dropped at 19:16 ET, the 7 whose look came 2 to 10 seconds after the
@@ -1391,10 +1394,11 @@ and open to his correction.
   The command clears it before it runs, since a disconnect goes through the same command and writes
   its line after. Every other lost entry is connected again, switch or not. A session in Terminal
   types `/remote-control` into its own tab while its turn runs (#6015, approved by Dan on
-  2026-12-30), three times at most for one account in a turn whose connections keep being lost; one
-  that cannot be typed into is connected once the turn and any open dialog are over. A
-  connection lost within 5 minutes counts as a failed try, so one that keeps dropping is opened
-  three times and then said once, in the same line. Whether a disconnect chosen in the phone app writes that line was not
+  2026-12-30), and the command runs with the session's name (#6143). It does so three times at most
+  for one account in a turn whose connections keep being lost; one that cannot be typed into is
+  connected once the turn and any open dialog are over. A connection lost within 5 minutes counts
+  as a failed try, so one that keeps dropping is opened three times and then said once, in the same
+  line. Whether a disconnect chosen in the phone app writes that line was not
   measured; if it does not, that session is connected again. At the next switch that day, with this
   on, 14 sessions lost their entry in the middle of a turn or with a dialog open. The mod connected
   9 of them, 5 to 45 seconds after a turn of theirs ended, and Dan connected 5 by hand. Four of
