@@ -9554,25 +9554,43 @@ Three gates close the three parts of that, all reading commands through one libr
   `stdin-device-refusal`, and this hook's suite holds the hook to them word for word. The rule here
   stays, since it costs nothing and catches the command if Claude Code ever runs the hooks first.
   Since claude-config#5138 the gate asks all of this in one start of python3, where it started two
-  to four: its inline reader loads `lib/agent-overrides.py` and asks it every question
+  to four: its inline reader loads `lib/agent-overrides.py` and asks it the questions
   (`no_verify_answers`), and the bash around it only reads the answers, each cut out by its length.
+  Which answers the gate reads for a command (the one about standard input's device path, and the
+  one about skips) is one rule, `nv_reads` in the gate. The library asks it by starting the gate's
+  own bash on the command (`no-verify-gate.sh reads`) and works out only those answers, or all of
+  them when that start fails, says anything else, or counted other bytes than it was sent.
+  Every python3 the gate starts is started `python3 -I -S` (its reader, and `ps_clean_payload`,
+  `ps_payload_text` and `ps_payload_unread` in `lib/push-scope.sh`), so no file of the folder the
+  hook is started in, no `PYTHON*` setting and no site folder chooses code that runs inside it.
+  Run on 2026-12-31 with a file planted in that folder: a `json.py` let a skip through the gate
+  as it was before this change, and a `json.py`, `shlex.py`, `subprocess.py`, `selectors.py`,
+  `signal.py` or `traceback.py` did so in this change's first build. All are refused now, as is a
+  `.pth` file in a project's virtual environment first on PATH, which `-I` alone still ran.
   git's two reads of a folder (its config list, and where its repository is) run side by side, each
   in a process group of its own, under one stop: the limit `settings.hooks.json` gives this hook,
   less 3 seconds kept back for the refusal, counted from the hook's start. A read still running at
   that stop is killed by its group and the call is refused in the gate's own words (it "ran out of
   time", and "Send the same call again, unchanged"), where before Claude Code cut the hook off at
-  its limit and refused with nothing said. Each read's own 5 second cut is gone: a read has until
-  the stop to answer, and one that never does is refused there, where it used to be cut after 5
-  seconds and the call judged without it. No other answer changed. Replayed on 2026-12-31 through
-  the gate before and the gate after: 4,881 distinct calls from the personal MacBook's agent
+  its limit and refused with nothing said. Where the time was gone before git could be asked, the
+  refusal says that and not that git was reading. A SIGTERM, SIGINT or SIGHUP that reaches the
+  python3 while git reads stops each group first. Not covered: SIGKILL leaves git running, and a
+  signal sent to the gate's bash alone does not reach the python3, which stops git at the gate's
+  own stop (11.9 s later when run on 2026-12-31, the limit at 15). Each read's own 5 second cut is
+  gone: a read has until the stop to answer, and one that never does is refused there, where it
+  used to be cut after 5 seconds and the call judged without it. No other answer changed for a
+  Bash call or a file edit, the only calls the settings send this gate. Replayed on 2026-12-31
+  through the gate before and the gate after: 4,881 distinct calls from the personal MacBook's agent
   transcripts of 2026-12-16 to 2026-12-31 (every call recorded as refused by this gate, every one
   the library before would not pass, every one naming one of 19 skip or config words, and 1 in 8
   of the calls from 2026-12-28 on). All 4,881 got the same exit code and the same words, 33 of
   them refusals. That says nothing of a read that hangs, which no replayed call met. Processor
   time of the whole hook the same day, the median of 9 readings a side taken in turn: `ls -la`
-  0.175 s before and 0.169 after, `git status` 0.120 and 0.109, `git commit -m wip` 0.197 and
-  0.110, a refused `git commit --no-verify` 0.329 and 0.137. Most of what is left is python3
-  compiling the two libraries from their source on every call.
+  0.165 s before and 0.156 after, `git status` 0.119 and 0.120, `git commit -m wip` 0.195 and
+  0.121, a refused `git commit --no-verify` 0.271 and 0.120. The start of bash that asks the rule
+  costs about what `-S` saves, so a command the gate used to start python3 twice for is little
+  faster. Most of what is left is python3 compiling the two libraries from their source on every
+  call.
 - `monitor-action-gate.sh` (PreToolUse, Monitor) refuses a Monitor whose command merges a pull
   request, pushes, commits, or runs `lib/merge-when-ready.sh`. Every merge and push gate is registered
   for Bash, and Claude Code runs a hook only for the tools its matcher names, so a merge inside a

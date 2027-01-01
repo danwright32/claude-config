@@ -114,7 +114,7 @@ ps_clean_payload() {   # $1 = payload text
     *) printf '%s' "$p"; return 0 ;;
   esac
   if command -v python3 >/dev/null 2>&1; then
-    out="$(printf '%s' "$p" | python3 -c '
+    out="$(printf '%s' "$p" | python3 -I -S -c '
 import re, sys
 pat = re.compile(rb"(?<!\\)((?:\\\\)*)\\u([dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|[dD][89a-fA-F][0-9a-fA-F]{2})")
 def fix(m):
@@ -181,7 +181,7 @@ ps_unparsed_refuse() {
 ps_payload_text() {
   local p="${1-}" more=""
   if command -v python3 >/dev/null 2>&1; then
-    more="$(printf '%s' "$p" | python3 -c '
+    more="$(printf '%s' "$p" | python3 -I -S -c '
 import json, sys
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 out = []
@@ -240,7 +240,7 @@ ps_payload_unread() {
     [ "$rc" -eq 0 ] && return 1
     [ "$rc" -eq 1 ] && return 0
   fi
-  printf '%s' "$p" | PS_FIELD="$f" python3 -c '
+  printf '%s' "$p" | PS_FIELD="$f" python3 -I -S -c '
 import json, os, sys
 f = os.environ["PS_FIELD"]
 try:

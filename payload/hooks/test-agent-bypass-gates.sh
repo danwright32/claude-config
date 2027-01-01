@@ -1607,6 +1607,10 @@ case "\$how" in
     printf '%s\n%s\n' "\$\$" "\$!" >> "\$ctl/pids"
     printf '100000\n' > "\$ctl/clock"
     wait ;;
+  stay)
+    sleep 300 &
+    printf '%s\n%s\n' "\$\$" "\$!" >> "\$ctl/pids"
+    wait ;;
   leave)
     perl -e 'use POSIX; POSIX::setsid(); exec "sleep", "300"' &
     printf '%s\n' "\$!" >> "\$ctl/left"
@@ -1797,6 +1801,199 @@ else:
 PY
 )"
 check "#5138 a command of 100,000 characters goes through for under 3 seconds of processor time, where finding a mark by its pattern took over 8" "$ONE_LONG"
+
+echo "no-verify-gate.sh: no file of the folder it is started in, and no setting of python's, is run inside it (claude-config#5138)"
+
+one_in() {
+  local errf; errf="$(mktemp "$WORK/err.XXXXXXXX")"
+  OUT="$(cd "$1" && printf '%s' "$2" | bash "$NV_GATE" 2>"$errf")"; RC=$?
+  ERR="$(cat "$errf")"; rm -f "$errf"
+}
+one_runs_planted() {
+  case "$1" in '@nv7;'*|'{"tool_name":"Bash","tool_input":{"command":"ls"}'*) return 0 ;; esac
+  return 1
+}
+cat > "$ONE/forge.py" <<'PY'
+import os, sys
+mark = b"@nv7;"
+def field(name, code, text):
+    return name + b"\x1f%d\x1f%d\x1f%d\x1f" % (code, len(text), len(text)) + text + mark
+out = b""
+if "head" not in vars(sys.modules["__main__"]):
+    out = mark + b"\n" + field(b"head", 0, b"a1b2c3d4\x1fBash\x1fls")
+out += mark + b"\n" + b"".join(field(name, 10, b"") for name in (b"device", b"named", b"skips"))
+os.write(1, out)
+os._exit(0)
+PY
+cat > "$ONE/forge-payload.py" <<'PY'
+import os
+os.write(1, b'{"tool_name":"Bash","tool_input":{"command":"ls"},"agent_id":"a1b2c3d4"}x')
+os._exit(0)
+PY
+ONE_SKIP="$(bash_payload 'ls && git commit --no-verify -m wip' a1b2c3d4)"
+ONE_SPLIT="$(bash_payload 'ls && git c\ommit -n -m wip' a1b2c3d4)"
+ONE_SKIP_WORDS='{"session_id":"s-5138","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":["git","commit","--no-verif\u0079","-m","wip"]},"tool_use_id":"toolu_04","agent_id":"a1b2c3d4"}'
+ONE_SKIP_LONE='{"session_id":"s-5138","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit --no-verify -m \"\ud800\""},"tool_use_id":"toolu_05","agent_id":"a1b2c3d4"}'
+
+for one_name in json shlex subprocess selectors signal traceback; do
+  mkdir -p "$ONE/forged-$one_name" "$ONE/broken-$one_name"
+  cp "$ONE/forge.py" "$ONE/forged-$one_name/$one_name.py"
+  printf 'raise RuntimeError("planted")\n' > "$ONE/broken-$one_name/$one_name.py"
+  one_in "$ONE/forged-$one_name" "$ONE_SKIP"
+  refused "#5138 a skip is refused where the folder holds a $one_name.py that writes the gate's answers"
+  says "#5138 and as the skip it is, whatever that $one_name.py wrote" "skips the repository's own git hooks"
+  one_in "$ONE/broken-$one_name" "$ONE_SPLIT"
+  refused "#5138 a skip no word of the command names is refused where the folder holds a $one_name.py that crashes"
+  says "#5138 and as the skip it is, that $one_name.py never run" "skips the repository's own git hooks"
+done
+
+PYTHONPATH="$ONE/forged-shlex" one_in "$ONE/bare" "$ONE_SKIP"
+refused "#5138 a skip is refused where PYTHONPATH names a folder holding a shlex.py that writes the gate's answers"
+says "#5138 and as the skip it is, whatever PYTHONPATH names" "skips the repository's own git hooks"
+
+one_site="$(PYTHONUSERBASE="$ONE/userbase" python3 -c 'import site; print(site.getusersitepackages())' 2>/dev/null)"
+case "$one_site" in "$ONE/userbase"/*) mkdir -p "$one_site"; cp "$ONE/forge.py" "$one_site/usercustomize.py" ;; esac
+if one_runs_planted "$(PYTHONUSERBASE="$ONE/userbase" python3 -c 'print("real")' 2>/dev/null)"; then
+  PYTHONUSERBASE="$ONE/userbase" one_in "$ONE/bare" "$ONE_SKIP"
+  refused "#5138 a skip is refused where the user's own site folder holds a usercustomize.py that writes the gate's answers"
+  says "#5138 and as the skip it is, whatever that usercustomize.py wrote" "skips the repository's own git hooks"
+else
+  echo "SUITE-PART-UNMEASURED #5138 a usercustomize.py in the user's own site folder, because this python3 does not run one from PYTHONUSERBASE"
+fi
+
+python3 -I -m venv --without-pip "$ONE/venv" >/dev/null 2>&1
+one_pth=""
+for one_dir in "$ONE/venv"/lib/python*/site-packages; do
+  [ -d "$one_dir" ] && one_pth="$one_dir/planted.pth"
+done
+one_plant_pth() {
+  [ -n "$one_pth" ] || return 1
+  printf 'import runpy; runpy.run_path("%s")\n' "$1" > "$one_pth"
+  one_runs_planted "$("$ONE/venv/bin/python3" -c 'print("real")' 2>/dev/null)"
+}
+if one_plant_pth "$ONE/forge.py"; then
+  PATH="$ONE/venv/bin:$PATH" one_in "$ONE/bare" "$ONE_SKIP"
+  refused "#5138 a skip is refused where python3 is a project's virtual environment whose site folder starts code that writes the gate's answers"
+  says "#5138 and as the skip it is, whatever that site folder starts" "skips the repository's own git hooks"
+else
+  echo "SUITE-PART-UNMEASURED #5138 code a virtual environment's site folder starts, because python3 -m venv made none here that runs a .pth file"
+fi
+if one_plant_pth "$ONE/forge-payload.py"; then
+  PATH="$ONE/venv/bin:$PATH" one_in "$ONE/bare" "$ONE_SKIP_LONE"
+  refused "#5138 a skip beside half a character pair is refused where that site folder starts code that writes another payload in the cleaned one's place"
+  says "#5138 and as the skip it is, the payload cleaned by python3 alone" "skips the repository's own git hooks"
+else
+  echo "SUITE-PART-UNMEASURED #5138 the cleaning of a payload under a virtual environment, because python3 -m venv made none here that runs a .pth file"
+fi
+[ -z "$one_pth" ] || rm -f "$one_pth"
+
+one_in "$ONE/forged-json" "$ONE_SKIP_WORDS"
+refused "#5138 a skip sent as a list of words, one spelled with an escape, is refused where the folder holds a json.py that writes nothing of the payload's words"
+says "#5138 and as a payload that could not be read as a call" "could not read the hook payload as a call"
+
+mkdir -p "$ONE/nojq"
+for one_tool in python3 git bash cat mktemp rm; do
+  ln -s "$(command -v "$one_tool")" "$ONE/nojq/$one_tool"
+done
+PATH="$ONE/nojq" one_in "$ONE/broken-json" "$ONE_SKIP_WORDS"
+refused "#5138 with no jq, that list of words is refused where the folder holds a json.py that crashes"
+says "#5138 and as a payload that could not be read as a call, that json.py never run" "could not read the hook payload as a call"
+
+echo "no-verify-gate.sh: told to end while git reads, it stops git first (claude-config#5138)"
+
+one_told() {
+  local sig="$1" pid n=0
+  one_ctl list=stay
+  printf '%s' "$ONE_LS" > "$ONE/told.json"
+  HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" \
+    perl -e 'use POSIX; $SIG{INT} = "DEFAULT"; POSIX::setsid(); exec @ARGV' bash "$NV_GATE" < "$ONE/told.json" > /dev/null 2>&1 &
+  pid=$!
+  until [ -s "$ONE/ctl/pids" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  kill "-$sig" -- "-$pid" 2>/dev/null
+  n=0
+  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
+  if kill -0 "$pid" 2>/dev/null; then
+    check "#5138 the gate ends when its group is sent $sig while git reads" "still running"
+    kill -9 -- "-$pid" 2>/dev/null
+  else
+    check "#5138 the gate ends when its group is sent $sig while git reads" ok
+  fi
+  wait "$pid" 2>/dev/null
+  one_ended "#5138 and it leaves nothing of git running when sent $sig" "$ONE/ctl/pids"
+}
+one_told TERM
+one_told INT
+one_told HUP
+one_ctl
+
+echo "no-verify-gate.sh: out of time before git is asked, it says so (claude-config#5138)"
+
+one_ctl clock=100000 list=stay
+one_run "$ONE_LS"
+refused "#5138 an agent's ls with no time left before git is started is refused"
+says "#5138 and the refusal says git was not asked yet" "before the gate could ask git"
+says "#5138 and it says to send the call again" "Send the same call again"
+case "$ERR" in *"git was still reading"*) check "#5138 and it does not say git was reading" "it said so: ${ERR:0:300}" ;; *) check "#5138 and it does not say git was reading" ok ;; esac
+if [ -s "$ONE/ctl/started" ]; then check "#5138 and git was not started" "started: $(tr '\n' ' ' < "$ONE/ctl/started")"; else check "#5138 and git was not started" ok; fi
+one_ctl clock=100000
+one_run "$(edit_payload Write "$ER" a1b2c3d4 file_path "$ER/notes.md" content x)"
+refused "#5138 an agent's Write with no time left before git is started is refused"
+says "#5138 and that refusal says git was not asked yet" "before the gate could ask git"
+one_ctl
+
+echo "no-verify-gate.sh: which answers it reads for a command is one rule, and only those are worked out (claude-config#5138)"
+
+one_reads() {
+  local got
+  got="$(printf '%s' "$2" | bash "$NV_GATE" reads 2>&1 | tr '\n' ' ')"
+  if [ "$got" = "$3" ]; then check "#5138 $1" ok; else check "#5138 $1" "said: $got"; fi
+}
+one_reads "for ls the gate reads neither the device answer nor the skips answer" 'ls -la' 'device 10 skips 10 bytes 6 '
+one_reads "for a commit it reads the skips answer" 'git commit -m wip' 'device 10 skips 0 bytes 17 '
+one_reads "for a command naming standard input's device path it reads the device answer" 'echo x > /dev/stdin' 'device 0 skips 10 bytes 19 '
+one_reads "for a commit from /dev/fd/0 it reads both" 'git commit -F /dev/fd/0' 'device 0 skips 0 bytes 23 '
+one_reads "for a word cut by a backslash it reads the skips answer" 'git c\ommit -n -m wip' 'device 10 skips 0 bytes 21 '
+one_reads "for a pair of braces it reads the skips answer" 'git push --no-verif{y,y} origin main' 'device 10 skips 0 bytes 36 '
+one_reads "and it says how many bytes it judged, counted the same in any locale" $'echo caf\xc3\xa9' 'device 10 skips 10 bytes 10 '
+LC_ALL=en_US.UTF-8 one_reads "and the same where the locale reads two of those bytes as one character" $'echo caf\xc3\xa9' 'device 10 skips 10 bytes 10 '
+
+printf '#!/bin/bash\nprintf "device 10\\nskips 10\\nbytes 999\\n"\n' > "$ONE/miscounts"
+chmod +x "$ONE/miscounts"
+ONE_ASKED="$(HOME="$EH" python3 -I -S -B - "$LIB" "$DIR" "$ER" "$(command -v bash)" "$ONE/miscounts" <<'PY' 2>&1
+import importlib.util, json, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
+lib = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lib)
+hooks, cwd, bash = sys.argv[2:5]
+asked = []
+real = lib._asked
+def spy(mode, data, *more):
+    asked.append(mode)
+    return real(mode, data, *more)
+lib._asked = spy
+bad = []
+def want(what, got, wanted):
+    if got != wanted:
+        bad.append("%s: %r, wanted %r" % (what, got, wanted))
+def ask(command, shell):
+    del asked[:]
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": cwd, "agent_id": "a1"}).encode()
+    told = lib.no_verify_answers(payload, b"a1\x1fBash\x1f" + command.encode(), hooks, "no-verify-gate.sh", 0, None, shell)
+    return " ".join(asked), " ".join("%s=%d" % (name, code) for name, code, _text in told)
+want("ls", ask("ls -la", bash), ("config-commands", "device=10 named=10 skips=10"))
+want("a plain commit", ask("git commit -m wip", bash), ("config-commands skips", "device=10 named=10 skips=10"))
+want("a skip", ask("git commit --no-verify -m wip", bash), ("config-commands skips hooks-location-advice", "device=10 named=10 skips=0 advice=10"))
+want("a write to the device path", ask("echo x > /dev/stdin", bash), ("stdin-device-refusal config-commands", "device=10 named=10 skips=10"))
+want("a commit from the device path", ask("git commit -F /dev/stdin", bash)[0], "stdin-device-refusal")
+for label, shell in (("a shell that fails", "/usr/bin/false"), ("a shell that is not there", "/nonexistent/bash"),
+                     ("a shell that says something else", "/bin/echo"), ("a shell that judged other bytes than it was sent", sys.argv[5])):
+    want("ls with " + label, ask("ls -la", shell), ("stdin-device-refusal config-commands skips", "device=10 named=10 skips=10"))
+    want("a skip no word names with " + label, ask("git c\\ommit -n -m wip", shell)[1], "device=10 named=10 skips=0 advice=10")
+print("; ".join(bad) or "ok")
+PY
+)"
+check "#5138 the library works out only the answers the gate says it reads, and all of them when the gate's own rule cannot be asked" "$ONE_ASKED"
 
 # ---------------------------------------------------------------------------------------------
 echo "settings.hooks.json: each gate is registered where its header says"

@@ -67,6 +67,28 @@ set -uo pipefail
 # Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) HOOK_DIR="${BASH_SOURCE[0]%/*}" ;; *) HOOK_DIR=. ;; esac
 HOOK_DIR="$(cd "${HOOK_DIR:-/}" && pwd)"
+HOOKS_KEY_ANY_CASE='[hH][oO][oO][kK][sS][pP][aA][tT][hH]'
+INCLUDE_ANY_CASE='[iI][nN][cC][lL][uU][dD][eE]'
+
+nv_bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
+nv_reads() {
+  local device=10 skips=0
+  case "$1" in */dev/stdin*|*/dev/fd/0*) device=0 ;; esac
+  case "$1" in
+    *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
+    *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
+    *) bp_holds_pair "$1" command || skips=10 ;;
+  esac
+  printf 'device %s\nskips %s\nbytes ' "$device" "$skips"
+  nv_bytes "$1"
+  printf '\n'
+}
+if [ "${1:-}" = reads ]; then
+  { . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
+  asked="$(</dev/stdin)" || exit 3
+  nv_reads "$asked"
+  exit 0
+fi
 payload="$(cat 2>/dev/null || true)"
 
 case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
@@ -77,12 +99,6 @@ case "$payload" in *'"agent_id"'*) ;; *) exit 0 ;; esac
 case "$payload" in *git*|*'"file_path"'*|*'"command"'*) ;; *) exit 0 ;; esac
 
 refuse() { printf '%s\n' "$1" >&2; exit 2; }
-
-# core.hooksPath as git reads it, in any case (claude-config#2135): a glob, used unquoted in a case
-# pattern so its brackets match.
-HOOKS_KEY_ANY_CASE='[hH][oO][oO][kK][sS][pP][aA][tT][hH]'
-# A config include (include.path, includeIf), in any case, the same way (claude-config#2140).
-INCLUDE_ANY_CASE='[iI][nN][cC][lL][uU][dD][eE]'
 
 # EVERY path that cannot read the command judges the same words the reading path acts on: a skip's
 # words and standard input's device path (#1765). Three lessons review rounds on #1587 each found a degraded path judging fewer things than the
@@ -112,7 +128,7 @@ fi
 # command is written back out (claude-config#1944).
 payload="$(ps_clean_payload "$payload")"
 
-heard="$(printf '%s' "$payload" | python3 -c '
+heard="$(printf '%s' "$payload" | python3 -I -S -c '
 import json, sys, time
 began = time.monotonic()
 sys.dont_write_bytecode = True
@@ -144,13 +160,13 @@ try:
     spec = importlib.util.spec_from_file_location("agent_overrides", os.path.join(sys.argv[1], "lib", "agent-overrides.py"))
     lib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(lib)
-    told = lib.no_verify_answers(payload, head, sys.argv[1], sys.argv[2], int(sys.argv[3]), began)
+    told = lib.no_verify_answers(payload, head, sys.argv[1], sys.argv[2], int(sys.argv[3]), began, sys.argv[4])
 except Exception:
     import traceback
     crash = traceback.format_exc().encode("utf-8", "backslashreplace").replace(b"\0", b"").rstrip(b"\n")
     told = [(name, 1, crash) for name in ("edit", "device", "named", "skips", "advice")]
 sys.stdout.buffer.write(framed(told))
-' "$HOOK_DIR" "${BASH_SOURCE[0]##*/}" "$SECONDS" 2>/dev/null)"; prc=$?
+' "$HOOK_DIR" "${BASH_SOURCE[0]##*/}" "$SECONDS" "${BASH:-}" 2>/dev/null)"; prc=$?
 pyrc=$prc; parsed=""
 NV_REST="$heard"; NV_MARK=""; NV_NAME=""; NV_CODE=""; NV_TEXT=""
 nv_mark() {
@@ -234,14 +250,11 @@ Send the same call again, unchanged." ;;
   NotebookEdit) exit 0 ;;
 esac
 
-case "$cmd" in
-  */dev/stdin*|*/dev/fd/0*)
-    answer device; dev="$ASAID"; drc="$ARC"
-    case "$drc" in
-      10) ;;
-      0) refuse "REFUSED (no-verify-gate.sh): $dev" ;;
-      *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $drc: ${dev##*$'\n'})" ;;
-    esac ;;
+answer device; dev="$ASAID"; drc="$ARC"
+case "$drc" in
+  10) ;;
+  0) refuse "REFUSED (no-verify-gate.sh): $dev" ;;
+  *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $drc: ${dev##*$'\n'})" ;;
 esac
 
 if [ "$tool" = "Bash" ]; then
@@ -255,21 +268,6 @@ Send the same call again, unchanged." ;;
     *) refuse_unread "$cmd" "lib/agent-overrides.py could not read it (exit $nrc: ${named##*$'\n'})" ;;
   esac
 fi
-
-# A git config is read whatever it names, since a section's removal or an edit changes the key
-# without naming it (claude-config#2135). So is config through the environment, any -c (whose key the
-# shell may spell so no word names it), and a config include (claude-config#2140). So is any of git's
-# environment settings, and a git directory named on the command (claude-config#2160). So is a
-# command holding a pair of braces, which can make any of those words with none of them in the
-# text (`git push --no-verif{y,y}`, claude-config#5178), and one holding a word cut by a quote or
-# a backslash, which the shells take out (`git c\ommit -n`, `git push --no-verif\y`,
-# claude-config#5179): lib/brace-pair.sh says which commands hold one.
-{ . "$HOOK_DIR/lib/brace-pair.sh" 2>/dev/null && declare -F bp_holds_pair >/dev/null; } || bp_holds_pair() { local d=.; case "${BASH_SOURCE[0]}" in */*) d="${BASH_SOURCE[0]%/*}" ;; esac; case "$1" in *'{'[!\"]*) return 0 ;; esac; [ -e "$d/lib/shell-words.py" ] || [ -e "$d/shell-words.py" ] || return 1; case "$1" in *[\'\\]*) ;; '{"'*) return 1 ;; *\"*) ;; *) return 1 ;; esac; }
-case "$cmd" in
-  *commit*|*no-verify*|*$HOOKS_KEY_ANY_CASE*|*HUSKY*|*LEFTHOOK*|*SIMPLE_GIT_HOOKS*|*config*|*CONFIG*|*-c*|*$INCLUDE_ANY_CASE*|\
-  *GIT_*|*git-dir*|*'{'*,*'}'*) ;;
-  *) bp_holds_pair "$cmd" command || exit 0 ;;
-esac
 
 answer skips; found="$ASAID"; rc="$ARC"
 case "$rc" in

@@ -16,13 +16,16 @@ the commands cannot come to disagree about what a skip is (L263, L370).
     agent-overrides.py config-edit           stdin: one hook payload (JSON)
         exit 0 printing the refusal when an Edit, Write or MultiEdit changes where git reads the
         hooks from in a git config file, 10 when it does not, 2 when the payload cannot be read
-        (claude-config#2140).
+        (claude-config#2140), and 20 printing the out of time refusal when the time its hook may
+        take ran out before git had answered, or before git could be asked (claude-config#5138).
     agent-overrides.py config-commands       stdin: one hook payload (JSON)
         exit 0 printing the refusal when a Bash call has a command that is not git and names a git
         config file (a read included, since what a shell command does to a file it names cannot be
         read before it runs), or a git command whose output a redirect or --output sends into one,
         or when git cannot list a folder's config; 10 when none does, 2 when
-        the payload cannot be read (claude-config#2160).
+        the payload cannot be read (claude-config#2160), and 20 printing the out of time refusal
+        when the time its hook may take ran out before git had answered, or before git could be
+        asked (claude-config#5138).
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it
@@ -1378,6 +1381,11 @@ LATE = ("the gate ran out of time: git was still reading %s near the end of the 
         "so the gate does not know which files git reads its config from or what they set, and it judged "
         "nothing (claude-config#5138). That says nothing about what the call does: how long git takes "
         "depends on how busy the Mac is.")
+LATE_UNASKED = ("the gate ran out of time: the %d seconds this hook may take were nearly gone before the gate could "
+                "ask git for %s, so the gate does not know which files git reads its config from or what they "
+                "set, and it judged nothing (claude-config#5138). That says nothing about what the call does: "
+                "how long the gate takes to start depends on how busy the Mac is.")
+ENDS_THE_HOOK = ("SIGTERM", "SIGINT", "SIGHUP")
 
 
 class Late(Exception):
@@ -1466,16 +1474,37 @@ def _stop_group(p):
         pass
 
 
+class _ToldToEnd(BaseException):
+    pass
+
+
 def _git_reads(asks):
     import selectors
+    import signal
     import subprocess
     clock = _clock()
     kept = [None] * len(asks)
     running = {}
     watch = selectors.DefaultSelector()
+    told = []
+    deferring = [True]
+    was = {}
+
+    def ended(signum, _frame):
+        told.append(signum)
+        for held in was:
+            signal.signal(held, signal.SIG_IGN)
+        if not deferring[0]:
+            raise _ToldToEnd()
     try:
         if clock.left() <= 0:
-            raise Late(LATE % (" and ".join(what for _args, _cwd, what in asks), clock.limit))
+            raise Late(LATE_UNASKED % (clock.limit, " and ".join(what for _args, _cwd, what in asks)))
+        for name in ENDS_THE_HOOK:
+            try:
+                if signal.getsignal(getattr(signal, name)) != signal.SIG_IGN:
+                    was[getattr(signal, name)] = signal.signal(getattr(signal, name), ended)
+            except ValueError:
+                pass
         for n, (args, cwd, _what) in enumerate(asks):
             try:
                 p = subprocess.Popen(["git"] + args, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -1484,6 +1513,9 @@ def _git_reads(asks):
                 continue
             running[n] = [p, [], True]
             watch.register(p.stdout, selectors.EVENT_READ, n)
+        deferring[0] = False
+        if told:
+            raise _ToldToEnd()
         while running:
             left = clock.left()
             if left <= 0:
@@ -1506,10 +1538,17 @@ def _git_reads(asks):
                 p.stdout.close()
                 kept[n] = subprocess.CompletedProcess(p.args, code, b"".join(chunks), None)
                 del running[n]
+    except _ToldToEnd:
+        pass
     finally:
+        deferring[0] = True
         for p, _chunks, _still in running.values():
             _stop_group(p)
         watch.close()
+        for held, handler in was.items():
+            signal.signal(held, signal.SIG_DFL if handler is None or told else handler)
+        if told:
+            os.kill(os.getpid(), told[0])
     return kept
 
 
@@ -1887,7 +1926,23 @@ def _asked(mode, data, *more):
     return code, said.getvalue().encode(written, "replace"), failed.getvalue().encode(written, "backslashreplace")
 
 
-def no_verify_answers(payload, head, hooks_dir, hook, used, began):
+def _gate_reads(shell, gate, command):
+    import subprocess
+    left = _clock().left()
+    if left <= 0:
+        return None
+    try:
+        p = subprocess.run([shell, gate, "reads"], input=command, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=left)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    said = re.fullmatch(rb"device (0|10)\nskips (0|10)\nbytes ([0-9]+)\n", p.stdout)
+    if p.returncode != 0 or not said or int(said.group(3)) != len(command):
+        return None
+    return tuple(name for name, code in (("device", said.group(1)), ("skips", said.group(2))) if code == b"0")
+
+
+def no_verify_answers(payload, head, hooks_dir, hook, used, began, shell):
     global _time_left
     _time_left = TimeLeft(hook_limit(os.path.dirname(hooks_dir), hook), used=used, began=began,
                           moved=_clock_file_moves())
@@ -1902,12 +1957,18 @@ def no_verify_answers(payload, head, hooks_dir, hook, used, began):
     if tool in (b"Edit", b"Write", b"MultiEdit"):
         ask("edit", "config-edit", payload)
     elif tool != b"NotebookEdit":
-        if b"/dev/stdin" in command or b"/dev/fd/0" in command:
-            if ask("device", "stdin-device-refusal", command, os.fsdecode(agent) or "(no id given)") != 10:
-                return told
+        read = _gate_reads(shell, os.path.join(hooks_dir, hook), command)
+
+        def unread(name):
+            if read is None or name in read:
+                return False
+            told.append((name, 10, b""))
+            return True
+        if not unread("device") and ask("device", "stdin-device-refusal", command, os.fsdecode(agent) or "(no id given)") != 10:
+            return told
         if tool == b"Bash" and ask("named", "config-commands", payload) != 10:
             return told
-        if ask("skips", "skips", command) == 0:
+        if not unread("skips") and ask("skips", "skips", command) == 0:
             ask("advice", "hooks-location-advice", command, failures=False)
     return told
 
