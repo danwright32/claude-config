@@ -25,6 +25,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handbacks  # noqa: E402
 import os_clock  # noqa: E402
 
+STARTED = time.monotonic()
+CHECK_SECONDS = 10
 PS_SECONDS = 5
 ANSWER_SECONDS = 3
 MAX_REFUSALS = 2
@@ -152,13 +154,28 @@ def environ_names(pid):
     return {w.partition('=')[0] for w in words} or None
 
 
+def program_of(pid):
+    stand_in = os.environ.get('AGENT_LEFTOVERS_PS')
+    try:
+        if stand_in is not None:
+            with open(stand_in + '.programs', encoding='utf-8', errors='replace') as f:
+                return json.load(f).get(str(pid))
+        if sys.platform == 'darwin':
+            path = ctypes.create_string_buffer(4096)
+            size = ctypes.CDLL(None).proc_pidpath(pid, path, len(path))
+            return os.fsdecode(path.raw[:size]) if size > 0 else None
+        return os.readlink('/proc/%d/exe' % pid)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def opened_by_the_system(rows):
     return [pid for pid, parent, pgid in rows if parent == 1 and pid == pgid]
 
 
 def an_apps_own(members, facts, opened):
-    for pid, started, command in members:
-        bundle = BUNDLE.match(command)
+    for pid, started, _ in members:
+        bundle = BUNDLE.match(program_of(pid) or '')
         if not bundle:
             return False
         names = environ_names(pid)
@@ -167,7 +184,7 @@ def an_apps_own(members, facts, opened):
                 return False
             continue
         if bundle.group(2) or not any(
-                facts[p][1].startswith(bundle.group(1) + 'MacOS/') and 0 <= started - facts[p][0] <= APP_OPENING
+                0 <= started - facts[p][0] <= APP_OPENING and (program_of(p) or '').startswith(bundle.group(1) + 'MacOS/')
                 for p in opened if p in facts and facts[p][0] is not None):
             return False
     return True
@@ -491,9 +508,10 @@ def not_yet_shown(path):
 
 
 def accepted_handbacks(transcript, wait):
-    found = handbacks.read(transcript, time.monotonic() + ANSWER_SECONDS)
+    until = min(time.monotonic() + ANSWER_SECONDS, STARTED + CHECK_SECONDS)
+    found = handbacks.read(transcript, until)
     if found and wait:
-        found = handbacks.until_answered(found, lambda deadline: handbacks.read(transcript, deadline), ANSWER_SECONDS)
+        found = handbacks.until_answered(found, lambda deadline: handbacks.read(transcript, deadline), until - time.monotonic())
     return len(found.reports) if found else None
 
 
@@ -586,7 +604,7 @@ def gate(payload):
     if action == 'refuse':
         return action, text
 
-    unsure = [p for p in found['unsure'] if once(os.path.join(said_dir, '%s.unplaced.%s' % (session, key(p))))]
+    unsure = [p for p in found['unsure'] if key(p) not in settled and once(os.path.join(said_dir, '%s.unplaced.%s' % (session, key(p))))]
     for why in UNPLACED:
         some = [p for p in unsure if p['why'] == why]
         if some:

@@ -42,15 +42,16 @@ fs_settle() {
   case "$clear_gb" in ''|*[!0-9]*) clear_gb=5 ;; esac
   case "$clear_seconds" in ''|*[!0-9]*) clear_seconds=1800 ;; esac
   case "$verdict" in 0|5) healthy=yes ;; 3|4) ;; *) return 0 ;; esac
+  [ "$verdict" -ne 0 ] || fs_forget_told swap
   if [ "$healthy" = yes ] && [ -n "$room" ] && [ "$room" -ge "$clear_gb" ]; then
-    fs_forget_told
+    fs_forget_told disk
     [ ! -e "$record" ] || rm -f "$record" 2>/dev/null
     return 0
   fi
   [ ! -f "$record" ] || IFS= read -r since 2>/dev/null < "$record" || [ -n "$since" ] || since=""
   case "$since" in *[!0-9]*) since="" ;; esac
   [ -z "$since" ] || [ "$since" -le "$FS_NOW" ] || since=""
-  if [ -n "$since" ] && [ $((FS_NOW - since)) -ge "$clear_seconds" ]; then fs_forget_told; fi
+  if [ -n "$since" ] && [ $((FS_NOW - since)) -ge "$clear_seconds" ]; then fs_forget_told disk; fi
   if [ "$healthy" = no ]; then
     [ ! -e "$record" ] || rm -f "$record" 2>/dev/null
   elif [ -z "$since" ]; then
@@ -60,15 +61,23 @@ fs_settle() {
 }
 
 fs_forget_told() {
-  local file was gone=()
+  local file was kinds keep swap gone=()
   for file in "$FS_DIR"/*; do
     [ -f "$file" ] || continue
     case "${file##*/}" in last-check*|healthy-since) continue ;; esac
     was=""; IFS= read -r was 2>/dev/null < "$file"
-    if [ "$verdict" -ne 0 ]; then
-      case " ${was#* } " in
-        *" 5 "*) [ "$was" = "- 5" ] || printf '%s' "- 5" 2>/dev/null > "$file"; continue ;;
-      esac
+    kinds=" ${was#* } "; keep=""; swap=no
+    case "$kinds" in *" 5 "*) swap=yes ;; esac
+    if [ "$1" = disk ]; then
+      [ "$swap" = no ] || keep="- 5"
+    else
+      [ "$swap" = yes ] || continue
+      kinds="${kinds/ 5 / }"; kinds="${kinds% }"
+      [ -z "$kinds" ] || keep="${was%% *}$kinds"
+    fi
+    if [ -n "$keep" ]; then
+      [ "$was" = "$keep" ] || printf '%s' "$keep" 2>/dev/null > "$file"
+      continue
     fi
     gone+=("$file")
   done

@@ -2436,6 +2436,19 @@ printf '5 4' > "$NSTATE_EP/sess_band5-agent-a1"
 band5="$(EP_SWAP="$SWAP_NEAR_FULL" hears sess-band5 a1 "$ROOM")"
 check "a fall told with 25 to 30 GB free, band 5, is never read as the swap warning, answer 5, already said" \
   "$([ "$band5" = told ] && echo ok || echo "$band5")"
+swap_hears(){ EP_SWAP="$SWAP_NEAR_FULL" hears "$@"; }
+for who in prompt tool a1; do
+  swap_again="$(swap_hears "sess-swapagain-$who" "$who" "$OVER") $(hears "sess-swapagain-$who" "$who" "$OVER") $(swap_hears "sess-swapagain-$who" "$who" "$OVER")"
+  check "swap that filled, recovered and filled again is told to $who each time, with the disk less than 5 GB above the floor" \
+    "$([ "$swap_again" = "told quiet told" ] && echo ok || echo "$swap_again")"
+done
+swap_hears sess-swapelse a1 "$OVER" >/dev/null
+hears sess-swapagain-tool tool "$OVER" >/dev/null
+check "a swap recovery one session saw lets the next filling be told to another" \
+  "$([ "$(swap_hears sess-swapelse a1 "$OVER")" = told ] && echo ok || echo quiet)"
+swap_disk="$(hears sess-swapdisk a1 "$UNDER") $(swap_hears sess-swapdisk a1 "$OVER") $(hears sess-swapdisk a1 "$OVER") $(hears sess-swapdisk a1 "$UNDER") $(swap_hears sess-swapdisk a1 "$OVER")"
+check "and that recovery clears the swap warning alone: a disk still near the floor is not told again" \
+  "$([ "$swap_disk" = "told told quiet quiet told" ] && echo ok || echo "$swap_disk")"
 NT4="$TMPROOT/nt4"; mkdir -p "$NT4"
 t_blind="$(tool_payload sess-tblind a1 | FREE_SPACE_BYTES=nonsense FREE_SPACE_NOW="$T0" FREE_SPACE_STATE_DIR="$NT4" \
   FREE_SPACE_PATH=/fixture FREE_SPACE_NUDGE_STATE_DIR="$NSTATE_T" bash "$TOOL_NUDGE" 2>&1)"

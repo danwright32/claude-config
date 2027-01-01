@@ -9019,9 +9019,12 @@ How a process is tied to the agent that started it, measured on the personal Mac
   (claude-config#4557). On 2026-12-31 the numbers on the personal MacBook went round in minutes, and
   five groups there that no session had started had no leader: four app helpers and an audio
   driver's crash reporter. So a group with nothing tying it to the agent is passed over when every process in
-  it is an app's own: it runs from inside a `.app`, and its environment holds a name macOS gives an
+  it is an app's own: its program is inside a `.app`, and its environment holds a name macOS gives an
   app (`__CFBundleIdentifier`, `XPC_SERVICE_NAME`) and no `CLAUDE_CODE_SESSION_ID`, which everything
-  a session starts inherits. Only the names are looked at, never a value, and none is printed.
+  a session starts inherits. The program is the path macOS gives for the process id, never the
+  command line, where a `.app` can be an argument and a path with a space in it cannot be told from
+  one; a process with no such path to read is reported. Only the names in the environment are looked
+  at, never a value, and none is printed.
   Where macOS does not show the environment (Chrome's, on that Mac), a helper is passed over only
   when that app's own main program was opened by the system and started no more than
   `APP_OPENING` (60) seconds before it. An app's main program whose environment cannot be read is
@@ -9081,15 +9084,17 @@ What a session now sees:
   be matched to any shell, and when every process left in the group started after the agent's
   command ended. The notice says to stop one only once no agent still running turns out to have
   started it. Each such process, by its id and start time together, is said once in a session,
-  whichever agent finishes first, and not once for each agent (claude-config#6050).
+  whichever agent finishes first, and not once for each agent (claude-config#6050). One the agent
+  already named in a report, or was already reported as leaving, is not said this way later.
 - A notice can come with a hand back that the scratchpad check, which runs next, or another hook on
   the same event refuses, and a refused hand back shows no notice. So its text is kept in
   `~/.claude/state/agent-leftovers/agents/<session>.<agent>.unsaid` and comes with each attempt
   this hook lets through, until the agent's transcript shows one was accepted or the agent stops.
   The transcript is read by `hooks/lib/handbacks.py`, which the scratchpad check uses too. A stop
   that follows an accepted hand back says it no more; where the answer is not written yet, the stop
-  waits for it, `ANSWER_SECONDS` (3) at most, and then shows the notice, which may be a second time.
-  Where the transcript cannot be read, the first attempt this hook lets through is taken as shown.
+  waits for it, and then shows the notice, which may be a second time. Reading and waiting together
+  take `ANSWER_SECONDS` (3) at most, and less when the check has little of its `CHECK_SECONDS` (10) left.
+  Where the transcript cannot be read in that time, the first attempt this hook lets through is taken as shown.
   The orchestrating session's copy is spooled once, at the first attempt. Should the agent die
   between attempts with no stop, nothing is shown to Dan and the spooled copy is what is left;
   should the spool have failed, the text says so and the kept copy is tried again at the next
@@ -9318,12 +9323,15 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
 - **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
   a refusal. This check may still be running 25 seconds after the gate started (`ALL_SECONDS`) and no
   later, whatever came before it: the gate tells it how long the process check took, and every wait
-  is cut to what is left. The process check's two process listings (5 s each) and this check's
+  is cut to what is left. The process check's own bound (`CHECK_SECONDS`, 10) and this check's
   bounds add up to that: the agent's own transcript (`AGENT_SCRATCH_READ_SECONDS`, 3), the walk (6),
-  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. All
-  are settings, not measurements, and a row of the suite adds up the code's own numbers against the
-  registration. The process check's own read of the transcript has no bound, so what it takes comes
-  out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
+  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. The
+  process check's bound holds its two process listings (5 s each), then its read of the accepted
+  hand backs and, at a stop, its wait for one still to be written: those two share one deadline,
+  `ANSWER_SECONDS` (3) or what is left of that bound, whichever is less. All are settings,
+  not measurements, and the suite adds up the code's own numbers against the registration. The process
+  check's read of the agent's Bash calls has no bound, so what it takes comes out of those waits and
+  then out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
   only its first line and exit code are used here, and those readings, which come after the first
   line and only on a warning, could use up the whole bound just when the disk is low.
 - One hand back is refused at most twice; the third attempt goes through and what it left is spooled
@@ -18094,7 +18102,9 @@ forgotten, for every session on the Mac, only once a fresh reading has `FREE_SPA
 more than the floor, or once readings have stayed healthy for `FREE_SPACE_NUDGE_CLEAR_SECONDS`
 (1800), counted from the first healthy one after a low one (`healthy-since` in the folder below). A
 second fall after that is told to everyone again. Swap nearly full on a disk with room (exit 5)
-counts as healthy for the disk, and its own warning is kept. A prompt always runs the check, and its reading
+counts as healthy for the disk, and its own warning is kept. That one is forgotten at the first
+reading with both swap and disk healthy, however near the floor the disk is, so swap that fills again
+is said again; swap hovering at its limit is therefore repeated (claude-config#6175). A prompt always runs the check, and its reading
 is kept as the last one just as a tool call's is, so a tool call inside the reuse window never
 answers from a reading older than one a prompt has already acted on. That reading and what each
 hearer was told are kept in `FREE_SPACE_NUDGE_STATE_DIR` (default

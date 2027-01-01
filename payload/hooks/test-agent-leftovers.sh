@@ -82,7 +82,7 @@ START = ("source /a-home/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq
          " && { \\builtin unalias -- \x27which\x27; \\builtin unset -f -- \x27which\x27; } >/dev/null 2>&1 || true"
          " && eval %s < /dev/null && pwd -P >| /tmp/claude-5828-cwd")
 quoted = lambda c: "\x27" + c.replace("\x27", "\x27\"\x27\"\x27") + "\x27"
-table, scripts, environs = [], {}, {}
+table, scripts, environs, programs = [], {}, {}, {}
 for line in sys.stdin:
     w = line.split()
     if not w:
@@ -92,6 +92,8 @@ for line in sys.stdin:
         table.append("%5s %5s %5s %s %s" % (w[1], w[2], w[3], started, " ".join(w[5:])))
     elif w[0] == "env":
         environs[w[1]] = w[2:]
+    elif w[0] == "program":
+        programs[w[1]] = " ".join(w[2:])
     elif w[0] in ("mark", "raw"):
         d =os.path.join(root, w[1])
         os.makedirs(d, exist_ok=True)
@@ -115,6 +117,7 @@ for line in sys.stdin:
             "content": "", "stdout": said, "stderr": "", "exitCode": 0, "command": "command hook 1", "durationMs": 249}})
 open(os.path.join(out, "ps.txt"), "w").write("\n".join(table) + "\n")
 json.dump(environs, open(os.path.join(out, "ps.txt.environ"), "w"))
+json.dump(programs, open(os.path.join(out, "ps.txt.programs"), "w"))
 for name, rows in scripts.items():
     with open(os.path.join(out, name), "w") as f:
         f.write("not json at all\n[1, 2]\n")   # lines of another shape are skipped, never fatal
@@ -567,7 +570,8 @@ said "and says the check did not run" "$out" 'DID NOT RUN'
 
 echo "an installed app's own helper, in a group given a number a shell had, is not a session's (claude-config#4557)"
 APP="/Applications/Some Mail.app/Contents"
-HELPER="$APP/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler --monitor-self"
+HELPED="$APP/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler"
+HELPER="$HELPED --monitor-self"
 mkdir -p "$ROOT/sess-app"
 app_case() { # app_case <name> : the lines of its world on stdin; an agent with no transcript stops
   local lines; lines="$(cat)"
@@ -576,43 +580,54 @@ app_case() { # app_case <name> : the lines of its world on stdin; an agent with 
 }
 app_case helper <<EOF
 proc 7410 1 7401 -50 $HELPER
+program 7410 $HELPED
 env 7410 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
 mark sess-app 7401 -99.6 make test
 EOF
 lacks "a helper whose environment shows an app started it, and no session, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7410'
 app_case ours <<EOF
 proc 7411 1 7402 -50 $HELPER
+program 7411 $HELPED
 env 7411 PATH=/usr/bin XPC_SERVICE_NAME=application.term __CFBundleIdentifier=com.example.term CLAUDE_CODE_SESSION_ID=sess-app
 mark sess-app 7402 -99.6 make test
 EOF
 said "the same program started by a session, whose environment names one, is still said" "$OUT" 'could not be placed.*pid 7411'
 app_case bare <<EOF
 proc 7412 1 7403 -50 $HELPER
+program 7412 $HELPED
 env 7412 PATH=/usr/bin
 mark sess-app 7403 -99.6 make test
 EOF
 said "and so is one whose environment shows neither" "$OUT" 'could not be placed.*pid 7412'
 app_case closed <<EOF
 proc 7390 1 7390 -52 $APP/MacOS/Some Mail
+program 7390 $APP/MacOS/Some Mail
 proc 7413 1 7404 -50 $HELPER
+program 7413 $HELPED
 mark sess-app 7404 -99.6 make test
 EOF
 lacks "a helper whose environment cannot be read, started as its app was opened by the system, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7413'
 app_case script <<EOF
 proc 7391 1 7391 -900 $APP/MacOS/Some Mail
+program 7391 $APP/MacOS/Some Mail
 proc 7414 1 7405 -50 $HELPER
+program 7414 $HELPED
 mark sess-app 7405 -99.6 make test
 EOF
 said "one started long after its app was opened, as by a script, is still said" "$OUT" 'could not be placed.*pid 7414'
 app_case second <<EOF
 proc 7392 1 7392 -52 $APP/MacOS/Some Mail
+program 7392 $APP/MacOS/Some Mail
 proc 7415 1 7406 -50 $APP/MacOS/Some Mail --headless
+program 7415 $APP/MacOS/Some Mail
 mark sess-app 7406 -99.6 make test
 EOF
 said "a second copy of the app itself is still said, whatever was opened just before it" "$OUT" 'could not be placed.*pid 7415'
 app_case shellapp <<EOF
 proc 7393 7300 7393 -52 $APP/MacOS/Some Mail
+program 7393 $APP/MacOS/Some Mail
 proc 7416 1 7407 -50 $HELPER
+program 7416 $HELPED
 mark sess-app 7407 -99.6 make test
 EOF
 said "a helper whose app the system did not open is still said" "$OUT" 'could not be placed.*pid 7416'
@@ -620,12 +635,37 @@ app_case beside <<EOF
 proc 7417 1 7408 -50 $HELPER
 env 7417 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
 proc 7418 1 7408 -50 sleep 240
+program 7417 $HELPED
+program 7418 /bin/sleep
 mark sess-app 7408 -99.6 make test
 EOF
 said "a group that holds anything besides the app's own is said whole" "$OUT" 'pid 7417.*pid 7418'
+app_case argument <<EOF
+proc 7441 1 7440 -50 /bin/bash $APP/Resources/run.sh
+program 7441 /bin/bash
+env 7441 PATH=/usr/bin XPC_SERVICE_NAME=application.term __CFBundleIdentifier=com.example.term
+mark sess-app 7440 -99.6 make test
+EOF
+said "another program given a file inside an app is still said, whatever app started it" "$OUT" 'could not be placed.*pid 7441'
+app_case argopened <<EOF
+proc 7394 1 7394 -52 /bin/bash $APP/MacOS/start
+program 7394 /bin/bash
+proc 7443 1 7442 -50 /bin/bash $APP/Resources/run.sh
+program 7443 /bin/bash
+mark sess-app 7442 -99.6 make test
+EOF
+said "and so is one whose environment cannot be read, beside another given a file of the same app" "$OUT" 'could not be placed.*pid 7443'
+app_case noprogram <<EOF
+proc 7445 1 7444 -50 $HELPER
+env 7445 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+mark sess-app 7444 -99.6 make test
+EOF
+said "and so is a helper whose program cannot be read apart from its arguments" "$OUT" 'could not be placed.*pid 7445'
 fixture appmine <<EOF
 proc 7395 1 7395 -98 $APP/MacOS/Some Mail
+program 7395 $APP/MacOS/Some Mail
 proc 7419 1 7409 -97 $HELPER
+program 7419 $HELPED
 mark sess-app 7409 -99.6 python3 start-helper.py
 bash am.jsonl t1 -100 -90 python3 start-helper.py
 EOF
@@ -644,6 +684,21 @@ case "$real" in
   unread) echo "SUITE-PART-UNMEASURED a live process's environment, because this machine lets none be read for $(command -v python3)" ;;
   *) check "a live process's environment is read from the system as names, never values" "$([ "$real" = named ] && echo ok || echo "$real")" ;;
 esac
+real="$(python3 -c '
+import importlib.util, os, subprocess, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("p", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+child = subprocess.Popen(["/Applications/Some Mail.app/Contents/MacOS/Some Mail", "60"], executable="/bin/sleep")
+try:
+    got = m.program_of(child.pid)
+finally:
+    child.kill()
+    child.wait()
+print("its own" if got == os.path.realpath("/bin/sleep") else repr(got), "and", repr(m.program_of(child.pid)))' "$READER" 2>&1)"
+check "a live process's program is read from the system, never from the name it was given, and none for one that has ended" \
+  "$([ "$real" = "its own and None" ] && echo ok || echo "${real##*$'\n'}")"
 
 echo "a process that could not be placed is said once in a session, whichever agent finishes (claude-config#6050)"
 fixture again <<'EOF'
@@ -667,6 +722,24 @@ bash g-owner.jsonl t1 -21 -10 make own
 EOF
 GATE_SESSION="sess-app" gate againmine PreToolUse g-owner "Done."
 [ "$RC" -eq 2 ] && check "the agent whose command did start it is still asked" ok || check "the agent whose command did start it is still asked" "rc=$RC out=$OUT err=$ERR"
+fixture named <<'EOF'
+proc 7432 1 7421 -99 sleep 240
+proc 7433 1 7421 -50 sleep 241
+mark sess-app 7421 -99.6 make named-test
+bash g-named.jsonl t1 -100 -90 make named-test
+EOF
+GATE_SESSION="sess-app" gate named PreToolUse g-named "Done. Left 7432 and 7433 running for the next step."
+[ "$RC$OUT" = 0 ] && check "a report that names both processes of a command is let through with nothing said" ok \
+  || check "a report that names both processes of a command is let through with nothing said" "rc=$RC out=$OUT err=$ERR"
+fixture named <<'EOF'
+proc 7433 1 7421 -50 sleep 241
+mark sess-app 7421 -99.6 make named-test
+bash g-named.jsonl t1 -100 -90 make named-test
+EOF
+GATE_SESSION="sess-app" gate named SubagentStop g-named
+lacks "and once the first has ended, the other is not said at the stop as one nothing ties to the agent" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7433'
+GATE_SESSION="sess-app" gate named SubagentStop g-named-not
+said "while an agent that never named it has it said (the control)" "$OUT" 'could not be placed.*pid 7433'
 
 echo "the reader's cost is bounded: it reads the transcript only when something is tied"
 fixture big <<'EOF'

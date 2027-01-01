@@ -1346,8 +1346,23 @@ listings = len(re.findall(r"run_ps\(\[", open(hooks + "/lib/agent-leftovers.py")
 bounds = sum(scratch.BOUNDS.values())
 print("registered %d" % len(timeouts))
 print("room %s" % ("yes" if min(timeouts) - scratch.ALL_SECONDS >= 5 else "no: %r with %r in all" % (timeouts, scratch.ALL_SECONDS)))
-print("fits %s" % ("yes" if listings and listings * process.PS_SECONDS + bounds <= scratch.ALL_SECONDS
-                   else "no: %d listings of %r and %r against %r" % (listings, process.PS_SECONDS, bounds, scratch.ALL_SECONDS)))
+print("fits %s" % ("yes" if listings and listings * process.PS_SECONDS <= process.CHECK_SECONDS and process.CHECK_SECONDS + bounds <= scratch.ALL_SECONDS
+                   else "no: %d listings of %r in %r and %r against %r" % (listings, process.PS_SECONDS, process.CHECK_SECONDS, bounds, scratch.ALL_SECONDS)))
+spent = lambda seconds: setattr(process, "STARTED", process.time.monotonic() - seconds)
+clock, unanswered = [1000.0], process.handbacks.HandBacks()
+unanswered.sent["h1"] = "Done."
+def read(transcript, deadline):
+    clock[0] = max(clock[0], min(deadline, clock[0] + read.takes))
+    return unanswered
+process.handbacks.read = read
+process.time.monotonic = lambda: clock[0]
+process.time.sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+for read.takes, before in ((0.01, 0), (99, 0), (2, 0), (0.01, process.CHECK_SECONDS - 1), (99, process.CHECK_SECONDS + 5)):
+    began = clock[0]
+    spent(before)
+    process.accepted_handbacks("t", True)
+    took, room = clock[0] - began, max(0, min(process.ANSWER_SECONDS, process.CHECK_SECONDS - before))
+    print("answer %s" % ("bounded" if took <= room + 0.011 else "over: %.1f seconds after %r, with %r left" % (took, before, room)))
 used = set(re.findall(r"left\('(AGENT_SCRATCH_\w+)'\)", open(hooks + "/lib/agent-scratch.py").read()))
 print("every bound %s" % ("used" if used == set(scratch.BOUNDS) else "differs: %r" % sorted(used ^ set(scratch.BOUNDS))))
 PY
@@ -1355,7 +1370,9 @@ PY
 bounds="$(python3 "$WORK/bounds.py" "$DIR" "$(hook_settings_file "$DIR/..")" 2>&1)"
 has "the hook is registered on both events" "$bounds" '^registered 2$'
 has "what it may spend in all leaves 5 seconds of its timeout" "$bounds" '^room yes$'
-has "and holds the process check's two listings and every bound of this check" "$bounds" '^fits yes$'
+has "and holds the process check's own bound, its two listings inside it, and every bound of this check" "$bounds" '^fits yes$'
+is "the process check's read of the accepted hand backs and its wait for one share what is left of that bound" \
+  "$(grep '^answer' <<< "$bounds" | sort | uniq -c | tr -s ' ')" ' 5 answer bounded'
 has "each of which the check waits by" "$bounds" '^every bound used$'
 transcript a-spent 4056-big
 scratch PreToolUse a-spent "Done." "$WORK/disk-ok" AGENT_GATE_SPENT=25
