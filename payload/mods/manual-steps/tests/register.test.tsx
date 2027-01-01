@@ -3266,7 +3266,48 @@ test('a turn that ends on a question to Dan with no picker tried is held once an
   expect((await bandText($))[1]).toMatch(/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/)
 })
 
-const FILES_QUESTION_ROW = /^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/
+test('two questions that differ only in a link, a link\'s target or the marks of a name are two rows, and neither takes the other\'s place (#6150)', withKit, async ($, on) => {
+  const first = 'Both are in.\n\nShall I go on?'
+  const { w } = world(on, { turn: afterRefusal(first) })
+  await start($)
+  await pinnedQuestion($, w, first)
+  const asked = [
+    'Can I merge https://github.example/pull/12?',
+    'Can I merge https://github.example/pull/13?',
+    'Can I merge [the fix](https://github.example/pull/12)?',
+    'Can I merge [the fix](https://github.example/pull/13)?',
+    'Should I delete __init__.py?',
+    'Should I delete init.py?',
+    '> 5 files are left, shall I delete them?',
+    '> 9 files are left, shall I keep them?',
+  ]
+  for (const question of [...asked, ...asked]) {
+    const reply = `Both are in.\n\n- ${question}`
+    w.turn = [afterRefusal(first), questionHeld(), wrote(reply)].join('\n')
+    await turnStop($, reply, true)
+  }
+  const rows = (await bandText($)).filter(row => /^\d+\. /.test(row)).map(row => row.replace(/^\d+\. /, ''))
+  expect(rows).toEqual(['Shall I go on?', ...asked])
+})
+
+test('two long questions that differ only past the cut of a row are two rows, and an answered picker takes off only its own (#6150)', withKit, async ($, on) => {
+  const long = (pull: number) => `Should I merge the change to ${'the reader and '.repeat(25)}the writer in https://github.example/pull/${pull}?`
+  const { w } = world(on, { turn: afterRefusal('Both are in.\n\nShall I go on?') })
+  pickers(on)
+  await start($)
+  await pinnedQuestion($, w, 'Both are in.\n\nShall I go on?')
+  const rows = async () => (await bandText($)).filter(row => /^\d+\. Should I merge the change/.test(row))
+  for (const pull of [1012, 1013, 1012, 1013]) {
+    const reply = `Both are in.\n\n${long(pull)}`
+    w.turn = [afterRefusal('Both are in.\n\nShall I go on?'), questionHeld(), wrote(reply)].join('\n')
+    await turnStop($, reply, true)
+  }
+  expect(await rows()).toHaveLength(2)
+  await asks($, `${long(1013)}\n\nNeeds you: which change is merged`)
+  expect(await rows()).toHaveLength(1)
+})
+
+const FILES_QUESTION_ROW =/^1\. Do you want me to file and build both fixes in the tools repository: .*\?$/
 const heldThenSaid = async ($: Engine, w: { turn: unknown }, after: string, between: string[] = [], id = 'p1') => {
   const as = (lines: string[]) => lines.join('\n').replaceAll('"p1"', `"${id}"`)
   w.turn = as([prompt(), wrote(NO_PICKER_REPLY)])
@@ -3956,7 +3997,8 @@ for (const [about, held, ended] of [
   ['about something else', 'Should I merge the pull request now?', 'Should I delete the branch now?'],
   ['about the same pull request, asking another thing', 'Should I merge the pull request now?', 'Should I close the pull request now?'],
   ['about the same work, sharing most of its words', 'Should the pull request for the nightly copy retry be merged before the release?', 'Should the pull request for the nightly copy retry be split before the release?'],
-  ['that asks for more than the one he answered', 'Should I merge the pull request now?', 'Should I merge the pull request now and delete the branch?'],
+  ['about a file whose name differs only in its marks', 'Should I delete __init__.py now?', 'Should I delete init.py now?'],
+  ['that asks for more than the one he answered','Should I merge the pull request now?', 'Should I merge the pull request now and delete the branch?'],
 ] as const)
   test(`after a message from Dan answers a held question, a question ${about}, that the turn then ends on is pinned, and the log names only the one left out (#6073)`, withKit, async ($, on) => {
     const { w, logs } = world(on, {}, {}, { KIT_DANS: '1' })

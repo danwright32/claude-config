@@ -4000,7 +4000,32 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   question and 10 on a question with a sentence after it, against 147 for the check as it stood
   on the same records. All 10 of the second kind, read one by one, were questions Dan had to
   answer; of the 199 turn ends that hold a question mark and pass, 19 hold it in the last
-  paragraph, and none of the 19 was a question to him. A decision asked for with no question mark
+  paragraph, and none of the 19 was a question to him.
+  What the row shows is the question as written (#6150, 2026-12-31). As first built the shown text
+  left out every mark the plain reading took for bold or italics, and some were parts of names:
+  "Should I delete test-*.sh and build-*.sh?" was pinned as "test-.sh and build-.sh",
+  `__init__.py` as `init.py`, and a path kept its stars only by a rule of its own. Now the plain
+  reading decides whether the reply asks Dan something, and `asWritten` copies the question out of
+  the reply. It takes off only marks around the whole question: they stand right before its first
+  word, nothing in it closes them, and the same marks stand right after its question mark. So
+  "**a.ts** and **b.ts?**" keeps all its marks, as two pairs, and "**Shall I push? It is green.**"
+  is shown with the two stars before "Shall", since a name can open on a mark too. A mark that could
+  be either is kept: a stray star costs little and a wrong file name in a question about deleting
+  does not. A name that ends in a full stop and a star ("Should I delete foo.* and bar.sh?") is read
+  as the end of a sentence by the plain reading, so the row's words are looked for further back
+  (`isAfterAName`), while the decision to hold reads what it read before. A lead-in between
+  two or three marks ("**Done.** `main` is green, shall I push?", "__Done.__ shall I push?") is no
+  name, so the row begins after it. The rule that a star beside
+  a slash opens no italics stays for that decision: without it "*Should the */5 job go first?* It is
+  ready." is not held. Run over the 39,499 replies recorded on the personal MacBook on 2026-12-31,
+  152 of which ask, old and new code held the same ones, and two shown texts changed, each by marks
+  alone. A row is matched by its exact words, and by the whole question (`wholeQuestion`), since two
+  long ones can be the same up to the cut at 300 characters. So a question pinned at one turn end
+  and again at a later one with other marks around its words is two rows. Matching by the plain reading was built
+  and taken out in review: it reads every address as the same letters, so the same question about two
+  pull requests was one row and the first was lost. An extra row costs little, since Dan's next
+  message takes both off.
+  A decision asked for with no question mark
   ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
   and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in
   that reply. Eight were the reply saying that nothing needed his decision, and most of the rest
@@ -4034,7 +4059,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
   one first, unless the held one is let go. The same question asked again is one row, told by
   `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want me
-  to" and the like left out. As first built the two were one row wherever either held enough of
+  to" and the like left out, and bold stars around whole words with it. As first built it dropped
+  every star and underscore, so a turn held for `__init__.py` that ended on `init.py` pinned only
+  the second (#6150). Before that the two were one row wherever either held enough of
   the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
   the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
   was reversed the same day. A question asked again in other words is now two rows, which his next
