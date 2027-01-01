@@ -9816,7 +9816,16 @@ looks at what the run did.
     (5:16 am ET on 2027-01-01). A quoted name and `$NAME` are listed because recorded runs
     use them (271 and 411 times behind the 6,359 calls the rule passes, 4:54 am ET on
     2027-01-01); `~` and the operators beyond `>`, `>>`, `<` and `2>&1` stand behind none of
-    those and were a plain run before. The reading is what says whether a script can write
+    those and were a plain run before. Each piece of the list matches one way only (the
+    review of 1d5f77938): a name runs to its last character and a `$NAME` to its last letter.
+    Before, digits could end a name or open the next redirect and a `$NAME` could be cut
+    anywhere, so under node, which runs the count, the pattern took 0.08 s, 15 s and 256 s to
+    turn away `>11` written 20, 25 and 30 times with a word behind, and now takes 0.05 and
+    0.85 ms for 2,000 and 32,000 times (10:02 to 10:07 am ET on 2027-01-01). The engine the
+    mod's tests run in never showed that growth (25 times on the old pattern in 0.04 ms,
+    10:09 am ET on 2027-01-01), so the row that holds growth between two lengths is in
+    `tools/test-suite-run-count.sh`, where it was seen to fail. The reading is what says
+    whether a script can write
     what it is handed (#2924), and a file left unread had lost that answer, so until the
     review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where
     the test file writes only names its own text spells, though it runs unasked on main

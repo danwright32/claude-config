@@ -12,7 +12,7 @@ const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manua
 const STATUS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--no-renames']
 const MASK = '\u0000'
 const REDIRECT_TO = String.raw`(?:\d*(?:>>?[|!]?|>&|<&?)|&>>?[|!]?)`
-const REDIRECT_TARGET = String.raw`(?:[\w./~-]|${MASK}|\$[A-Za-z_]\w*)+`
+const REDIRECT_TARGET = String.raw`(?:[\w./~-]|${MASK}|\$[A-Za-z_]\w*(?!\w))+(?![\w./~-]|${MASK}|\$[A-Za-z_])`
 const ONLY_REDIRECTS = new RegExp(`^(?:[ \\t]*${REDIRECT_TO}[ \\t]*${REDIRECT_TARGET})*[ \\t]*(?=$|[;\\n|)]|&(?!>))`)
 const FILLED_IN_AS_IT_RUNS = /`|\$(?![A-Za-z_])/
 const STARTS = String.raw`(?:^|[;\n]|(?<![<>&])&&?|(?<![<>|])\|[|&]?)\s*(?:(?:do|then|else|if|elif|while|until|time|!|\{)\s+|\(\s*)*`

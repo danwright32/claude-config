@@ -257,6 +257,55 @@ out="$(node "$TOOL" --days zero 2>&1)"; code=$?
 out="$(node "$TOOL" --projects "$W/empty" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "a folder holding no session record is counted as none, exit 0" ok || check "a folder holding no session record is counted as none, exit 0" "exit=$code"
 has "and says it read none" "$out" "0 session records changed"
+cat > "$W/growth.mjs" <<'JS'
+import { homedir } from 'node:os'
+
+const [tool, repo] = process.argv.slice(2)
+const { plainRunsIn } = await import(tool)
+const home = homedir()
+const judged = behind => {
+  const from = performance.now()
+  const runs = plainRunsIn(`bash tools/test-a.sh ${behind}`, repo, home)
+  return { plain: runs.plain.length, took: performance.now() - from }
+}
+console.log(`control: ${judged('> out.log 2>&1').plain} plain run`)
+const SHAPES = [
+  ['digits', repeats => `${'>11'.repeat(repeats)} x`],
+  ['names', repeats => `> ${'$ab'.repeat(repeats)} x`],
+  ['one name', repeats => `> $${'a'.repeat(repeats)} x`],
+]
+const STEPS = [
+  [12, 20],
+  [2000, 16000],
+]
+for (const [what, behind] of SHAPES) {
+  const said = []
+  for (const [few, many] of STEPS) {
+    let short = Infinity
+    let long = Infinity
+    let plain = 0
+    for (let round = 0; round < 7; round++) {
+      const one = judged(behind(few))
+      const other = judged(behind(many))
+      short = Math.min(short, one.took)
+      long = Math.min(long, other.took)
+      plain += one.plain + other.plain
+    }
+    const growth = long / short
+    const allowed = (3 * many) / few
+    if (plain > 0) said.push(`${few} to ${many} repeats were a plain run ${plain} times`)
+    else if (growth > 0 && growth < allowed) said.push(`${few} to ${many} repeats held`)
+    else said.push(`${few} to ${many} repeats took ${growth.toFixed(1)} times as long, where under ${allowed} is held to, so no longer line was tried`)
+    if (!said[said.length - 1].endsWith('held')) break
+  }
+  console.log(`${what}: ${said.join(', ')}`)
+}
+JS
+out="$(node "$W/growth.mjs" "$TOOL" "$W/repo" 2>&1)"
+has "where growth is measured, a redirect on the list behind a test file is a plain run" "$out" "control: 1 plain run"
+has "digits that could end a name or open the next redirect are judged in time that grows with the line, 48,002 characters against 6,002" "$out" "digits: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "names that could each be cut in two are too" "$out" "names: 12 to 20 repeats held, 2000 to 16000 repeats held"
+has "and one name that could be cut anywhere is too" "$out" "one name: 12 to 20 repeats held, 2000 to 16000 repeats held"
 
 echo
 echo "passed: $pass, failed: $fail"

@@ -66,7 +66,7 @@ for (const [what, command, wanted] of [
   ...(['> "${OUT}"/run.log', '> out.$$', '> out:1.log', '2 > out.log', '> out.log }', '<> out.log', '> $1', "> '$5 fee.log'"] as const).map(
     behind => [`behind the file, ${behind} is no form on the list`, `bash tools/test-closed.sh ${behind}`, { ran: 1, held: false, statusAsks: 0 }] as const,
   ),
-  ...(['> $OUT/run.log 2>&1', '> "$OUT/run.log" 2>&1', '>& out.log', '>> out.log', '2>/dev/null', '&>> out.log', '>| out.log', '< in.txt > out.log 2>&1', '>&2', '<&-', '> ~/out.log &'] as const).map(
+  ...(['> $OUT/run.log 2>&1', '> "$OUT/run.log" 2>&1', '>& out.log', '>> out.log', '2>/dev/null', '&>> out.log', '>| out.log', '< in.txt > out.log 2>&1', '>&2', '<&-', '> ~/out.log &', '>out.log2>&1', '> $OUT$TMP/run.log'] as const).map(
     behind => [`behind the file, ${behind} is on the list`, `bash tools/test-closed.sh ${behind}`, { ran: 1, held: false, statusAsks: 2 }] as const,
   ),
   ['a group closed behind the run ends the command', '(bash tools/test-closed.sh > out.log 2>&1)', { ran: 1, held: false, statusAsks: 2 }],
