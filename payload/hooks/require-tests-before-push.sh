@@ -82,6 +82,7 @@ fail_open() {   # $1 = why  $2 = judged, when a judge was called
 
 with_left_out() {
   local detail="$1" reading="so it was sent to the reviewer"
+  [ -z "${sealed_list:-}" ] || detail="${detail:+$detail; }left out as a settled design page whose seal is intact: $(printf '%s' "$sealed_list" | sed 's/^  - //' | paste -sd ',' -)"
   [ -n "${2:-}" ] || reading="and no reading of it was made"
   [ -z "${comment_list:-}" ] || detail="${detail:+$detail; }left out for only ${comment_doing:-removing} comment or blank lines: $(printf '%s' "$comment_list" | sed 's/^  - //' | paste -sd ',' -)"
   [ "${comments_to_read:-0}" -eq 0 ] || detail="${detail:+$detail; }no test in the push, and every changed line looked like a comment, $reading"
@@ -168,6 +169,8 @@ PC_GATE=tests
 # whole_above_zero is not found, which reads as a value that failed, so the default deadline stands.
 # shellcheck source=lib/whole-number.sh
 . "$HOOK_DIR/lib/whole-number.sh" 2>/dev/null || true
+# shellcheck source=lib/ar-review-diff.sh
+. "$HOOK_DIR/lib/ar-review-diff.sh" 2>/dev/null || true
 TESTS_DEADLINE="$(whole_above_zero "${REQUIRE_TESTS_DEADLINE_SECONDS:-}" 2>/dev/null)" || :
 [ "$TESTS_DEADLINE" -le 110 ] 2>/dev/null || TESTS_DEADLINE=110
 # The cap on further readings, lowered for the suite; a value above 40 or one that fails leaves 40.
@@ -488,6 +491,30 @@ modkit_note() {
   echo ""
 }
 
+sealed_list=""
+leave_out_sealed_pages() {
+  local f tree
+  declare -F ar_sealed_design_page >/dev/null 2>&1 || return 1
+  tree="$(pc_push_tree)"
+  [ -n "$tree" ] || return 1
+  while IFS= read -r f; do
+    case "$f" in ''|*['*?[\']*) continue ;; esac
+    gate_over && time_cut "checking which settled design pages are sealed"
+    is_test "$f" && continue
+    ar_sealed_design_page "$tree" "$f" || continue
+    PC_EXCLUDES+=(":(exclude)$f")
+    sealed_list="${sealed_list}  - ${f}"$'\n'
+  done <<< "$PC_FILES"
+  [ -n "$sealed_list" ]
+}
+sealed_note() {
+  [ -n "$sealed_list" ] || return 0
+  echo "Note: the code was more than one reading holds, and these are settled design pages. For each,"
+  echo "its seal is intact: it is exactly what make-settled.py wrote. So the reviewer was not shown them:"
+  printf '%s' "$sealed_list"
+  echo ""
+}
+
 # A Python file's diff on stdin, written back with each changed line lying wholly inside a
 # docstring turned into a '#' comment, so diff_docs_only reads it as the documentation it is
 # (claude-config#2247). lib/py-docstring-lines.py decides, with Python's own parser over both
@@ -761,7 +788,7 @@ PUSH BLOCKED: the test gate could not judge this push.
 $1$answered. A gate that could not read the push does
 not approve it. $advice
 $(range_note)
-$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note; sealed_note)
 $(override_ask)
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
@@ -800,8 +827,16 @@ fi
 TEST_EXCLUDES=()
 for tp in "${TEST_PATHSPEC[@]}"; do TEST_EXCLUDES+=(":(exclude)$tp"); done
 # The mod-kit copies counted as tested (#2258) are left out too: they are not judged.
-diff_code="$(pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
-  || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
+bytes_of() {
+  local LC_ALL=C
+  printf '%s' "${#1}"
+}
+read_code() {
+  diff_code="$(pc_diff . "${TEST_EXCLUDES[@]}" ${MODKIT_EXCLUDES[@]+"${MODKIT_EXCLUDES[@]}"} ${COMMENT_EXCLUDES[@]+"${COMMENT_EXCLUDES[@]}"})" \
+    || { rc=$?; fail_open "could not read the diff of the code this push carries: git failed reading $(pc_diff_failure "$rc")"; }
+}
+read_code
+if [ "$(bytes_of "$diff_code")" -gt "$CODE_WHOLE_MAX" ] && leave_out_sealed_pages; then read_code; fi
 
 SECTION_NAME_PY='
 def section_name(lines, at):
@@ -863,10 +898,6 @@ sys.stdout.buffer.write(b"".join(name + b"\n" for name in names))
 }
 source_files_first
 
-bytes_of() {
-  local LC_ALL=C
-  printf '%s' "${#1}"
-}
 t_len="$(bytes_of "$diff_tests")"; c_len="$(bytes_of "$diff_code")"
 if [ $(( t_len + c_len )) -le "$DIFF_BUDGET" ]; then
   t_budget=$t_len
@@ -1434,7 +1465,7 @@ A test in one of them reads to the reviewer exactly like no test, so this is not
 finding that tests are missing.
 $rt_advice
 $(range_note)
-${earlier_fit}$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+${earlier_fit}$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note; sealed_note)
 OVERRIDE: if you have checked that each change named above IS tested, re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
@@ -1451,7 +1482,7 @@ Distinct changes still needing a test:
 $missing_shown
 
 ${parts_note}Add a test for each, then push again.
-$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note; sealed_note)
 OVERRIDE: if the gate is wrong (the change is genuinely test-exempt,
 or an existing test already covers it), re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>
@@ -1551,7 +1582,7 @@ $unjudged A gate that could not read the push does not approve it.
 $( [ -z "$missing" ] || printf 'In the parts it did read, the reviewer said these changes have no test:\n%s\n' "$missing" )
 $advice
 $(range_note)
-$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note; sealed_note)
 $(override_ask)
     SKIP_TEST_CHECK=1 <your original git push command>
 BEFORE overriding you MUST explain to the user, in plain non-technical
@@ -1671,7 +1702,7 @@ reviewer read it in $code_parts parts, source files first, every byte of it, eac
 tests. A change that reaches across two parts can be listed twice above.
 
 Add a test for each, then push again.
-$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note)
+$(widened_note; merge_note; stacked_note; passed_note; branch_note; modkit_note; comment_note; sealed_note)
 OVERRIDE: if the gate is wrong (the change is genuinely test-exempt,
 or an existing test already covers it), re-run with:
     SKIP_TEST_CHECK=1 <your original git push command>

@@ -5,7 +5,8 @@
 # which embedded data is cut out, and the full files appended while the budget lasts.
 #
 # Sourced, never executed, and only by the files that build a review's diff (lib/pr-review.sh,
-# ai-review-on-push.sh) or ask which files are generated (lessons-advisory.sh). It is kept apart from
+# ai-review-on-push.sh), ask which files are generated (lessons-advisory.sh) or ask whether a design
+# page is sealed (require-tests-before-push.sh, claude-config#5679). It is kept apart from
 # lib/ai-review-common.sh because many hooks source that library, and the Slack drafts gate walks
 # every function the library holds again in each of them (claude-config#5550). It needs nothing from
 # that library, so it loads on its own. test-ai-review-on-push.sh fails when a file calls a function
@@ -164,6 +165,9 @@ ar__design_sealed() {   # $1 = commit, $2 = path
   out="$(git show "$1:$2" 2>/dev/null | python3 -I "$py" --sealed 2>/dev/null)" || return 1
   [ "$out" = sealed ]
 }
+ar_sealed_design_page() {   # $1 = commit or tree, $2 = path
+  [[ "$2" =~ $AR_DESIGN_RECORD_RE ]] && [[ "/$2/" != */../* ]] && ar__design_sealed "$1" "$2"
+}
 ar_left_out_candidates() {   # $1 = base, $2 = head
   local base="$1" head="$2" names gen p src a b
   names="$(git -c core.quotepath=false diff --name-only "$base" "$head" 2>/dev/null)"
@@ -183,7 +187,7 @@ $p
     if [[ "$p" =~ $AR_FIXTURE_DATA_RE ]]; then
       printf '%s\tfixture\tfixture data\n' "$p"; continue
     fi
-    if [[ "$p" =~ $AR_DESIGN_RECORD_RE ]] && [[ "/$p/" != */../* ]] && ar__design_sealed "$head" "$p"; then
+    if ar_sealed_design_page "$head" "$p"; then
       printf '%s\tdesign\ta settled design round page, sealed by make-settled.py\n' "$p"; continue
     fi
     if [[ "$p" =~ $AR_MODKIT_COPY_RE ]] && [ "${BASH_REMATCH[2]}" != "mod-kit" ]; then
