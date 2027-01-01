@@ -1939,7 +1939,8 @@ CHECK_RUNS_JQ='if (.workflow_runs | type) != "array" then error("no list of runs
   | group_by(.head)
   | map((map(.made) | min) as $first
         | {at: (map(.at) | min), runs: map(select(.made - $first <= $gap) | {id, first: $first, took: (.touched - $first)})})
-  | sort_by(.at) | reverse | .[0:10] | map(.runs[]) end'
+  | sort_by(.at) | reverse | .[0:10] | map(.runs[]) as $runs
+  | (if any($runs[]; .took > $left) then "over" else ($runs | map(.took) | max // "") end), ($runs | tojson) end'
 CHECK_OVER_JQ='[.[] | select(.took > $left)] | sort_by(-.took) | .[] | "\(.id) \(.first)"'
 CHECK_TOOK_JQ='($seen | split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (.[1] | tonumber? // null)}) | from_entries) as $ends
   | [.[] | if .took <= $left then .took else ($ends[.id | tostring] // null) as $end | if $end == null then null else $end - .first end end] as $times
@@ -1974,13 +1975,22 @@ ct_end_of(){
   ct_job_end "$run"
 }
 read_check_times(){
-  local out rc runs over id first summed
+  local out rc listed fits runs over id first summed
   checks_took=""; checks_untimed=0
   out="$(gh_as api "repos/$slug/actions/runs?status=success&event=pull_request&per_page=50" 2>&1)"; rc=$?
-  if [ "$rc" -ne 0 ] || ! runs="$(printf '%s' "$out" | jq -c --argjson gap "$CHECK_GAP" "$CHECK_RUNS_JQ" 2>/dev/null)" \
-    || ! over="$(printf '%s' "$runs" | jq -r --argjson left "$turn_left" "$CHECK_OVER_JQ" 2>/dev/null)"; then
+  if [ "$rc" -ne 0 ] || ! listed="$(printf '%s' "$out" | jq -r --argjson gap "$CHECK_GAP" --argjson left "$turn_left" "$CHECK_RUNS_JQ" 2>/dev/null)"; then
     ct_unread "$out" "$rc" "a list of runs" ""
     return
+  fi
+  { IFS= read -r fits; IFS= read -r runs; } <<< "$listed"
+  if [ "$fits" != over ]; then
+    case "$fits" in ''|*[!0-9]*) fits="" ;; esac
+    checks_took="$fits"
+    return 0
+  fi
+  if ! over="$(printf '%s' "$runs" | jq -r --argjson left "$turn_left" "$CHECK_OVER_JQ" 2>/dev/null)"; then
+    read_err="its runs could not be timed from GitHub's list"
+    return 1
   fi
   while read -r id first; do
     case "$id" in ''|*[!0-9]*) continue ;; esac
