@@ -28,7 +28,9 @@ rules are about a handful of programs, and a # between backquotes in a commit me
 about any of them, so the hook's crude reading of the text decides.
 
 rg's flags were read from `rg -h` of ripgrep 14.1.1, and open's from open(1) and the usage text open
-prints, on macOS 27.2.
+prints, on macOS 27.2. claude's flags and the subcommands that start no session were read from
+`claude --help` of Claude Code 2.1.358. tmux's options that take a value are the ones tmux(1) lists
+for tmux 3, written without a tmux to read them from: the Mac this was built on has none.
 """
 import importlib.util
 import json
@@ -87,15 +89,17 @@ def shown(word):
 
 class Command:
     """One command the call runs: its words from its own name on with redirections taken out, the
-    name it runs (the last part of a path), the folder it runs in, and whether DISABLE_TELEMETRY=1
-    is set for it."""
+    name it runs (the last part of a path), the folder it runs in, whether DISABLE_TELEMETRY=1
+    is set for it, the NAME=value settings it is given, and whether `command -v` only looks it up."""
 
-    def __init__(self, words, folder, telemetry_off):
+    def __init__(self, words, folder, telemetry_off, settings=None, looked_up=False):
         self.words = words
         self.name = words[0].lstrip("({").split("/")[-1]
         self.args = words[1:]
         self.folder = folder
         self.telemetry_off = telemetry_off
+        self.settings = settings or {}
+        self.looked_up = looked_up
 
 
 # ---- gh-account -----------------------------------------------------------------------------------
@@ -357,8 +361,193 @@ def bbedit_front_window(c):
     return "runs the BBEdit helper without --front-window", ""
 
 
-# The table. check-command-rules.sh holds why each rule exists and its crude reading under the same
-# name, and lib/command-rules-ledger.tsv names the line of the global rules each one holds.
+MARK = "CLAUDE_DETACHED_RUN"
+CLAUDE_STARTS_NO_SESSION = frozenset((
+    "accept-program", "agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install", "logs",
+    "mcp", "plugin", "plugins", "purge", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade",
+))
+CLAUDE_ONLY_TELLS = frozenset(("-h", "--help", "-v", "--version"))
+CLAUDE_HOOKS_OFF = frozenset(("--bare", "--safe-mode"))
+SOURCES_WITHOUT_USER = frozenset(("project", "local"))
+KNOWN_ONLY_AS_IT_RUNS = re.compile(r"[$`]")
+HOME_WRITTEN = re.compile(r"\$HOME(?![A-Za-z0-9_])|\$\{HOME\}")
+SETTINGS_FILE_MOST = 256 * 1024
+TMUX_OWN_VALUED = frozenset("LSfcT")
+TMUX_STARTS = {
+    "new-session": "ceFfnstxy", "new": "ceFfnstxy",
+    "new-window": "ceFnt", "neww": "ceFnt",
+    "split-window": "ceFlpt", "splitw": "ceFlpt",
+    "respawn-pane": "cet", "respawnp": "cet",
+    "respawn-window": "cet", "respawnw": "cet",
+}
+TMUX_DEEPEST = 3
+
+
+def _values_of(args, flag):
+    values = []
+    for k, word in enumerate(args):
+        if word == flag:
+            values.append(args[k + 1] if k + 1 < len(args) else None)
+        elif word.startswith(flag + "="):
+            values.append(word[len(flag) + 1:])
+    return values
+
+
+def _under(folder, path):
+    if os.path.isabs(path):
+        return path
+    return os.path.join(folder, path) if folder and os.path.isabs(folder) else None
+
+
+def _is_real_home(value, folder):
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    written = HOME_WRITTEN.sub(lambda _found: home, value.strip())
+    if not written:
+        return True
+    if written.startswith("~"):
+        written = os.path.expanduser(written)
+    if written.startswith("~") or KNOWN_ONLY_AS_IT_RUNS.search(written):
+        return False
+    path = _under(folder, written)
+    if path is None:
+        return False
+    try:
+        if os.path.realpath(path) == os.path.realpath(home):
+            return True
+        own = os.path.join(path, ".claude")
+        return os.path.lexists(own) and os.path.realpath(own) == os.path.realpath(os.path.join(home, ".claude"))
+    except (OSError, ValueError):
+        return False
+
+
+def _leaves_user_settings_out(value):
+    if value is None or KNOWN_ONLY_AS_IT_RUNS.search(value):
+        return False
+    return all(source.strip() in SOURCES_WITHOUT_USER for source in value.split(",") if source.strip())
+
+
+def _turns_every_hook_off(value, folder):
+    if value is None:
+        return False
+    text = value.strip()
+    if not text.startswith("{"):
+        if KNOWN_ONLY_AS_IT_RUNS.search(text):
+            return False
+        path = _under(folder, os.path.expanduser(text))
+        if path is None or not os.path.isfile(path):
+            return False
+        try:
+            with open(path, "rb") as settings_file:
+                raw = settings_file.read(SETTINGS_FILE_MOST + 1)
+        except OSError:
+            return False
+        if len(raw) > SETTINGS_FILE_MOST:
+            return False
+        text = raw.decode("utf-8", "replace")
+    try:
+        settings = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(settings, dict) and settings.get("disableAllHooks") is True
+
+
+def _session_start_left_open(c):
+    if c.name != "claude" or c.looked_up:
+        return None
+    args = c.args
+    if args[:1] and args[0] in CLAUDE_STARTS_NO_SESSION:
+        return None
+    if any(word in CLAUDE_ONLY_TELLS or word in CLAUDE_HOOKS_OFF for word in args):
+        return None
+    why = []
+    sources = _values_of(args, "--setting-sources")
+    if sources:
+        if all(_leaves_user_settings_out(value) for value in sources):
+            return None
+        why.append("its --setting-sources does not leave the user settings out")
+    settings = _values_of(args, "--settings")
+    if settings:
+        if all(_turns_every_hook_off(value, c.folder) for value in settings):
+            return None
+        why.append("its --settings does not turn every hook off (disableAllHooks is not true in each one, or one "
+                   "could not be read)")
+    if "HOME" in c.settings:
+        if not _is_real_home(c.settings["HOME"], c.folder):
+            return None
+        why.append("the HOME it is given is the real home")
+    if MARK in c.settings:
+        if c.settings[MARK] and not KNOWN_ONLY_AS_IT_RUNS.search(c.settings[MARK]):
+            return None
+        why.append("its %s is empty or is not written out" % MARK)
+    return why
+
+
+def _tmux_start(part):
+    if not part or part[0] not in TMUX_STARTS:
+        return None
+    valued, settings, k = TMUX_STARTS[part[0]], {}, 1
+    while k < len(part):
+        word = part[k]
+        if word == "--":
+            k += 1
+            break
+        if len(word) < 2 or word[0] != "-":
+            break
+        k += 1
+        letters = word[1:]
+        for i, letter in enumerate(letters):
+            if letter not in valued:
+                continue
+            value = letters[i + 1:]
+            if not value and k < len(part):
+                value = part[k]
+                k += 1
+            if letter == "e":
+                settings.update(_named([value]))
+            break
+    return (settings, part[k:]) if part[k:] else None
+
+
+def _tmux_starts(args):
+    k = 0
+    while k < len(args) and len(args[k]) > 1 and args[k][0] == "-":
+        letters = args[k][1:]
+        k += 1
+        for i, letter in enumerate(letters):
+            if letter in TMUX_OWN_VALUED:
+                k += 0 if letters[i + 1:] else 1
+                break
+    starts, part = [], []
+    for word in list(args[k:]) + [";"]:
+        ends = word == ";" or (word.endswith(";") and not word.endswith("\\;"))
+        if word != ";":
+            part.append(word[:-1] if ends else word)
+        if ends:
+            start = _tmux_start(part)
+            if start:
+                starts.append(start)
+            part = []
+    return starts
+
+
+def hidden_session(c, depth=0):
+    why = _session_start_left_open(c)
+    if why is not None:
+        does = "starts a Claude session (%s) that loads the real settings and does not say it is a test" % shown(
+            " ".join(c.words))
+        return does + (": " + "; ".join(why) if why else ""), ""
+    if c.name != "tmux" or depth >= TMUX_DEEPEST:
+        return None
+    for settings, words in _tmux_starts(c.args):
+        text = words[0] if len(words) == 1 else sw.rejoin(words)
+        for inner in _commands(text, c.folder, settings):
+            found = hidden_session(inner, depth + 1)
+            if found:
+                return (found[0] + ", and tmux hands it its server's settings, never this line's: write the form "
+                        "inside the command tmux runs, or with tmux's own -e"), ""
+    return None
+
+
 RULES = (
     ("gh-account", gh_account),
     ("rg-replace", rg_replace),
@@ -366,32 +555,77 @@ RULES = (
     ("web-guidance-telemetry", web_guidance_telemetry),
     ("open-app-named", open_app_named),
     ("bbedit-front-window", bbedit_front_window),
+    ("hidden-session", hidden_session),
 )
+
+
+def _named(settings):
+    named = {}
+    for setting in settings:
+        name, equals, value = setting.partition("=")
+        if name and equals:
+            named[name] = value.strip("'\"")
+    return named
+
+
+def _exported(words):
+    if words[0] == "export" or (words[0] in ("typeset", "declare") and "-x" in words):
+        return _named(word for word in words[1:] if not word.startswith("-"))
+    return {}
+
+
+def _looked_up(text, words):
+    try:
+        written = sw.tool_words(text)
+    except Exception:  # noqa: BLE001
+        return False
+    front = written[:len(written) - len(words)]
+    for k, word in enumerate(front):
+        if word.split("/")[-1] != "command":
+            continue
+        for option in front[k + 1:]:
+            if option == "--" or not option.startswith("-"):
+                break
+            if "v" in option or "V" in option:
+                return True
+    return False
+
+
+def _commands(command, cwd, given):
+    off, held = [False], [dict(given)]
+    for folder, text, wrapper, _why, depth in sw.every_command(command, cwd):
+        del off[depth + 1:]
+        del held[depth + 1:]
+        while len(off) <= depth:
+            off.append(off[-1])
+            held.append(dict(held[-1]))
+        rest, settings = sw.command_rest(text)
+        words = sw.tool_words(rest)
+        lines = settings.split("\n")
+        here = off[depth] or _sets_telemetry_off(lines)
+        mine = dict(held[depth], **_named(lines))
+        if words:
+            yield Command(words, folder, here, mine, _looked_up(text, words))
+            if _exports_telemetry_off(words):
+                off[depth] = True
+            held[depth].update(_exported(words))
+            if words[0] == "unset":
+                for name in words[1:]:
+                    held[depth].pop(name, None)
+        if wrapper:
+            off.append(here)
+            held.append(mine)
 
 
 def _first_refusal(command, cwd):
     """(rule, what the command does, what to write) for the first command of one reading that a
     rule refuses, else None."""
-    # off[d] says DISABLE_TELEMETRY=1 is set for the commands d wrappers deep: exported by an
-    # earlier command there, or handed down by the wrapper that runs them.
-    off = [False]
-    for folder, text, wrapper, _why, depth in sw.every_command(command, cwd):
-        del off[depth + 1:]
-        while len(off) <= depth:
-            off.append(off[-1])
-        rest, settings = sw.command_rest(text)
-        words = sw.tool_words(rest)
-        here = off[depth] or _sets_telemetry_off(settings.split("\n"))
-        if words:
-            c = Command(words, folder, here)
-            for name, rule in RULES:
-                found = rule(c)
-                if found:
-                    return (name,) + found
-            if _exports_telemetry_off(words):
-                off[depth] = True
-        if wrapper:
-            off.append(here)
+    given = {MARK: os.environ[MARK]} if os.environ.get(MARK) else {}
+    for c in _commands(command, cwd, given):
+        for name, rule in RULES:
+            found = rule(c)
+            if found:
+                return (name,) + found
     return None
 
 

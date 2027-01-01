@@ -17,6 +17,7 @@ rule	never stash, and never pop a stash this session did not push	git-stash	-
 rule	Always write `DISABLE_TELEMETRY=1` on the command itself	web-guidance-telemetry	-
 rule	Never a bare `open`	open-app-named	-
 rule	WITH the front window flag	bbedit-front-window	-
+rule	A Claude session started for a test says so or keeps the real settings out	hidden-session	-
 hook	never sent or scheduled	hooks/slack-drafts-only-gate.sh	-
 hook	saved as a draft the moment it is shown	mods/is-it-live	-
 hook	Ask Dan only what needs him	mods/picker-manners	-

@@ -1805,6 +1805,90 @@ holds "$d_mo" "the review ran out of time before gh could answer" \
   && check "#4357 the open issue lookup stops at the deadline it is handed, and says so" ok \
   || check "#4357 the open issue lookup stops at the deadline it is handed, and says so" "out=${d_mo:0:300}"
 
+hs_review() {
+  local proj="$1" sid="$2"
+  shift 2
+  printf '%s\n' "$proj" >> "$REVIEWED"
+  printf '{"session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$sid" "$TRANSCRIPT" | \
+    env -u CLAUDE_SUITE_RUN_ID -u CLAUDE_DETACHED_RUN -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_CHILD_SESSION \
+      CLAUDE_PROJECT_DIR="$proj" "$@" bash "$HOOK"
+}
+hs_snap() { ( cd "$1" && find . | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum 2>/dev/null ); }
+. "$DIR/lib/hook-notice.sh"
+
+HS_TEMP="$(mktemp -d "$TMPDIR/hs-headless.XXXXXX")"
+bash "$RF_LIB" note "$HS_TEMP" "hs6159 a note waiting in a temp folder" "hs" "$TRANSCRIPT" >/dev/null 2>&1
+hs_reason="$(reason_of "$(hs_review "$HS_TEMP" hs-headless CLAUDE_CODE_ENTRYPOINT=sdk-cli CLAUDE_CODE_CHILD_SESSION=1 2>/dev/null)")"
+hs_file="$(named_in "$hs_reason")"
+[ -n "$hs_file" ] && grep -q "hs6159 a note waiting in a temp folder" "$hs_file" 2>/dev/null \
+  && check "#6159 a headless session in a temp folder, started from inside another, with no mark still gets its review" ok \
+  || check "#6159 a headless session in a temp folder, started from inside another, with no mark still gets its review" "reason=${hs_reason:0:300}"
+
+HS_MARKED="$(mktemp -d "$WORK/hs-marked.XXXXXX")"
+HS_SPOOL="$WORK/hs-marked-spool"; mkdir -p "$HS_SPOOL"
+CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" bash "$RF_LIB" note "$HS_MARKED" "hs6159 a note a marked session may not settle" "hs" "$TRANSCRIPT" >/dev/null 2>&1
+hs_before="$(hs_snap "$HS_SPOOL")"
+hs_one="$(hs_review "$HS_MARKED" hs-marked-1 CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_ENTRYPOINT=cli 2>/dev/null)"; hs_rc=$?
+hs_why="$(hook_notice_verdict "$hs_one" 'CLAUDE_DETACHED_RUN.*reviews are off.*still pending')"
+[ "$hs_rc" -eq 0 ] && [ -z "$hs_why" ] \
+  && check "#6159 a marked session at a prompt is told that its reviews are off" ok \
+  || check "#6159 a marked session at a prompt is told that its reviews are off" "rc=$hs_rc ${hs_why:-} out=${hs_one:0:300}"
+holds "$hs_one" '"decision"' \
+  && check "#6159 and that line asks for no review" "out=${hs_one:0:300}" \
+  || check "#6159 and that line asks for no review" ok
+hs_two="$(hs_review "$HS_MARKED" hs-marked-1 CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_ENTRYPOINT=cli 2>/dev/null)"; hs_rc=$?
+[ "$hs_rc" -eq 0 ] && [ -n "$hs_one" ] && [ -z "$hs_two" ] \
+  && check "#6159 it is told once: the session's second turn end says nothing" ok \
+  || check "#6159 it is told once: the session's second turn end says nothing" "rc=$hs_rc first=${hs_one:0:120} second=${hs_two:0:300}"
+hs_other="$(hs_review "$HS_MARKED" hs-marked-2 CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_ENTRYPOINT=cli 2>/dev/null)"
+[ -z "$(hook_notice_verdict "$hs_other" 'CLAUDE_DETACHED_RUN')" ] \
+  && check "#6159 another marked session at a prompt is told in its turn" ok \
+  || check "#6159 another marked session at a prompt is told in its turn" "out=${hs_other:0:300}"
+hs_job="$(hs_review "$HS_MARKED" hs-marked-job CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_ENTRYPOINT=sdk-cli 2>&1)"; hs_rc=$?
+hs_bare="$(hs_review "$HS_MARKED" hs-marked-bare CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 2>&1)"
+[ "$hs_rc" -eq 0 ] && [ -z "$hs_job$hs_bare" ] \
+  && check "#6159 a marked headless job is told nothing, since nobody reads it" ok \
+  || check "#6159 a marked headless job is told nothing, since nobody reads it" "rc=$hs_rc sdk-cli=${hs_job:0:200} no entrypoint=${hs_bare:0:200}"
+[ "$hs_before" = "$(hs_snap "$HS_SPOOL")" ] \
+  && check "#6159 a marked session's turn ends leave the spool as it was" ok \
+  || check "#6159 a marked session's turn ends leave the spool as it was" "$(diff <(printf '%s\n' "$hs_before") <(hs_snap "$HS_SPOOL") | head -6)"
+mkdir -p "$WORK/hs-no-room"; chmod 500 "$WORK/hs-no-room"
+hs_unkept="$(TMPDIR="$WORK/hs-no-room" hs_review "$HS_MARKED" hs-marked-3 CLAUDE_ISSUE_SPOOL_DIR="$HS_SPOOL" CLAUDE_DETACHED_RUN=1 CLAUDE_CODE_ENTRYPOINT=cli 2>/dev/null)"
+chmod 700 "$WORK/hs-no-room"
+[ -z "$(hook_notice_verdict "$hs_unkept" 'could not be recorded.*every turn')" ] \
+  && check "#6159 where the line cannot be recorded as said, it says that it will repeat" ok \
+  || check "#6159 where the line cannot be recorded as said, it says that it will repeat" "out=${hs_unkept:0:400}"
+
+HS_HOME="$WORK/hs-home"; mkdir -p "$HS_HOME"
+HS_PROJ="$(mktemp -d "$WORK/hs-suite.XXXXXX")"
+HS_REAL="$HS_HOME/.claude-issue-spool"
+hs_real() { env -u CLAUDE_SUITE_RUN_ID -u CLAUDE_DETACHED_RUN HOME="$HS_HOME" CLAUDE_ISSUE_SPOOL_DIR="" bash "$RF_LIB" "$@"; }
+hs_real note "$HS_PROJ" "hs6159 a note in the spool a suite takes for the real one" "hs" "$TRANSCRIPT" >/dev/null 2>&1
+HS_FILE="$(hs_real path "$HS_PROJ" "$TRANSCRIPT")"
+printf '{%s,"cwd":"%s"}\n' "$RF_HELD" "$HS_PROJ" >> "$HS_FILE"
+printf '{"ts":"2026-08-29T09:00:00Z","status":"error","agent":"subagent","error":"hs6159 a fault of its own kind","cwd":"%s"}\n' "$HS_PROJ" >> "$HS_FILE"
+HS_COOLDOWN="${TMPDIR%/}/claude-feature-issue-review-$(printf '%s' "$HS_PROJ" | shasum | cut -c1-12).$(basename "$TRANSCRIPT" .jsonl).stamp"
+hs_before="$(hs_snap "$HS_REAL")"
+hs_first="$(reason_of "$(hs_review "$HS_PROJ" hs-suite HOME="$HS_HOME" CLAUDE_ISSUE_SPOOL_DIR="" CLAUDE_SUITE_RUN_ID=suite-x 2>/dev/null)")"
+hs_after="$(hs_snap "$HS_REAL")"
+holds "$hs_first" "HARVEST UNREADABLE" && [ -n "$(named_in "$hs_first")" ] \
+  && check "#6159 under a suite, a review of the real spool still shows what is waiting" ok \
+  || check "#6159 under a suite, a review of the real spool still shows what is waiting" "reason=${hs_first:0:400}"
+[ "$hs_before" = "$hs_after" ] \
+  && check "#6159 and it files nothing there: the spool, the filed copies and the count's stamp are as they were" ok \
+  || check "#6159 and it files nothing there: the spool, the filed copies and the count's stamp are as they were" "$(diff <(printf '%s\n' "$hs_before") <(printf '%s\n' "$hs_after") | head -6)"
+printf '1' > "$HS_COOLDOWN"
+hs_second="$(reason_of "$(hs_review "$HS_PROJ" hs-suite HOME="$HS_HOME" CLAUDE_ISSUE_SPOOL_DIR="" CLAUDE_SUITE_RUN_ID=suite-x 2>/dev/null)")"
+hs_again="$(named_in "$hs_second")"
+holds "$hs_second" "HARVEST UNREADABLE" && [ -n "$hs_again" ] && grep -q "hs6159 a fault of its own kind" "$hs_again" 2>/dev/null \
+  && check "#6159 so the next review shows the same failures and the same count again, none read as filed" ok \
+  || check "#6159 so the next review shows the same failures and the same count again, none read as filed" "reason=${hs_second:0:400} file=$(first_lines 8 "$hs_again")"
+hs_lib_rc="$(grep -E '^ISSUE_SPOOL_HANDS_OFF_RC=[0-9]+$' "$RF_LIB" | cut -d= -f2)"
+hs_hook_rc="$(grep -E '^SPOOL_HANDS_OFF_RC=[0-9]+$' "$HOOK" | cut -d= -f2)"
+[ -n "$hs_lib_rc" ] && [ "$hs_lib_rc" = "$hs_hook_rc" ] \
+  && check "#6159 the review reads a refused settle by the number the spool gives it" ok \
+  || check "#6159 the review reads a refused settle by the number the spool gives it" "the spool gives [$hs_lib_rc], the review reads [$hs_hook_rc]"
+
 # --- the hook is syntactically valid shell ---
 if bash -n "$HOOK" 2>/dev/null; then
   pass=$((pass + 1))

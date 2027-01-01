@@ -108,18 +108,30 @@ _rv_mark payload
 . "$_ps_dir/lib/push-scope.sh" 2>/dev/null && input="$(ps_clean_payload "$input")"
 _rv_mark guards
 
-# Detached-run guard: see session-reflection.sh. A headless `claude -p` launched by an app has no
-# reader, so an issue-review re-prompt spends the run on ceremony and can never reach a person
-# anyway. It would also file issues nobody asked for, from a run that was told to do one job.
-[ -n "${CLAUDE_DETACHED_RUN:-}" ] && exit 0
+# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
+case "${BASH_SOURCE[0]}" in */*) SELF_DIR="${BASH_SOURCE[0]%/*}" ;; *) SELF_DIR=. ;; esac
+SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
+
+if [ -n "${CLAUDE_DETACHED_RUN:-}" ]; then
+  [ "${CLAUDE_CODE_ENTRYPOINT:-}" = cli ] && [ -n "$RTM_FILE" ] || exit 0
+  _rv_said="${RTM_FILE%/*}/claude-issue-review-marked-said.${RTM_FILE##*.}"
+  [ -e "$_rv_said" ] && exit 0
+  _rv_marked="This session is marked as one started for a test or a background job (CLAUDE_DETACHED_RUN is set), so its end of turn reviews are off: the issue review, the reflection and the other checks that stand down for that mark say nothing here. It can add notes to the findings store but cannot file any, so every note is still pending for the next session without the mark. If this is a session you are working in, it got the mark from whatever started it: quit it, open a new terminal window, start Claude there and resume this conversation (claude-config#6159)."
+  if ( : > "$_rv_said" ) 2>/dev/null; then
+    _rv_marked="$_rv_marked Said once in this session."
+  else
+    _rv_marked="$_rv_marked That this was said could not be recorded at $_rv_said, so it is said again at every turn end here."
+  fi
+  . "$SELF_DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {
+    printf '%s\n' "$1" >&2
+    printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+  hook_allow_notice "$_rv_marked"
+fi
 
 # Asleep (sleep mode, claude-config#841): nobody is there to answer what this would raise, so it
 # stands down. Findings made overnight reach the morning report through the overnight driver's own
 # instruction, never through this hook, which exits on stop_hook_active and so would run once a
 # night. A sleep record that cannot be read counts as awake (lib/sleep.sh).
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
-case "${BASH_SOURCE[0]}" in */*) SELF_DIR="${BASH_SOURCE[0]%/*}" ;; *) SELF_DIR=. ;; esac
-SELF_DIR="$(cd "${SELF_DIR:-/}" && pwd)"
 if . "$SELF_DIR/lib/sleep.sh" 2>/dev/null && sleep_active --payload "$input"; then
   exit 0
 fi
@@ -163,6 +175,7 @@ pending=""
 urgent="no"
 render_stamp="$(mktemp "${TMPDIR:-/tmp}/claude-issue-stamp.XXXXXX" 2>/dev/null)" || render_stamp=""
 read_err="${render_stamp:+$render_stamp.err}"
+SPOOL_HANDS_OFF_RC=3
 NOTHING_THERE_RC=5
 READ_SHORT_RC=6
 failed_reads=""
@@ -553,10 +566,11 @@ if [ -n "$payload" ]; then
   # one way holding them back could hide a fault for good. The count rides in the
   # reason itself, so it is delivered exactly when this branch is taken.
   if [ -n "$muted_line" ] && [ -f "$SPOOL_LIB" ]; then
-    CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-muted "$proj" "$transcript" >/dev/null 2>&1 || true
+    muted_filed=0
+    CLAUDE_ISSUE_SPOOL_READ_KEYS="$spool_keys" bash "$SPOOL_LIB" file-muted "$proj" "$transcript" >/dev/null 2>&1 || muted_filed=$?
     # The reason has already gone out, so a stamp that cannot be written cannot be said here; the
     # next review finds no record and says so in the count's line instead (#2296).
-    bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true
+    [ "$muted_filed" -eq "$SPOOL_HANDS_OFF_RC" ] || bash "$SPOOL_LIB" muted-sent "$proj" >/dev/null 2>&1 || true
   fi
   # The week restarts only once the line, or why it could not be built, actually went out (#1511).
   if [ -n "$area_now" ] && { [ -n "$area_line" ] || [ -n "$area_failed" ]; }; then

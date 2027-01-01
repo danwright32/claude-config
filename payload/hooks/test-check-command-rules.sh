@@ -653,7 +653,7 @@ check "#5333 and the refusal says it could not be read word by word" "could not 
 # ---------------------------------------------------------------------------
 echo "the table of rules, and the registration"
 rules="$("$REAL_PY" "$JUDGE" --rules 2>/dev/null | tr '\n' ' ')"
-check_eq "#5333 the judge lists its rules by name" "gh-account rg-replace git-stash web-guidance-telemetry open-app-named bbedit-front-window " "$rules"
+check_eq "#5333 the judge lists its rules by name" "gh-account rg-replace git-stash web-guidance-telemetry open-app-named bbedit-front-window hidden-session " "$rules"
 
 # Built is not wired (L3): registered to see every Bash call before it runs, blocking on failure.
 . "$DIR/lib/settings-file.sh"

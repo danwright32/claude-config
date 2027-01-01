@@ -20,8 +20,8 @@
 #
 # When it cannot read the command word by word (no python3, the judge or lib/shell-words.py
 # missing, a payload nothing can parse or read as a call, a line the shared reader cannot vouch
-# for), it refuses a command whose text plainly runs rg, the web guidance tool, open or the BBEdit
-# helper against its rule at the start of a command or of a quoted string (the CRUDE_* readings
+# for), it refuses a command whose text plainly runs rg, the web guidance tool, open, the BBEdit
+# helper or claude against its rule at the start of a command or of a quoted string (the CRUDE_* readings
 # below), and one whose text names gh or git with the words of its rule (the NAMES_* readings),
 # saying it could not be read, and passes everything else. Those readings know nothing of the
 # folder a search runs in, take a help flag for the command, and can take a mention for a command,
@@ -43,7 +43,7 @@ payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
 # those at once. A word may follow a path (/opt/homebrew/bin/rg), and since the payload is JSON a
 # line break or tab before it is the two characters \n or \t. A word inside a longer one (merge,
 # author, reopen) is not the word.
-FAST='(^|[^A-Za-z0-9_.~-]|\\[nt])(auth|rg|stash|open|bbedit_tool|modern-web-guidance)([^A-Za-z0-9_./~-]|$)'
+FAST='(^|[^A-Za-z0-9_.~-]|\\[nt])(auth|rg|stash|open|bbedit_tool|modern-web-guidance|claude)([^A-Za-z0-9_./~-]|$)'
 # A pair of braces the shells expand, or a quote inside a word, makes any of those words in a
 # payload that holds none of them, so a payload holding one is read (lib/brace-pair.sh).
 # shellcheck source=lib/brace-pair.sh
@@ -83,6 +83,11 @@ rule_words() {   # $1 = a rule's name
       SEEMS="run the BBEdit helper without --front-window"
       WHY="Without --front-window the helper opens the file in the background and reports success, and Dan sees nothing."
       FIX="Write /Applications/BBEdit.app/Contents/Helpers/bbedit_tool --front-window <file>; open -a BBEdit <file> is the fallback." ;;
+    hidden-session)
+      ISSUE="(claude-config#6159)"
+      SEEMS="start a Claude session that loads the real settings and does not say it is a test"
+      WHY="A session started by a command loads the hooks of the real ~/.claude, so its turn ends run the end of turn reviews on the real records: on 2026-12-31 one filed five notes another session was holding and marked four other sessions' notes as seen."
+      FIX="Write one of these on the command. To say it is a test: CLAUDE_DETACHED_RUN=1 in front of it, which makes those hooks stand down. To keep the real settings out: HOME=<a folder of its own> in front of it, --setting-sources with no user in it (local, or project,local), or every hook off with --bare, --safe-mode or --settings '{\"disableAllHooks\":true}'. claude --version, --help and the subcommands that start no session (mcp, plugin, update and the like) pass as they are." ;;
   esac
 }
 
@@ -115,6 +120,7 @@ CRUDE_WEB="${START}${PRE}((npx|pnpx|bunx)[[:space:]]+|(pnpm|yarn)[[:space:]]+dlx
 CRUDE_OPEN="${START}${PRE}open[[:space:]]+([^;&|\"'\`]*[[:space:]])?[^[:space:];&|\"'\`]*(https?://|\\.([Hh][Tt][Mm][Ll]?|svg|png|jpe?g|gif|pdf|md|txt|csv)([[:space:];&|)\"'\\\\]|\$))"
 OPEN_NAMED='[[:space:]](-[A-Za-z]*[abRetf]|--reveal|--args)'
 CRUDE_BBEDIT="${START}${PRE}bbedit_tool${END}"
+CRUDE_CLAUDE="${START}${PRE}claude([[:space:]]+(-[^-vh[:space:]]|--[^vh[:space:]]|--verbose|[\"'\\\\])|[[:space:]]*(\$|[;&|)\"'\`]|\\\\n))"
 
 # The name of the first rule whose crude reading the text matches, in the table's order, or
 # nothing.
@@ -131,6 +137,10 @@ crude_rule() {   # $1 = the text
   case "$text" in *DISABLE_TELEMETRY=1*) ;; *) payload_match "$text" "$CRUDE_WEB" && { echo web-guidance-telemetry; return; } ;; esac
   if payload_match "$text" "$CRUDE_OPEN" && ! [[ ${BASH_REMATCH[0]} =~ $OPEN_NAMED ]]; then echo open-app-named; return; fi
   case "$text" in *--front-window*) ;; *) payload_match "$text" "$CRUDE_BBEDIT" && { echo bbedit-front-window; return; } ;; esac
+  case "$text" in
+    *CLAUDE_DETACHED_RUN=[A-Za-z0-9]*|*HOME=*|*--setting-sources*|*--bare*|*--safe-mode*|*disableAllHooks*) ;;
+    *) payload_match "$text" "$CRUDE_CLAUDE" && { echo hidden-session; return; } ;;
+  esac
 }
 
 # Refuse a command whose text plainly runs one of the judged commands, saying it could not be read
