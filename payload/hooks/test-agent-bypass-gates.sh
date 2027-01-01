@@ -1714,6 +1714,10 @@ one_ctl place=fail
 one_run "$ONE_LS"
 allowed "#5138 an agent's ls where git places the folder in no repository goes through, as before"
 
+one_ctl
+OUT="$(printf '%s' "$ONE_LS" | env SECONDS=9999 HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" bash "$NV_GATE" 2>&1)"; RC=$?; ERR=""
+allowed "#5138 a count of seconds handed down by the program that started the gate takes nothing from its time"
+
 one_ctl list=hang
 one_run "$ONE_LS" "$ONE/tree/hooks/no-verify-gate.sh"
 refused "#5138 a hung read is refused by a copy of the gate with settings of its own beside it"

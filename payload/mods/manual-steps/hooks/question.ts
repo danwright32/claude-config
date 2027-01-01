@@ -230,6 +230,12 @@ const isAfterAName = (reply: string, plain: Plain, first: number, end: number): 
   return !isClosing || isClosedLater || (run.length === 1 && letter !== letter.toUpperCase())
 }
 
+const OPENER_OF: ReadonlyMap<string, string> = new Map([[')', '('], [']', '[']])
+const closesInside = (row: string, next: string | undefined): boolean => {
+  const opener = OPENER_OF.get(next ?? '')
+  return opener !== undefined && row.split(opener).length > row.split(next as string).length
+}
+
 const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
   let start = marksBefore(reply, spanAt(plain, plain.at[from] as number).from)
   let { to: end } = spanAt(plain, plain.at[to - 1] as number)
@@ -248,6 +254,7 @@ const asWritten = (reply: string, plain: Plain, from: number, to: number): strin
   }
   const inside = new Set([...reply.slice(start, words), ...open.filter(mark => mark.at >= start).map(mark => mark.letter)])
   while (closing < closed && inside.has(reply[closing] as string)) end = ++closing
+  while (closesInside(reply.slice(start, end), reply[end])) end++
   return reply.slice(start, end).replace(counted(/\s+/g), ' ').trim()
 }
 

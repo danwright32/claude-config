@@ -98,7 +98,8 @@ no_part="$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")"
 check "a skill pointing at a part that is not there is never read as free of the old rule" "$(caught "$no_part")"
 check "it is said in the words of what refused it, never as a missing SKILL.md" "$([[ "$no_part" == *"part.md: SKILL.md points at it and it could not be read"* ]] && echo ok || echo "$no_part")"
 printf '%s\n' '# Part' '' 'Part of [SKILL.md](SKILL.md).' '' "$OLD_TITLE" > "$WORK/parts/part.md"
-check "the rule of 2026-11-30 in a part moved beside a skill is caught" "$(caught "$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")")"
+in_part="$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")"
+check "the rule of 2026-11-30 in a part moved beside a skill is caught, by its own words" "$([[ "$in_part" == *"still says '$OLD_TITLE'"* ]] && echo ok || echo "$in_part")"
 
 check "the global rules carry the rule as the item under the alert rule" "$(rule_placed "$RULES")"
 grep -F -m 1 -- "$TITLE" "$RULES" > "$WORK/rule.md" 2>/dev/null
