@@ -205,6 +205,32 @@ front_line
 out="$(MWR_MAX_POLLS=2 run 7 --squash --first)"; rc=$?
 check "#2474 a pull request whose checks are still running goes to the front" "at the front (--first), ahead of 1 pull request waiting" "$out"
 check "#2474 behind only the holder" "which #9 holds (1 ahead of it in line)" "$out"
+tests_run(){
+  jq -nc --arg c "$1" --arg at "$2" --arg w "${3:-ci}" \
+    '{__typename:"CheckRun",name:"tests",workflowName:$w,status:(if $c == "" then "IN_PROGRESS" else "COMPLETED" end),conclusion:$c,startedAt:(if $at == "" then null else $at end)}'
+}
+first_with(){
+  fresh "$OLD" 0 "$1"
+  front_line
+  out="$(MWR_MAX_POLLS=2 run 7 --squash --first)"; rc=$?
+}
+FIRST_REFUSED="--first was refused for #7: its own checks are failing (tests)"
+first_with "[$(tests_run FAILURE 2026-10-06T10:00:00Z),$(tests_run SUCCESS 2026-10-06T10:30:00Z)]"
+check "#5869 a pull request whose check failed and then passed when run again goes to the front" "at the front (--first), ahead of 1 pull request waiting" "$out"
+check_not "#5869 and is not refused the front for the run that failed first" "--first was refused" "$out"
+first_with "[$(tests_run SUCCESS 2026-10-06T10:30:00Z),$(tests_run FAILURE 2026-10-06T10:00:00Z)]"
+check "#5869 whichever order GitHub lists the two runs in" "at the front (--first), ahead of 1 pull request waiting" "$out"
+first_with "[$(tests_run FAILURE 2026-10-06T10:00:00Z),$(tests_run "" 2026-10-06T10:30:00Z)]"
+check "#5869 a pull request whose failed check is being run again goes to the front, as one whose checks are running does" "at the front (--first), ahead of 1 pull request waiting" "$out"
+first_with "[$(tests_run SUCCESS 2026-10-06T10:00:00Z),$(tests_run FAILURE 2026-10-06T10:30:00Z)]"
+check "#5869 control: a check whose newest run failed is still refused the front" "$FIRST_REFUSED" "$out"
+check "#5869 control: and waits at the back" "which #9 holds (2 ahead of it in line)" "$out"
+first_with "[$(tests_run SUCCESS 2026-10-06T10:30:00Z),$(tests_run FAILURE 2026-10-06T10:30:00Z)]"
+check "#5869 control: a pass and a failure begun in the same second are still refused the front" "$FIRST_REFUSED" "$out"
+first_with "[$(tests_run FAILURE ""),$(tests_run SUCCESS 2026-10-06T10:30:00Z)]"
+check "#5869 control: a failed run with no date beside a pass is still refused the front" "$FIRST_REFUSED" "$out"
+first_with "[$(tests_run FAILURE 2026-10-06T10:00:00Z),$(tests_run SUCCESS 2026-10-06T10:30:00Z other)]"
+check "#5869 control: a pass in another workflow's job of the same name does not answer for the failure" "$FIRST_REFUSED" "$out"
 # Passed over while holding the turn, a run at the front joins again at the back, so a pull request
 # stuck at the front cannot take the turn again and again ahead of the rest.
 fresh "$OLD" 0 "$PENDING"

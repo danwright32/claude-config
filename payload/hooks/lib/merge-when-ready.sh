@@ -2975,13 +2975,15 @@ turn_weigh(){   # $1 = now
 # over joins again at the back, so a pull request stuck at the front cannot take the turn again and
 # again. Sets first_way: "first" to join at the front, empty to join at the back.
 first_way=""; first_said=""; first_asked=""
+FIRST_FAILING_JQ="$FAILED_ENDING_JQ"'[.[] | select({conclusion: .result} | failed_ending) | .name] | unique | join(", ")'
 first_judge(){
-  local failing
+  local verdicts failing
   first_way=""
   [ -n "$want_first" ] && [ -z "$first_asked" ] || return 0
   first_asked=1
   if [ "$(printf '%s' "$view" | jq -r '.statusCheckRollup | type' 2>/dev/null)" != array ] \
-    || ! failing="$(printf '%s' "$view" | jq -r "$FAILED_ENDING_JQ"' [.statusCheckRollup[] | select(failed_ending) | (.name // .context // "?")] | unique | join(", ")' 2>/dev/null)"; then
+    || ! verdicts="$(printf '%s' "$view" | mt_check_verdicts 2>/dev/null)" \
+    || ! failing="$(printf '%s' "$verdicts" | jq -r "$FIRST_FAILING_JQ" 2>/dev/null)"; then
     say "--first was not honoured for #$pr: GitHub's answer did not list its checks, so whether they are failing cannot be read. It joins the line to merge in $slug at the back, like any other."
     return 0
   fi

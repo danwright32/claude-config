@@ -6980,13 +6980,16 @@ run of the base that had failed, so a base whose check failed and passed when ru
 by the sorter as ready to merge and then stopped the helper with "has a check that did not pass".
 Now that base is waited for. A failed check that is being run again is waited for too, as a check
 still running is, because the run may pass and a stop would need a person to start the helper
-again; the first look after that run fails stops. Where the runs of a check cannot be put in order
-(one has no date that can be read, or two began in the same second) every one of them counts, so a
+again; the first look after that run fails stops. Where a run of a check has no date that can be
+read, every run of that check counts, and runs that share the newest start time all count, so a
 failure among them still stops it, and a pass in another workflow's job of the same name never
 answers for a failure. A list of checks that cannot be read stops it as an unread base does, never
-as a base with no failed check. The two still differ on which endings count as failed: the helper
-stops on the endings in `FAILED_ENDING_JQ`, and the sorter asks about every ending that is not a
-pass.
+as a base with no failed check. The helper and the sorter still differ in two ways. They differ on
+which endings count as failed: the helper stops on the endings in `FAILED_ENDING_JQ`, and the
+sorter asks about every ending that is not a pass. And they differ on what one check is: where two
+sites post a check of one name and no workflow name, `mt_check_verdicts` reads their runs as one
+check, so a later pass from one site hides the other's failure, and the sorter (`runs_that_count`
+in `old-pull-requests.py`) keeps them apart by the site of each run's details link.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly
@@ -6997,7 +7000,10 @@ to the front before it. It says how many it went ahead of, and each run it passe
 changes only the order: the update, the checks, the review and every gate judge its merge as any
 other. It is refused, said, and the run joins at the back when the pull request's own checks are
 failing, since it is then not the fix the others need, and not honoured, said, when its checks cannot
-be read. A run at the front that is passed over joins again at the back, so a stuck one cannot take
+be read. Each check is judged by its newest run there too (claude-config#5869), through
+`mt_check_verdicts`: it used to be refused for any run that had failed, so a pull request whose
+check failed and passed when run again was kept from the front, and one whose failed check is
+being run again now goes to the front as one whose checks are still running does. A run at the front that is passed over joins again at the back, so a stuck one cannot take
 the turn again and again. A helper started before this change reads the line in number order, so a run
 at the front stays behind its place rather than pass it, and the two never both take the turn.
 While it waits in line
