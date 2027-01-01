@@ -15021,8 +15021,9 @@ know was waiting:
   me". A line that only wraps is read on into the next; a blank line, a list item or a heading ends it. Only
   the sentences around such an instruction are kept (`pasted` in the mod's state), never the paste.
 - **A question he asks to see.** When he types that there was no picker, asks where it is or asks for it, the
-  last question refused goes through, whatever it was refused for, once: until he chooses an answer. So does
-  the last question the session put to him in plain words in place of a picker. It has to be that question or
+  last question refused goes through with no check of its reason, once: until he chooses an answer. Anything
+  else it was refused for has to be put right first. The same goes for the last question the session put to
+  him in plain words in place of a picker. It has to be that question or
   the same choice reworded. One that swaps a number or a name for another is a different question and is
   refused; one that only adds a second thing still counts, and he reads what was added in the question.
   What counts as asking is a list of wordings (`COMPLAINS` and `ASKS_FOR_ONE` in `hooks/missed.ts`): that there was
@@ -23073,7 +23074,8 @@ from what a session sends. One pinned unjudged gets none, in an interview too. P
 the same words it is not judged again, so a card carried into a later session can be pinned there;
 any word changed is judged afresh. The note about carried steps gives the fields of such a step,
 and says what one without the mark needs. The quote a step passed on is kept beside the mark for the
-session, so no other step uses it too, and never on disk.
+session and never on disk, and is refused to another step only in a call that pins it beside that
+step, still unfinished.
 A question is on the card once: one that a shown step already asks gets no row, and a step that
 asks what a row asks takes its place (`asksTheSame`). The two have to be in the same words in the
 same order after a lead in such as "Decide whether I may" or "Should I"; anything else is two

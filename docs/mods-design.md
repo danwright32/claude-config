@@ -4218,7 +4218,8 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   asking step again would refuse the whole card. So a step that passed is kept with `isAskPassed`, and
   one with the same link, place, title, clicks and value as an unfinished step so marked on the card is
   not judged again. Within the session, the quote and its kind stay beside the mark (`passedOn`, left
-  out by `keptOf` as `isSent` is), so another step cannot use that quote too. A later session has the
+  out by `keptOf` as `isSent` is), so another step in the same call, beside that unfinished step,
+  cannot use that quote too. Once the step is off the card the quote is free again. A later session has the
   mark alone: the quote lets no other step through there unless a handoff carried his words over, and
   then it can serve one more. The mark is read from the card alone: the tool's input is rebuilt field by
   field (`cardFrom`), so a session that sends it is ignored. A step pinned unjudged, while an interview
