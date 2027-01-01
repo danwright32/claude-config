@@ -35,6 +35,7 @@ NV_GATE="$DIR/no-verify-gate.sh"
 MON_GATE="$DIR/monitor-action-gate.sh"
 HB_GATE="$DIR/handback-claims-gate.sh"
 . "$DIR/lib/settings-file.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh"
 SETTINGS="$(hook_settings_file "$DIR/..")"
 
 pass=0
@@ -1639,12 +1640,10 @@ one_run() {
   HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" run_hook "${2:-$NV_GATE}" "$1"
 }
 one_ended() {
-  local p n left=""
+  local p left=""
   [ -s "$2" ] || { check "$1" "the stand in for git never reached the read it was to hang on"; return; }
   while IFS= read -r p; do
-    n=0
-    while kill -0 "$p" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
-    if kill -0 "$p" 2>/dev/null; then left="$left $p"; kill -9 "$p" 2>/dev/null; fi
+    hang_wait '! kill -0 "$p" 2>/dev/null' 0.05 || { left="$left $p"; kill -9 "$p" 2>/dev/null; }
   done < "$2"
   if [ -z "$left" ]; then check "$1" ok; else check "$1" "still running after the gate ended:$left"; fi
 }
@@ -1902,21 +1901,19 @@ says "#5138 and as a payload that could not be read as a call, that json.py neve
 echo "no-verify-gate.sh: told to end while git reads, it stops git first (claude-config#5138)"
 
 one_told() {
-  local sig="$1" pid n=0
+  local sig="$1" pid
   one_ctl list=stay
   printf '%s' "$ONE_LS" > "$ONE/told.json"
   HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" \
     perl -e 'use POSIX; $SIG{INT} = "DEFAULT"; POSIX::setsid(); exec @ARGV' bash "$NV_GATE" < "$ONE/told.json" > /dev/null 2>&1 &
   pid=$!
-  until [ -s "$ONE/ctl/pids" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  hang_wait '[ -s "$ONE/ctl/pids" ]' 0.05
   kill "-$sig" -- "-$pid" 2>/dev/null
-  n=0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then
+  if hang_wait '! kill -0 "$pid" 2>/dev/null' 0.05; then
+    check "#5138 the gate ends when its group is sent $sig while git reads" ok
+  else
     check "#5138 the gate ends when its group is sent $sig while git reads" "still running"
     kill -9 -- "-$pid" 2>/dev/null
-  else
-    check "#5138 the gate ends when its group is sent $sig while git reads" ok
   fi
   wait "$pid" 2>/dev/null
   one_ended "#5138 and it leaves nothing of git running when sent $sig" "$ONE/ctl/pids"
@@ -2004,10 +2001,8 @@ printf '{}\n' > "$ONE/timed/settings.json"
 printf '%s' "$ONE_LS" > "$ONE/timed.json"
 env -u HOOK_TIME_OFF -u _SC_SUPERVISED -u PS_READING HOOK_TIME_TESTED=1 HOME="$EH" bash "$ONE/timed/hooks/no-verify-gate.sh" < "$ONE/timed.json" > /dev/null 2>&1
 one_rc=$?
-n=0
-until [ -s "$ONE/timed/state/hook-times.tsv" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
-n=0
-while pgrep -f "hook-time.pl record no-verify-gate.sh $ONE/timed " >/dev/null 2>&1 && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+hang_wait '[ -s "$ONE/timed/state/hook-times.tsv" ]' 0.05
+hang_wait '! pgrep -f "hook-time.pl record no-verify-gate.sh $ONE/timed " >/dev/null 2>&1' 0.05
 one_rows="$(grep -c "$(printf '\tno-verify-gate.sh\t')" "$ONE/timed/state/hook-times.tsv" 2>/dev/null)"
 if [ "$one_rc" = 0 ] && [ "$one_rows" = 1 ]; then
   check "#5138 an agent's ls through the gate with its timing on goes through and records one row of the gate's time" ok
