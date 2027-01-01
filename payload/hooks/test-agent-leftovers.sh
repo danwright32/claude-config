@@ -618,7 +618,7 @@ said "one started long after its app was opened, as by a script, is still said" 
 app_case second <<EOF
 proc 7392 1 7392 -52 $APP/MacOS/Some Mail
 program 7392 $APP/MacOS/Some Mail
-proc 7415 1 7406 -50 $APP/MacOS/Some Mail --headless
+proc 7415 1 7406 -50 $APP/MacOS/Some Mail --background
 program 7415 $APP/MacOS/Some Mail
 mark sess-app 7406 -99.6 make test
 EOF
