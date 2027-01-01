@@ -16439,12 +16439,13 @@ perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 ```
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
-longest run passed a third of its limit, and with `?` one whose limit could not be read. The slow
-record follows as a part of its own, none of it added to those runs and medians: from when to when
-it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many reached
-their limit (`at_limit`, which counts a run from a quarter of a second short of it, since a hook
-killed at its limit is timed from its own start and not from the moment Claude Code began counting),
-the longest, and the limit that one had. It says how many slow runs of the first table never reached
+longest run passed a third of its limit, and with `?` one that has no run whose limit could be read.
+A run with no readable limit is never what earns a `yes`, and a line names the hooks that had one.
+The slow record follows as a part of its own, none of it added to those runs and medians: from when
+to when it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many
+reached their limit (`at_limit`, which counts a run from a quarter of a second short of it, since a
+hook killed at its limit is timed from its own start and not from the moment Claude Code began
+counting), the longest, and the limit that one had. It says how many slow runs of the first table never reached
 the slow record. A slow record with nothing in it, one that cannot be read, and lines in it that
 cannot be read each get their own sentence, and the report exits 1 when anything could not be read.
 

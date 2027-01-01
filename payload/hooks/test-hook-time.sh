@@ -311,7 +311,8 @@ if hang_wait '[ -e "$S/held" ]'; then pass; else fail "the slow record's lock wa
 out="$(printf '%s' '{}' | "$S/hooks/past-third.sh")"; rc=$?
 if [ "$rc" = 2 ] && [ "$out" = '{"decision":"block"}' ]; then pass; else fail "with the slow record held by another process the hook exited $rc saying [$out]"; fi
 if hang_wait '[ "$(rows "$ALL")" = 1 ]' && kill -0 "$holder" 2>/dev/null; then pass; else fail "the ordinary row was not written while the slow record was held"; fi
-if [ "$(rows "$SLOW")" = 0 ]; then pass; else fail "the slow row was written past the lock another process held"; fi
+window_wait 1 '[ "$(rows "$SLOW")" != 0 ]'; past_lock=$?
+if [ "$past_lock" = 1 ]; then pass; else fail "the slow row was written past the lock another process held"; fi
 kill -KILL "$holder"; wait "$holder" 2>/dev/null
 if hang_wait '[ "$(rows "$SLOW")" = 1 ]' && cmp -s "$SLOW" "$ALL"; then pass; else fail "the slow row was not written once the lock was free: [$(cat "$SLOW" 2>/dev/null)]"; fi
 
@@ -338,7 +339,12 @@ echo "hook-time: the report says which slow runs never reached the slow record, 
 printf '%s\n' "2026-12-31T04:24:00-0500	c.sh	9000	10	70.1" "2026-12-31T04:25:00-0500	d.sh	9000	?	70.1" >> "$ALL"
 report="$(slow_report)"
 if says "1 slow run counted in the first table is not in the slow record"; then pass; else fail "a slow run missing from the slow record is not mentioned: $report"; fi
-if [ "$(has_line "d.sh	1	9000	9000	?	?")" = 1 ] && says "1 run in the first table has a limit that could not be read"; then pass; else fail "a run with no readable limit is not said to be neither slow nor fast: $report"; fi
+if [ "$(has_line "d.sh	1	9000	9000	?	?")" = 1 ] && says "1 run in the first table had no limit that could be read, of d.sh. "; then pass; else fail "a run with no readable limit is not said, with its hook's name, to be neither slow nor fast: $report"; fi
+printf '%s\n' "2026-12-31T04:24:00-0500	e.sh	4000	10	70.1" "2026-12-31T04:25:00-0500	e.sh	90	?	70.1" "2026-12-31T04:26:00-0500	f.sh	9000	?	70.1" "2026-12-31T04:27:00-0500	f.sh	100	10	70.1" > "$ALL"
+report="$(slow_report)"
+if [ "$(has_line "e.sh	2	90	4000	10	yes")" = 1 ]; then pass; else fail "a newer run with no readable limit took away the limit of the hook's other run: $report"; fi
+if [ "$(has_line "f.sh	2	100	9000	10	")" = 1 ]; then pass; else fail "a run with no readable limit was judged by the limit of the hook's other run: $report"; fi
+if says "2 runs in the first table had no limit that could be read, of e.sh, f.sh. " && ! says "shown as ?"; then pass; else fail "the note on runs with no readable limit does not name their hooks, or says the table shows a ? it does not: $report"; fi
 
 echo "hook-time: a third of the limit is one rule for the recorder and the report (#6163)"
 printf '%s\n' "2026-12-31T04:24:00-0500	at-third.sh	3000	9	1.0" "2026-12-31T04:24:00-0500	past-third.sh	3001	9	1.0" > "$ALL"

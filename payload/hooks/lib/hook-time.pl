@@ -212,21 +212,23 @@ sub report_slow {
   }
   my $missing = keys %$expected;
   printf "%d slow run%s counted in the first table %s not in the slow record. Either that record was begun later, or a row could not be written to it or read back.\n", $missing, $missing == 1 ? '' : 's', $missing == 1 ? 'is' : 'are' if $missing;
-  printf "%d run%s in the first table %s a limit that could not be read, shown as ?. Such a run is counted neither slow nor fast, and is not kept in the slow record.\n", $no_limit, $no_limit == 1 ? '' : 's', $no_limit == 1 ? 'has' : 'have' if $no_limit;
+  my $unjudged = 0;
+  $unjudged += $_ for values %$no_limit;
+  printf "%d run%s in the first table had no limit that could be read, of %s. Such a run is counted neither slow nor fast, and is not kept in the slow record.\n", $unjudged, $unjudged == 1 ? '' : 's', join(', ', sort keys %$no_limit) if $unjudged;
   return $faults;
 }
 
 sub report {
   my ($home) = @_;
-  my (%ms, %limit, %slow);
-  my $no_limit = 0;
+  my (%ms, %limit, %longest_judged, %no_limit, %slow);
   my $faults = 0;
   for my $file ("$home/state/hook-times.tsv.1", "$home/state/hook-times.tsv") {
     $faults += read_record($file, 'record of every run', sub {
       my ($line, undef, $name, $ms, $limit) = @_;
       push @{ $ms{$name} }, $ms;
+      if ($limit eq '?') { $no_limit{$name}++; return }
       $limit{$name} = $limit;
-      $no_limit++ if $limit eq '?';
+      $longest_judged{$name} = $ms if $ms > ($longest_judged{$name} // -1);
       $slow{$line} = 1 if is_slow($ms, $limit);
     });
   }
@@ -235,13 +237,13 @@ sub report {
   for my $name (keys %ms) {
     my @s = sort { $a <=> $b } @{ $ms{$name} };
     my $max = $s[-1];
-    my $lim = $limit{$name};
-    my $near = $lim eq '?' ? '?' : is_slow($max, $lim) ? 'yes' : '';
+    my $lim = $limit{$name} // '?';
+    my $near = $lim eq '?' ? '?' : is_slow($longest_judged{$name}, $lim) ? 'yes' : '';
     push @rows, [$name, scalar(@s), $s[int($#s / 2)], $max, $lim, $near];
   }
   for my $r (sort { ($b->[5] cmp $a->[5]) || ($b->[3] <=> $a->[3]) } @rows) {
     print join("\t", @$r), "\n";
   }
-  $faults += report_slow($home, \%slow, $no_limit);
+  $faults += report_slow($home, \%slow, \%no_limit);
   exit 1 if $faults;
 }
