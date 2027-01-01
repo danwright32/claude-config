@@ -2607,7 +2607,7 @@ test("#2845: the skip question's answers, the refusal and the reason kept name o
   expect(no?.description).toContain('changes the look is edited')
   expect(third?.label).toBe(NOT_LOOK)
   expect(third?.description).toContain('The look does not change')
-  const said = [...options.flatMap(o => [o.label, o.description]), notLookWhy(['hooks/rules.ts']), refusal('t1', ['app/page.tsx'], [{ key: 'k', label: 'issue #978 in slate' }])]
+  const said = [...options.flatMap(o => [o.label, o.description]), notLookWhy(['hooks/rules.ts']), notLookWhy(['hooks/rules.ts'], 'src/App.tsx'), notLookWhy([], 'src/App.tsx'), refusal('t1', ['app/page.tsx'], [{ key: 'k', label: 'issue #978 in slate' }])]
   expect(said.filter(s => /wording/i.test(s))).toEqual([])
 })
 

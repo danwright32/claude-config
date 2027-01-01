@@ -21695,6 +21695,70 @@ on for the main session and before "stop this change and report it" for a subage
 check as to send it, and decided by judging the respelled command, never by matching text
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
+and since #3602 and #4697 (Dan, 2026-12-29) a plain run of a test file not read at all: a file
+named `test-*.sh` that lies in the checkout the command runs in, run by its own path or by `bash`
+with only `-e`, `-u`, `-v` or `-x` before it, its name typed as it is and nothing handed to it
+but a redirect (with an argument, a `<(...)` or `>(...)` among them, the file is read as
+before, so that its arguments are judged as they were: one that cannot write what it is
+handed still runs with a page's name behind it), on a line that holds the
+file's name nowhere but where a command runs it, a `bash -n` checks its syntax, or a `for` loop
+that only runs or prints its word lists it (never in an array, a print holding `$(` or a
+backtick, a print piped on or redirected, `&>` included, a `printf` whose first word does not
+open as a format (an option after any blanks, quoted or behind a backslash, is none),
+the loop's word behind a redirect sign (`>| "$t"`, `>& "$t"`), with the loop's word
+used again after `done`, with that `done` followed by a pipe, a
+redirect or anything else but `;`, `&&`, `||`, a lone `&` or the line's end, inside a group, a
+subshell, an `if`, another loop or a function, with anything in its body but simple commands
+that use no variable but the loop's word and `$?`, in brackets that open no command (zsh reads
+`for t (tools/test-a.sh) cp x $t` as a loop), or on a line that defines a function, holds `$_`
+or `::=` anywhere, holds `<<`, a comment, `$'` or anything else that pairs quotes in a way the
+guard's small reader does not follow (inside double quotes a backtick, or a `$(` holding a
+quote), holds a word that makes later text run or changes what a word means, quoted or not
+(`exec`, `eval`, `source`, a lone `.`, `trap`, `alias`, `set`, `setopt`, `autoload`, `typeset`,
+`unset` and the rest of the list docs/mods-design.md keeps, made by going through every builtin
+and reserved word of bash and zsh), hands `export`, `read` or another word that sets a variable
+a name that is not typed out, holds a `printf` with `-v` among its flags or a `print` with a
+`-v` word anywhere in its command (each sets a variable, a typed name too), holds a brace
+expansion outside quotes (`PA{TH,}`, a `{` with a
+`,` or `..` before its `}` in one word, since the shell puts the word together before reading
+it), or names a variable bash or zsh itself reads, `PATH`, `BASH_ENV`
+and zsh's `path` among them, anywhere but behind a `$`; all of it is read once each
+backslash before a new line, outside single quotes, is taken out with the new line, as the
+shell joins the two lines), starts without the design question
+whatever its text names (the run does; a plain `bash -n` of the file beside it is still judged
+as before, by reading the suite's text, and can hold the line, where `/bin/bash -n` reads
+nothing), with one exception: where the guard cannot read how the checkout stood before the run
+(git status fails or is cut short, or more than 200 screen files there already differ from the
+newest commit), the suite's text is read as before and the run can be held; and the test
+file's own text is searched once for the plugin store and the name of the guard's record, and
+one that names either is read in full as before, which refuses a write of that record (a
+script the suite calls is not searched, so a write of the record there is not seen);
+and when the call returns the guard compares the checkout's screen files with how
+they stood before the run and, where Dan has not answered for the issue, names those changed,
+made or taken away (ten at most, with a count of the rest), leaves each as it found it (it
+cannot tell whether the suite or somebody else in
+that checkout changed it, so it puts nothing back) and has the change wait on Dan as a refused
+change does, in words of its own (the change is already there, nothing is made again, and the
+file may be staged and committed only once he answers Settled, Skip them or Not a look change; the
+refusal says whether the command reported an error, was
+interrupted, ended without an error, ended in a way the guard cannot tell or was still going,
+repeats nothing the command printed, since only the tool's own result passes the secret guard's
+scrub, says once that the output is withheld and so whether the suite itself passed is not
+known, and says to run the suite again once Dan has answered, or to read the job's output where
+the run is still going and its job's id is known (from the result's own field, or from the
+first line of the result where it is one of Claude Code's sentences about a job and the id is
+6 to 12 small letters and digits; no other word of that line is repeated);
+his Not a look change covers a later run of the command
+only where it leaves the same text in the same files); it says unread, never unchanged, where
+it could not read the state before or after, the newest commit moved (the files left
+uncommitted are still compared, what the commits changed is not), the run was still going, the
+line holds a lone `&` that may have left it going, or the look itself was cut short, and where
+it fails after finding changed files it names them as not
+held (what stands beside the run on the line, a script of any other name, a test file outside
+the checkout and every other way of reaching a suite are judged as before; a suite writing a
+screen file outside its checkout is not seen, a screen file the same line changed by a write the
+guard had passed is named as the run's, and the guard holds no later commit or push of a file it
+named, on main or here),
 and since #5762, #5759 and #5755 a script run in a form no reader followed judged as that script
 run plainly: named after a lone `-` handed to a shell (`bash - x.sh`), run by a shell or an
 interpreter behind a word that only runs the next command (zsh's `-`, `noglob`, `nocorrect` and

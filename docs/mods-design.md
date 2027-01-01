@@ -5146,7 +5146,9 @@ code, the rows and the doc of that half are gone from this change: the guard rea
 to a suite's helper exactly as main does. The five builds are commits `213ae61f2` to `2c884f38e` on
 the branch of #5709, for whoever takes the question up again; the way on that the count points
 to is suites written so that they need no relief (a fixture name that is no screen file's), not a
-wider reading.
+wider reading. Since #3602 (Dan, 2026-12-29) a plain run of a test file is not read at all and is
+checked afterward, so this reading now meets a suite only where its text is still read: see
+"What #3602 and #4697 changed" under the design round guard.
 
 The count. From the session records the investigation listed (38 files on the personal MacBook,
 read 2026-12-24): 52 refused calls carry the guard's sentence for this rule with their command
@@ -9773,6 +9775,579 @@ answered first, most often the area check's.
 - **Not built: a case in `tests/test-large-git-apply-engine.sh`** for an edit in a mod big enough
   to stall the unfixed guard in the real engine. The mod's tests count files read and pauses taken.
 - **Not changed: the area check's read of a file's growth** (#4595), which is its own time.
+
+### What #3602 and #4697 changed: a plain run of a test file starts unasked and is checked afterward, built 2026-12-29
+
+Dan's decision, 2026-12-29: "Drop that branch, and let a plain test file run pass with a check
+afterward for changed screen files (Recommended)". Before it the guard read a suite's text as it
+reads any script's, and held the run for each screen file that text wrote or handed a program the
+guard could not read. A suite's fixtures name screen files and issues on purpose, so the reading
+kept holding suites that change nothing real: of this repository's 759 files named `test-*.sh`,
+read with their real text and the real files they read in, the unchanged guard held 23
+(2026-12-29, at `c757937ad`), 15 of them among the 16 the count of 2026-12-08 found. Each earlier
+relief widened the reading for one shape of fixture (#2991, #3057, #3602's word handed on as
+written, #5709's dropped helper half). This one stops reading the text for one shape of call and
+looks at what the run did.
+
+- **The rule is the shape of the call, and holds no list of files** (suiterun.ts `plainSuiteRun`,
+  asked by rules.ts `scriptsRunIn` through `checkedAfter`, one place in each of rules.ts and
+  register.ts). As built on 2026-12-31. Every part below only sends a line back to the reading
+  it had before this change, and none lets a line through that was held.
+  - **The run.** A file whose name is `test-` then anything then `.sh`, run by its own path or
+    by `bash` (any path to one) with nothing before the file but flags of the letters e, u, v
+    and x. The word naming the file is typed as it is: no variable, substitution, pattern,
+    quote, brace, tilde or space. The command stands on the call's own line, not inside a
+    substitution, behind `xargs`, a program that runs another (`timeout`), another language or
+    a script, and the script is not read from standard input (`bash < tools/test-x.sh` is no
+    plain run; input fed to the suite, as in `echo y | bash tools/test-a.sh`, leaves it one).
+    Nothing is handed to the file but a redirect: with any other word behind it the file is
+    read as before, and a process substitution, `<(...)` or `>(...)`, is such a word (the
+    review of cb9522ed0: the first build took it for a redirect; mod-kit's `redirectAt` was
+    not used for this, since its commands.ts is no part this mod keeps a copy of and it takes
+    `>(...)` for an output redirect). The reading is what says whether a script can write
+    what it is handed (#2924), and a file left unread had lost that answer, so until the
+    review of 7ba33b429 `bash tools/test-a.sh app/page.tsx` was held on this branch where
+    the test file writes only names its own text spells, though it runs unasked on main
+    (both tried in the tests' world on 2026-12-31). Keeping the answer needs the read either way, so such a
+    line is given the whole reading it had: its arguments are judged exactly as they were,
+    and the file's own text can hold it again, as it could before #3602. Over this Mac's
+    records of the 14 days to 7:34 pm ET on 2026-12-30, read with the rule off and on in one
+    pass between 3:00 and 3:06 pm ET on 2026-12-31, that takes away none of 470 plain runs
+    and 8 of 5,718 calls whose test file is gone, each a test file handed a file's name or
+    another word.
+    The file exists, is a plain file and no link, and lies in the same checkout as the folder
+    the command runs in, a `cd` on the line followed.
+  - **The name.** Each time the file's name stands on the line, read with quotes and
+    backslashes taken off, it is outside quotes and outside the brackets of an array, and is
+    one of three things: the word a command runs, or the word a
+    `bash -n` checks the syntax of, at the start of a command (after the line's start, `;`, a
+    new line, `&&`, `||`, `|` or `&`, never the `|` of `>|` or the `&` of `>&`, and after a
+    `(` that itself stands there), or a word in the list of a plain `for` loop. A bracket
+    anywhere else opens no command: zsh reads `for t (tools/test-a.sh) cp x $t`,
+    `foreach t (...)` and `select t (...)` as loops over the bracket's words, and an argument
+    in brackets as a pattern, so until round 14, which found it while going through zsh's
+    reserved words, a copy onto such a loop's word before the run was left unread.
+    A redirect, a copy, an edit or a print that names
+    the file makes the line no plain run. The syntax check is only placed, not excused: a
+    `bash -n` of the test file is judged as it was before this change (#5709).
+  - **A plain loop** uses its word only to run it or to print it. It stands alone: nothing
+    after its `done` but the line's end, `;`, a new line, `&&`, `||` or a lone `&`, no open
+    bracket before it, and no `if`, `while`, `until`, `select`, `for` or `{` group before it
+    that the same line has not closed (none at all where the text before it holds a new
+    line). A `case`, an `exec`, a `coproc`, a backtick or a `${` expansion holding a space, a
+    `;` or a brace before the loop is never followed. Its body holds simple commands only: no
+    bracket, brace or backtick outside quotes but a plain `${t}`, no shell keyword, no second
+    loop, and no `$` but the loop's own word and `$?` (a heredoc there, as anywhere, makes the
+    whole line no plain run: The line, below). Each piece of the body
+    between `;`, a new line, `|` and `&` that uses the word is a run of it (`bash "$t"`,
+    `"$t"`) or a plain print, and a piece that stands behind a redirect sign is neither, so
+    `cat x >| "$t"` and `cat x >& "$t"` are no run. A plain print is an `echo`, or a `printf`
+    whose first word, read on the text as typed, opens as a format does: a letter, a digit or
+    one of `%=/.:_+@,^`, or a quote followed by anything but `-`, a quote or a backslash (a
+    backslash is allowed before a letter, a digit or another backslash). It is not piped on,
+    not redirected by any spelling, `&>` among them, and holds no backtick. The loop's word is
+    not used again after `done`, where it still holds the last file's name.
+    The guard's second reading follows the same rule (round 15). mod-kit fills a loop's word
+    into the run, and where the body also prints the word or prints `$?`, rules.ts fills the
+    word into the whole line and reads that line again. That reading used to skip the rule,
+    so it read the suite in full and could hold a loop this section says starts unasked (20
+    rows held once their suite wrote a screen file). It now asks the rule of the line as
+    typed, with the run as it reads it filled in, and the state before the run is still
+    taken once for a checkout. Only a filling of the command's own line does: one of a line
+    behind a word left standing, or of a script's text, is read as before.
+  - **The line.** No function is defined by `name()` anywhere on it (`echo() { cp ... "$1"; }`
+    makes a print a write). And `$_` or `${_}` stands nowhere on it: after a syntax check, a
+    run or a loop it still holds the test file's name, so a copy onto `"$_"` wrote the file
+    the line then ran.
+  - **Its lines are joined as the shell joins them.** A backslash straight before a new line
+    is taken out with the new line, outside single quotes, before any rule here reads the
+    line (the review of defa00b15, each case first seen through the guard on 2026-12-31).
+    Until then the pair was read as an escaped character: a word split across it
+    (`sou\` and `rce`, a `printf \` with `-v` on the next line, the test file's own name
+    in a copy onto it) hid from the rules and the run started unread, and an honest
+    `cd /w/slate && \` with the run on the next line was no plain run. Inside single quotes
+    the pair joins nothing, and behind a backslash the backslash is the escaped one. A
+    comment that ends in a backslash joins nothing either, and a line with a comment is no
+    plain run whatever it holds (below).
+  - **Its quotes can be told.** Every rule above reads the line with its quotes taken off by
+    a small reader that knows `'`, `"` and `\` and nothing else, so a line holding anything
+    that pairs quotes another way is no plain run (round 14; before it such a line was only
+    marked, and the mark was read for the note about `&` alone, so a quote inside a comment
+    hid a function's definition from the rule). Those are: `<<` anywhere, quoted or not (a
+    heredoc or a here string, since the reader cannot tell a real one from the sign inside
+    quotes); a `#` at the line's start or behind a blank, a new line, `;`, `&`, `|`, a
+    bracket or a backtick, outside quotes (a comment may start there, and zsh starts one
+    behind `;` and `(` too); a quote straight behind a `$` (`$'a\'b'`, `$"..."`); inside
+    double quotes, a backtick, a `${` whose braces hold a quote, a backslash, a backtick or
+    another `$`, or a `$(` that is never closed or whose brackets hold a quote, a backslash,
+    a backtick, a `#` or the word `case` (`"$(echo 'a"b')"` pairs its quotes by the
+    brackets, and a `case` or a comment holds a bracket that closes nothing; a `"$(date +%s)"`
+    or `"$(basename $(pwd))"` stays told); a backtick and a backslash both on the line
+    (inside backticks a doubled backslash is one); and a quote left open.
+  - **No word that makes later text run or changes what a word means.** None of these stands
+    as a word anywhere on the line, quoted or not, words read as the shell splits them. The
+    list was made in round 14 by going through every builtin and reserved word of bash
+    3.2.57 and zsh 5.9 (zsh runs the call's line on this Mac and bash runs the suite), and
+    "Every other builtin and reserved word" below says why each of the rest is not on it.
+    Runs text later or reads it in: `exec`, `eval`, `source`, a lone `.`, `trap`, `sched`,
+    `fc`, `r`. Makes or changes a name: `function`, `alias`, `builtin`, `command`, `enable`,
+    `disable`, `hash`, `rehash`, `autoload`, `functions`, `typeset`, `declare`, `zmodload`.
+    Takes one away: `unalias`, `unfunction`, `unhash`, `unset`. Changes how the shell reads:
+    `set`, `shopt`, `setopt`, `unsetopt`, `emulate`. Moves without the guard's reader
+    following: `chdir` (it follows `cd` and `pushd`).
+  - **No name the shell reads.** None of `PATH`, `ENV`, `BASH_ENV`, `SHELLOPTS`, `BASHOPTS`,
+    `PS4`, `PROMPT4`, `IFS`, `CDPATH`, `FPATH`, `MODULE_PATH`, `GLOBIGNORE`, `EXECIGNORE`,
+    `POSIXLY_CORRECT`, `NULLCMD`, `READNULLCMD`, `ZDOTDIR`, `ARGV0`, `HISTCHARS` or a name
+    starting `LD_` or `DYLD_` stands on it but straight behind a `$`. None of zsh's small
+    letter twins `path`, `cdpath`, `fpath`, `module_path` and `histchars` stands as a word of
+    its own or at the start of one before `=`, `+=` or `[` (so `some/path`, `--path=x` and
+    `"$path"` are nothing, and `echo path` is no plain run). None of zsh's tables `aliases`,
+    `galiases`, `saliases`, `functions`, `commands`, `options`, `nameddirs`, a name starting
+    `dis_` or one ending `_functions` starts a word before `=`, `+=` or `[`. And `::=`, which
+    forces a value into a name inside an expansion, stands nowhere on it.
+  - **No name set that was not typed.** A word that sets a variable whose name it is handed
+    (`export`, `readonly`, `local`, `private`, `integer`, `float`, `let`, `read`, `getopts`,
+    `vared`, `getln`, `zparseopts`, `zstyle`, `zformat`, `zregexparse`, `mapfile`,
+    `readarray`) leaves the line a plain run only where every word after it in its command
+    is a flag or a name typed in letters, digits and `_`, with or without `=` and a value:
+    `export CI=1` and `read -r line` are plain, `export "${x}TH=/tmp/x"` and
+    `read line < file` are not. A `printf` with a `-v` among its leading flags is never
+    plain, and neither is a `print` with a word that starts with `-` and goes on in letters
+    to a `v` anywhere in its command: zsh's `print` takes flags that eat the next word, so
+    `print -f %s -v "${x}TH" /tmp/x` sets the variable (tried on zsh 5.9 on 2026-12-31 with
+    a harmless name; until round 16 the rule stopped at the `%s` and left that line plain).
+    So the names in the list above cannot be reached by putting one together from
+    pieces and handing it to one of these words (each tried on zsh 5.9 on 2026-12-31 with a
+    harmless name: `export`, `read`, `printf -v` and `::=` each set it).
+  - **No brace expansion outside quotes.** The rules above look for a word as it is typed,
+    and the shell puts a word together from a brace list before it reads it: `read PA{TH,}`
+    and `export PA{TH,}=/tmp/x` set the whole name (each tried on zsh 5.9, the export on
+    bash 3.2.57 too, on 2026-12-31 with a harmless name), `{alias,echo=true}` is the word
+    and its argument, and `tee tools/test-rea{l,}.sh` writes the test file without spelling
+    its name. Until the review of 96eb88452 each of those lines stayed a plain run (11
+    rows of the tests' table failed first). So a line that holds, outside quotes, a `{` not straight behind
+    a `$` with a `,` or `..` before its own `}`, all in one word, is no plain run. The text
+    of a `$(...)` inside double quotes is read the same way, since it is run and not
+    quoted. A group (`{ read -r x; }`), braces with neither (`{a}`, `find` with `{}`), a
+    list in quotes, one whose comma stands behind a backslash, `${x:-a,b}` and
+    `a{1}..b{2}` are none (10 rows). One rule closes the class, so the rule on names not
+    typed keeps its own reading of where a name ends. Over this Mac's records of the 14
+    days to 7:34 pm ET on 2026-12-30, read between 2:07 and 2:20 pm ET on 2026-12-31 with
+    the rule off and on in one pass, it takes away none of 470 plain runs and 1 of 5,719
+    calls whose test file is gone.
+  - **Every other builtin and reserved word, and why it is not on a list** (the builtins
+    and reserved words bash 3.2.57 and zsh 5.9 each list for themselves, read on 2026-12-31).
+    Words a run may stand behind, which run nothing later: `if`, `then`, `else`, `elif`,
+    `while`, `until`, `do`, `time`, `!`, `{`. Words a run behind which is not at the start
+    of a command, so it is no plain run whatever they do: `case`, `coproc`, `select`,
+    `foreach`, `repeat`, `nocorrect`, `noglob`, and `for` outside the plain loop. Closers
+    and tests: `fi`, `done`, `esac`, `end`, `in`, `}`, `[[`, `[`, `test`. Words that print,
+    report or end: `:`, `true`, `false`, `echo`, `printf` and `print` without `-v`, `pwd`,
+    `type`, `whence`, `where`, `which`, `help`, `caller`, `dirs`, `history`, `times`,
+    `jobs`, `log`, `echotc`, `echoti`, `exit`, `bye`, `logout`, `return`, `break`,
+    `continue`. Words for jobs and limits, which change no word's meaning: `wait`, `bg`,
+    `fg`, `disown`, `kill`, `suspend`, `ulimit`, `limit`, `unlimit`, `umask`, `ttyctl`.
+    `shift` moves the numbered arguments, and a run through `$1` is no word typed as it is.
+    `cd`, `pushd` and `popd` move the folder, and the reader follows `cd` and `pushd` to the
+    checkout the file must lie in. Words of the line editor and of completion, which act
+    only at a prompt, and a call's shell has none: `bind`, `bindkey`, `zle`, `compgen`,
+    `complete`, `compctl`, `compadd`, `comparguments`, `compcall`, `compdescribe`,
+    `compfiles`, `compgroups`, `compquote`, `compset`, `comptags`, `comptry`,
+    `compvalues`. `pushln` feeds only `getln`, which is listed. `zcompile` writes a compiled
+    copy beside a file it names, which only `source` and `autoload` read, both listed, and a
+    line naming the test file there is no plain run by the rule on the name. `fc` and `r`
+    are listed although both tries on zsh 5.9 ran nothing in a shell started for one
+    command ("current history line would recurse endlessly"): a history file read in first
+    was not tried. Variables that programs other than the two shells read are on no list:
+    what the suite's own programs do is what the look afterward is for.
+
+  Everything else in the call is judged as before, so a suite run joined with a write of a
+  screen file is held for the write, and so is a screen file handed to the suite.
+- **Measured while the rule was built** (this Mac's session records, the 14 days to 7:34 pm ET
+  on 2026-12-30, by `tools/suite-run-count.ts`). Any variable but the ones named may stand in
+  front of the run: allowing none would have sent 29 plain runs and 171 runs whose test file
+  is gone back to the reading, against 8 and 21 for the named variables, and the names in
+  front of recorded runs are the suites' own switches, which no list could keep up with. The
+  rule on words moved none of 604 plain runs and 5 of 5,628 with the file gone (read at
+  11:55 pm ET on 2026-12-30). Looking for those words inside quoted sentences too was not
+  taken: 4 and 42, and 49 of the 71 matches that stood only in quoted text were the word
+  "command". The rules on a loop's body, on a print and on `$_` each moved no recorded run
+  (the last read at 6:17 am ET on 2026-12-31: 470 plain runs and 5,899 with the file gone,
+  before and after). Round 14's rules are the first to cost recorded runs. Over those 6,369
+  lines, written once to a file in the session's scratch folder and read by the rule before
+  and after (11:06 am ET on 2026-12-31), 1 of the 470 and 54 of the 5,899 are no plain run
+  any more, 55 of 6,369 (0.9%). By what stands on the line, a line counted under each: a
+  `<<` on 36 (the only reason on 11), a substitution or backtick inside double quotes whose
+  quotes cannot be told on 24 (14), a comment on 9, the word `set` on 9, a backtick with a
+  backslash on 8, a `read` into a name not typed out on 8 (3), `local` and its like on 5, a
+  quote behind `$` on 3, one of `zmodload`, `sched`, `fc` or `r` on 3, a `${` holding a
+  quote on 2, a small letter name zsh reads on 2, and a newly listed name on 1 (1). A first form that refused
+  every `$(` inside double quotes cost 97 (1.5%), 54 of them for that reason alone, and
+  was narrowed to the brackets' own text. The whole count over the same window, read at
+  12:06 pm ET on 2026-12-31 with round 15 in: 469 plain runs of 635 test files and 5,845
+  with the file gone, the 1 and the 54 taken off, and 10 and 33 holds. The one hold read as
+  before again is among those whose test file is gone, and its line holds, inside double
+  quotes, a `$(...)` whose brackets hold a quote. Round 15 itself moved no recorded run.
+  Round 16, where the count first reads a loop a second time as the guard does, and round
+  17 were asked of every call in one pass with the brace rule (2:07 to 2:20 pm ET on
+  2026-12-31, the same records and disk for each). Round 16 brought in 14 loops, 3 as
+  plain runs (of 10, 8 and 3 test files) and 11 with the file gone; 13 of them run a name
+  the loop's word builds only a piece of and print `$?`. Round 17's rule that a name the
+  line never spells is read took those 13 back out, and 4 more of the kind that were
+  counted as gone before. The brace rule took 1 call with the file gone. Read at 2:29 pm
+  ET on 2026-12-31 with all of it in: 470 plain runs of 638 test files, 5,718 with the
+  file gone, and 10 and 33 holds, the same 43 records. Session records left the disk
+  between 1:38 and 2:07 pm ET that day (8,380 then, 8,264 after: the daily cleanup removed
+  346 items at 1:39 pm ET, 339 of them transcripts, by
+  `~/.claude/state/keep-rules/removed.log`), so the figures before and after it are not
+  one population. Read at 3:12 pm ET on 2026-12-31 with the rule on arguments in: 470 plain
+  runs of 638 test files, 5,710 with the file gone, and the same 43 holds.
+- **Why the rule names what it refuses, and not what it allows** (measured at 5:58 am ET on
+  2026-12-31 over the same records: 470 plain runs whose test file is on the disk, and 5,899
+  calls in that shape whose file is gone). The rule lets a line hold anything and refuses the
+  ways it can write the test file before running it, and each review found one more way. The
+  other direction was measured: every command on the line must be on a short list (the run, a
+  `bash -n`, a plain `echo` or `printf`, `cd`, and the readers the records show beside a run:
+  `grep`, `cut`, `tail`, `head`, `cat`, `date`, `wc`, `uptime`, `sysctl`, `sleep`, `ls`), with
+  redirects only into plain words and no expansion but a loop's word and `$?`. By a model of
+  that rule kept in the session's scratch folder, which is not the guard's code, 358 of the
+  470 stay plain (76.2%) and 4,590 of the 5,899 (77.8%). Asked only of what starts before or
+  with the last run on the line, 370 (78.7%) and 4,761 (80.7%). The bar set for building it
+  was nine in ten. Of the 470, the lost runs were these: 51 run another script first, nearly
+  all of them the check that says whether this Mac is free for a suite (63 of the 470 and 746
+  of the 5,899 hold that check somewhere on the line), and a script is a program that could
+  write anything; 30 hold another expansion (a folder kept in a variable, a command
+  substitution); 12 use `sed`; and a few use `git`, `mkdir`, `tee`, `awk` or `python3`. With
+  a run of another script listed too, 404 stay (86.0%) and 5,273 (89.4%), still under the
+  bar, and a list that holds any script refuses nothing a script can do. So the rule keeps
+  its shape, and what it cannot see is said under "What it cannot see" below.
+- **Still read as before:** a script that is no `test-*.sh`, a test file outside the checkout the
+  command runs in, `source` and `.`, `sh` and `zsh`, `bash -l` or any other flag, a run behind
+  `timeout`, a file named through a variable or a pattern, and a suite a script runs.
+- **What rules.ts `scriptsRunIn` reads, in one place.** This list stood as the comment over the
+  function until the lessons review of 4b2771581, which found it no longer said what is read;
+  the comment is gone and the list lives here. Each script file a command runs is read for what
+  its own text writes, and handed on with its text, its language and the folder it runs in
+  (absent where a `cd` before it cannot be followed), or with why one that is there could not
+  be read:
+  - a python or node script, and each local module it imports, transitively, up to
+    `MODULES_MAX`, read in the script's language and the folder the script runs in;
+  - a shell script (`bash x.sh`, `./x.sh`, `source x.sh`) and the scripts it runs in turn, up
+    to `SHELL_DEPTH`, its variables read from its own text, with the one exception this section
+    makes: a plain run of a checkout's own test file, by the rule above, is not read where the
+    checkout's state before the run could be read and the file's own text names neither the
+    plugin store nor the guard's record, and is checked afterward;
+  - a script named through a variable the command sets to a literal;
+  - a script the same command writes first from a heredoc, read as the text it writes.
+  More readings are added after those (#5762, #5759, #5755, #5800; their own sections say how
+  and within which bounds): every command mod-kit gives as a second reading, the command behind
+  a word left standing in front, each shell script a line names where what the line runs cannot
+  be tied down, and the whole line once more for each word a `for` loop writes out. A script
+  such a reading reaches is marked `added`, so nothing lets a line run by it. The plain test
+  file exception holds in two places and no other: the command's own line on its first
+  reading, and that same line read once more with a `for` loop's word filled in, where the
+  rule is asked of the line as typed (round 15). It is never taken on a second reading
+  mod-kit gives, behind a word left standing, on a script a line only names, on a filling
+  of any other line, or inside a script.
+  Not read: a script named through a variable the command never sets (given as unread since
+  #3214), one a shell script names through a variable its own text never sets, one larger than
+  `SCRIPT_MAX`, and one run by its own name with no python, node or shell extension. A script
+  named through a variable set another way, a pattern or a command's output, a relative name
+  where the folder is unknown, and one not there where it was placed are not read by their
+  path, and in the command itself each makes the line one whose scripts are looked up by name.
+- **The look afterward** (suiterun.ts `suiteLeftUnread` before, `suiteChecked` after, called from
+  register.ts `afterShell` beside the look #1296 and #1593 take). Before the run the guard asks
+  git for the checkout's status once and keeps the text of each screen shaped file already
+  changed. When the call returns it asks again. Where the checkout's issue has no answer from
+  Dan, a screen file (as `lookKindIn` reads one, a Swift file only where it is a SwiftUI view)
+  changed, made or taken away in between is named in the call's result, the refusal carries the
+  same question a held change does, and the change waits on him by the route a refused one waits
+  on (the pending record and his card). A file already changed before the run and left
+  as it was is not named. With his answer for the issue nothing is said.
+- **The words are the route's own** (the lessons reviews of a36de4aab and e3bbbb320;
+  suiterun.ts `suiteSaid` and `suiteWords`). The change is already on the disk, so the card,
+  the refusal and each reply to Dan's answer say that: a file changed while a test suite ran and
+  the guard cannot tell who changed it, nothing is to be made again, and the file may be
+  staged and committed only once he answers Settled, Skip them or Not a look change: his Run
+  /design-rounds, an answer he types and Not yet each leave it waiting. The replies to an
+  answer that could not be recorded, and to one he typed, say the same (the lessons review of
+  d297bf48a; they said only that the change "still waits on him"): the change is already in
+  the checkout as the run left it, and is not to be staged, committed or pushed until Dan has
+  accepted it. The card ends "Nothing is run again until you answer. The file stays
+  uncommitted until you accept the change." It ended "Nothing is run again, and the file is
+  not committed until you answer.", and Not yet, Run /design-rounds and a typed answer are
+  answers that accept nothing. Those two sentences are new on his card, and his to change.
+  One row of the tests walks every card, refusal, reply and note suiterun.ts builds about a
+  found change (each kind the look can end as, each reply `suiteWords` returns, each exported
+  note that speaks of committing) and fails one that does not say the change is already there
+  and uncommitted until he accepts it, or that ties committing to any answer. Nothing here
+  says "Claude wants to make an edit", "try again" or "send the call again", each of which was
+  untrue of this route or would have run the suite a second time. The pending record marks the
+  route (`found`), and the replies read it. Where the same line's own write of a mod hook file
+  was put back by the older look, one record holds both, and the reply says which file's edit is
+  to be sent again and which change is already there. One card holds both as well: mod-kit
+  keeps one card for a call's id, so until the review of defa00b15 the card of the suite's
+  look took the place of the older look's, and Dan's card no longer named the file put
+  back. The one card now gives the older card's reason word for word, then "Beside that, a
+  file ..." with the file the run changed, an issue named once, and one way on, also where
+  either look could not tell the issue or read his answers (register.ts hands the older
+  look's card to `suiteSaid`). The joining words are new on his card, and his to change.
+  The card's last sentence says "The
+  file is" for one found file and "The files are" for several, in each of its three reasons
+  (round 14; "The file is a and b." stood before), and the refusal where the issue or the
+  answers cannot be read says "they" and "them" of several. The card's other sentences
+  still say "a file" and "the file" whatever the count: they are Dan's words, and changing
+  them is his to decide.
+- **The refusal says how the command ended, and repeats nothing it printed** (the lessons
+  reviews of b3f9ce3d6 and ddfafdfc4; suiterun.ts `suiteEnded`, `suiteJob`). A refusal
+  replaces the call's whole result, and this one said "the test suite does not need running
+  again" whatever the suite had done, so a failing suite could be taken as finished with its
+  failures never seen. The first answer to that (ddfafdfc4) put what the command printed into
+  the refusal, whole up to 2,000 characters and past that its last 2,000. That was wrong and
+  is gone: only the tool's own result passes the secret guard's scrub, so a secret the suite
+  printed would have reached Claude through the refusal, and a cut at 2,000 characters can
+  split one so that no pattern matches it. It is the rule the older look already held
+  (register.ts `afterWatched`, the #1296 test). The refusal now ends with three sentences.
+  First, how the command ended. Four endings are read from the fields of the result and never
+  from its text: it reported an error, was interrupted before it ended, ended without an
+  error, or ended in a way not known (the result came back in a form the guard does not
+  read). The fifth, that the run goes on in the background, is known three ways: the call
+  asked for the background, the result's own field holds a job's id, or the result's text
+  opens with one of Claude Code's sentences about a job (`MOVED_TO_BACKGROUND`). That last
+  one is read from the text, since whether the field is set on every route to the background
+  was not measured, and it only chooses the sentence: no word of the text is repeated but an id of the strict form
+  below. A suite that prints such an opening line itself is so said to be still running,
+  which errs toward saying less is known. Second, that what the command printed is withheld with this refusal, so whether
+  the test suite itself passed is not known from it. That is said once: where the older look
+  refused the same line and said it already, the second sentence points to it. Third, what
+  to do next: once Dan has answered, run the test suite again to read its result, or, for a
+  run still going whose job's id is known, read the job's output. No refusal and no reply to Dan's answer says the
+  suite need not run again, since the verdict is the command's, not the suite's: a line that
+  pipes the suite into `tail` ends without an error whatever the suite did. A test prints a
+  made up token on each way of ending and finds no six characters of it in the refusal, the
+  card, the replies, the log, the toasts or the kept record. Dan's card says the same as the
+  refusal since the review of d297bf48a: "Nothing is run again until you answer."
+- **At most ten found files are named, and each issue and reason once** (the lessons review of
+  3a1168e1b; suiterun.ts `SUITE_NAMED_MAX`, `suiteNamedEach`). The 200 file limit is on files
+  already changed before the run, so nothing bounded what a run could leave: a suite leaving a
+  thousand screen files got a thousand sentences, and the whole list again in the card, the
+  question and each reply. The refusal now names the first ten and says how many more differ
+  and that git status lists them; the card, the question Dan reads, the replies to his answer,
+  the reason kept with a Not a look change and the note for files that could not be read name
+  the same ten and "N more". The waiting record and the digest still hold every file, so his
+  answer covers all of them and a rerun that changes an unnamed one is asked about again.
+  Where the issue cannot be told or his answers cannot be read, the reason was pushed once for
+  each changed file and the issue too, so two files said "issue #1 in slate and issue #1 in
+  slate" with the error twice. Each issue (by its key) and each reason is now said once, here
+  and in register.ts `afterWatched`, where the pattern came from.
+- **Not a look change covers the content he was asked about** (the lessons review of e3bbbb320,
+  its one major finding). His answer is kept under the command, as for any call, with a digest
+  of the files found and their text after the run. A later run of that command is covered only
+  where what it leaves in those files is exactly that, for an hour: a run that leaves other
+  text, or changes another file, is named and waits on him again. Before, the answer covered
+  whatever any rerun of the command changed for an hour. A pass he gave for a hold made before
+  the run, which holds no digest, covers no change found after one. In the other direction
+  nothing changed: a pass that holds one still lets the same command through the two older
+  checks, as every pass under that command did.
+- **The record holds a digest, never the text** (the lessons review of 4b2771581, L943;
+  suiterun.ts `foundDigest`). The first build of the fix above kept each held file's whole text
+  in the waiting record and in the pass. Claude Code refuses a write that takes a mod's store
+  past 4 MiB, the same store holds Dan's Skip and Settled answers, and a pass is never deleted,
+  so a few large files would have stopped every later answer being recorded. In the stand in
+  world a changed file of 4.8 million characters could not even be held: the waiting record was
+  refused, and the session was told the change could not be held. Both records now hold one
+  SHA-256 over the sorted list of each file's path and text, 71 characters whatever the files
+  hold. A file taken away is written into that list as no text, so it is not taken for a file
+  left empty. SHA-256 is new to this mod: its one other hash, the call key's, only finds a
+  record whose own text is then compared, and here there is no text left to compare, so the
+  comparison rests on a cryptographic digest.
+- **Nothing is put back** (the review of 2026-12-29, M2 and D1; the first build put the file
+  back and kept a copy). The comparison is of the whole checkout over the minutes a suite runs,
+  so the guard cannot tell the suite's change from another session's or from Dan's own in his
+  editor, and a put back could undo either. The version Dan went ahead with on 2026-12-29 was
+  offered as "then check afterward whether it changed a real screen file". So each file stands as it was found after the run, the
+  refusal says the guard cannot tell what changed it, and it tells the session to stage, commit,
+  push and build nothing on the file until Dan has accepted it (Settled, Skip them or Not a look
+  change). The guard's older put back, for a
+  single shell command's own write of a mod hook file or a settled page (#1296, #1593), is
+  unchanged.
+- **What that leaves open, measured.** The guard holds no commit and no push: with a screen file
+  already changed in the checkout, `git add`, `git commit -am`, `git commit` naming the file,
+  `git push` and `git stash` each run unasked on main (11 forms tried in the stand in world on
+  the unchanged guard, 2026-12-29). So a screen file a suite changed, once named and left, can be
+  committed and pushed with no further question from this guard, where main stopped that suite
+  before it ran. What stands against it is the refusal's own words and Dan's card. A hold on
+  commit and push while a named change waits was not built: it is Dan's to decide.
+- **What it covers, case by case.** A run asked for the background or moved there by Claude
+  Code: checked up to the moment the call returned, the session is told the rest is unchecked,
+  and a refusal gives the id of the job still running. The job's id is read from the result's
+  own field for it, so it is still said where the older look had already refused the call and
+  withheld that result. Claude Code's words about the job are no longer repeated: they were
+  read from the first line of the result's text, which for a run that ended is the command's
+  own output, so a suite that printed a line of that shape had it quoted in the refusal.
+  Where the field is not there, only the id is taken from that first line, and only where
+  the line opens with one of Claude Code's four sentences about a job and the id that follows
+  is 6 to 12 small letters and digits with no letter, digit, `_` or `-` after it (suiterun.ts
+  `JOB_ID_SAID`). The 461 such lines in the newest 60 session records of this repository
+  on this Mac, read on 2026-12-31, each hold an id of 9 small letters and digits. Anything
+  else in that place (a longer or shorter word, capitals, a token) is no id: the refusal
+  then says the job's id is not known and to run the suite again once Dan has answered. It
+  no longer points at the withheld output for the id (the lessons review of c2c5ad97c).
+  A line holding a lone `&` anywhere (never
+  `&&`, a redirect's `&` or `|&`): the session is told the suite may still have been running,
+  whichever command the `&` ends, since a list, a pipeline, a group or a subshell holding the
+  suite can each be sent to the background and the guard does not place the `&`; only a line
+  whose one lone `&` is followed by nothing but `wait` is read as ended. An `&` inside quotes
+  or behind a backslash is no background command and is not counted. A line whose quotes
+  cannot be told is no plain run since round 14, so the `&` is always placed on a line whose
+  quotes are told; `mayRunOn` itself still counts every lone `&` on a line it is not sure of,
+  and a test holds that, so the needless note stays the safe side if it is ever asked of
+  another line. A run that times out:
+  checked when the call returns, as it stood when the run was killed (the stand in world's
+  result; not tried against a real timeout). A run Dan stops, or a call that never returns to
+  the hook: nothing is checked and nothing can be said, since no hook runs after it. Two runs
+  that overlap: each compares the whole checkout from its own start to its own end, so a file
+  changed while both ran is named by each.
+- **Unread is said as unread.** Where the status before the run cannot be read (git fails, is
+  cut, or more than 200 screen shaped files are already changed), the suite's text is read first
+  as any script's, so the run is held or passed as before this change, and a run that passes is
+  told the state was unread and what was not checked. Where the status after cannot be read or
+  one file could not be read, the session is told that, by tree or file, with what to look at.
+  A run still going, or a line with a lone `&`, whose status after could not be read in any
+  checkout is told only that: the note that the guard "checked only the screen files changed
+  by then" is kept for a look that did read one (round 14; before it both were said).
+  Where the newest commit moved while the suite ran, the screen files that differ from the
+  newest commit are still compared with how they stood before the run (against the earlier
+  commit's text) and named where they differ, and the session is told both commits and to
+  compare them with `git diff --stat`, since what the commits themselves changed is not in the
+  working tree's status. Where the older look at the mod hook files failed on the same line
+  and the suite's run changed a screen file, the refusal for the screen file carries that
+  look's own sentence, that the mod hook files were not checked, and nothing else the result
+  held before the guard looked. None of these says "nothing changed".
+- **A look that is cut** (the second review's N1 and N3). Claude Code can replace its hooks
+  worker while a long command runs, and a suite is a long command. The catch of each tool.call
+  hook then replays the command's own result, and for a shell command adds a note (suiterun.ts
+  `cutLook`, on the subagent's hook and the main session's alike; before, a subagent's call came
+  back with no word). The note is #1296's, that what a mod draws and the settled designs went
+  unchecked, and where the command names a test file a second note before it says the screen
+  files changed while the test suite ran were not checked. The catch
+  runs in a new worker that kept nothing of the call, so it goes by the command's text.
+- **The guard's own record is still looked for** (the lessons reviews of 3d25765a7 and
+  b3f9ce3d6, a major finding in each; suiterun.ts `suiteLeftUnread`). Leaving a suite unread
+  also skipped the one refusal that is not about a screen file: a write of the guard's own
+  record in the plugin store, which only Dan's answers may write. A `tools/test-x.sh` that
+  wrote a Skip answer there ran unasked, and the look afterward compares only screen files in
+  the checkout. The first fix read such a call a second time with every suite read as any
+  script is. That paid the whole reading this change exists to drop, on every plain run
+  (measured under Cost below), so it is gone. Now the guard searches the raw text of the
+  test file itself, once, for the plugin store (`plugins/store`) or the record's name
+  (`design-round-guard_`): a plain search of one file, with no walk. A file that names
+  neither is left unread as before, and nothing reads it or the scripts it calls a second
+  time (a test counts the reads). A file that names either, or whose text cannot be read, is
+  not left unread at all: the call is read in full as it was before this change. That
+  reading refuses a write of the record by its path, and a mention of the store in a command
+  whose writes its words do not say, in the words they always had, and it judges the rest of
+  that suite as main does, fixture names included. A script the suite calls is not searched
+  (the list below says so). The verdicts were gone through one by one for others of the kind: the rest
+  (unsure, unreadable, missing, an unread move, a stale edit) are all about look changing
+  files, which the look afterward covers or the list below names. No script file in this
+  repository names the plugin store or the record (searched 2026-12-30: no `.sh`, `.py`,
+  `.js` or `.mjs` file holds either), so no suite here is read in full for a fixture.
+- **What it cannot see.** A write of the guard's own record by anything but the test file's
+  own text. Only that one file is searched, so a script, a sourced library or a program the
+  suite calls can write the record and the run starts unasked: `tools/test-x.sh` holding
+  `bash tools/helper.sh`, where the helper writes a Skip answer into the store, is not seen.
+  Round 8's second reading followed the scripts a suite runs and saw that case, and main
+  sees it. It was given up for the cost of that reading (a test holds the case as it now
+  stands, so a later change to it shows). Nor a write by a path the test file builds while
+  it runs or spells in pieces, so that neither `plugins/store` nor `design-round-guard_`
+  stands in its text, which no reading before the run saw either. Another program named bash
+  reached by its own path
+  (`/tmp/x/bash tools/test-a.sh`), a word of the rule's list that a variable holds
+  (`$x tools/lib.sh` where x is `source`): the rule reads the words as typed, and names the
+  variables the two shells read, not every way a shell finds a program. A name the shell
+  reads, put together from pieces and set to a number by arithmetic: on zsh 5.9,
+  `x=FO; (( ${x}O = 7 ))` sets `FOO`, and so does a comparison of numbers whose operand
+  holds `FOO=9` (both tried on 2026-12-31 with that harmless name). The shells read
+  arithmetic in more places than those two (a subscript, a substring's offset; not tried),
+  so no list of words closes it; what it can set is a number, where the words that set any
+  value are closed (The line, above).
+  How the suite itself ended: the refusal gives only how the command ended, which a pipe
+  into `tail` or a `; echo done` after the suite hides, and withholds what it printed, so
+  the suite's result is read by running it again once Dan has answered.
+  A suite that writes a screen file outside the checkout it lies in,
+  another checkout or the home folder included. A file git ignores. A mod's hook file that is no
+  screen shaped file (`.ts` under a mod's hooks folder), which #1296 judges only where the
+  command names it. Who made a change: the guard compares before and after, so a change another
+  session made in the checkout in that time is named too, and the refusal says it cannot tell
+  (L375). That includes a change the same line made by a write the guard had passed:
+  `rm app/draft.html && bash tools/test-a.sh`, with the draft untracked, runs unasked as two
+  calls, and as one line the draft is named as taken away while the suite ran and waits on Dan
+  (the lessons review of a36de4aab; left as it is, since the look cannot tell the line's own
+  writes from the suite's). A write of the test file the line then runs, where the line does
+  not hold the file's name. Twelve such lines were handed to the rule as text, last at 2:40 pm
+  ET on 2026-12-31, and each is left unread: a copy over the folder, a checkout of the folder
+  from another branch, a move of the folder, a program that builds the name in pieces,
+  another script, a pattern in a copy, a redirect, a `sed -i` or a loop's list, `find` with
+  `-exec`, and the name in other capitals in a copy and a redirect, which this Mac's disk
+  takes for the same file. A copy onto a brace spelling of the name was one more until the
+  rule on brace expansion, and is read as before now.
+  The reading before this change read the test file as it stood before the line ran, so it
+  did not see the text written over it either: each row of the suite's table for a write the
+  reader does not follow (a redirect into a loop's word, a copy onto `$_`, a `printf -v`)
+  ends as read and run. What that reading did give on such a line is the old text's own
+  writes, which the look afterward covers inside the checkout. Comparing the test file's
+  text before and after the run would see every such write by what it leaves, whatever
+  spells it. It was not built: what the guard would then say and ask is Dan's to decide. A suite that
+  writes the same text into a screen file again: the first run's change is named, and on the
+  next run the file already differs before the run, so nothing more is said. Where the look
+  fails once it has found changed files (recording the change for Dan fails, say), nothing can
+  be held: the result comes back with a note that names each file found and says it could not
+  be held, that nothing waits on Dan and no card was drawn. A failure before any file was found
+  is still said as nothing checked. A look that is never taken: a mod beneath
+  this one that refuses after the command ran leaves the result looking like a call that never
+  ran, and past 64 watched calls in flight the oldest is dropped; no such mod was found, and
+  neither was seen. And the reading it replaces was before the run: a suite that changes a
+  screen file is now caught after it did, not stopped first.
+- **Cost, measured 2026-12-29 on the personal MacBook.** The status command
+  (`git --no-optional-locks status --porcelain=v2 --branch -z --untracked-files=all
+  --no-renames`) took 22 to 26 ms in 8 samples on this repository (2,820 tracked files, load 8.5)
+  and 20 to 40 ms at load 17 to 37, twice a suite run. A call that runs no test file asks git
+  nothing (a test counts the calls). Judging itself got cheaper: over the 759 suites in the
+  stand in world the unchanged guard took a median 261 ms and up to 19.5 s a suite to read the
+  text (the claude-sync suites, past the 10 s a hook has), the changed guard a median 7 ms.
+  That 7 ms was taken before round 8 added its second reading, so both forms were measured
+  again over the same 759 suites, between 12:05 and 12:17 am ET on 2026-12-31 at a load of 42
+  to 69 (higher than on the 29th, so set the two beside each other, not beside 261 ms).
+  With round 8's second reading (b3f9ce3d6): a median 297 ms, nine in ten under 1,359 ms, the
+  slowest 29.9 s, 17 suites past 10 s, 633 s in all. So the second reading had put the whole
+  old cost back, as the lessons review of b3f9ce3d6 said. With the one search of the test
+  file's own text that replaced it: a median 8 ms, nine in ten under 14 ms, the slowest
+  504 ms, 11.7 s in all, and none of the 759 read in full, since none names the store or the
+  record.
+- **The count** (`tools/suite-run-count.ts`, by the guard's own `plainSuiteRun`, counts only).
+  A test file the guard reads in full, because its text names the plugin store or the record
+  or cannot be read, is no plain run: the guard and the count share one rule for that
+  (`suiteReadInFull`), the count applies it to the file's text as it is on the disk, and it
+  prints such calls on a line of their own, with how many the guard refused. The count's
+  suite shows that line is not 0 by default, with a test file that cannot be read, run once
+  unrefused and once refused. It holds no test file that names the store or the record: a
+  suite whose own text names either is refused by the guard, on main and here, and the mod's
+  tests hold those two answers of the shared rule directly. Over the 14 days to 7:34 pm ET
+  on 2026-12-30, read at 6:17 am ET on 2026-12-31: 470 plain runs of 636 test files, 0 read
+  in full, and 5,899 calls in that shape whose test file is gone from the disk. The same
+  window gave 711 plain runs at 9:05 pm ET on 2026-12-30 and 604 at 12:50 am ET: worktrees
+  were taken away in between, so the fall is the disk and no rule (each rule was read with
+  itself switched off within minutes, and moved none). The count says how many session
+  records it read, and a record that fails is said as one more that could not be read and is
+  none of those read. So is an entry of the projects folder, a record or a session's
+  `subagents` folder that cannot be looked at (a link to nothing, or one taken away after
+  the folder was listed): until round 15 one such entry ended the whole count with exit 3.
+  A call is counted once by its tool id however many session records hold it, since a resumed
+  session copies its history into a new record (the lessons review of 19f0e2028); the tool says
+  how many repeats it skipped, and on the personal MacBook that was none (2026-12-30).
+  The personal MacBook's figures are in the pull request, which names them with their date; the
+  work MacBook's were still owed when this was written.
 
 ## Picker manners (#615), built 2026-10-04
 

@@ -44,13 +44,9 @@ export const modKit: { name: string; register: Register } = {
           return ask('writes', input)
         },
         pipeline: async (input: { command: string }) => ask('pipeline', input),
-        workingTree: async ({ path }: { path: string }) => {
-          if (path.startsWith('/w/locked/')) throw new Error('EACCES: /w/locked')
-          // #2792: and three throwaway copies of slate, each a checkout of its own: in this session's
-          // notes folder, in its scratchpad, and in a folder shaped like the notes folder inside slate.
-          const copies = ['/Users' + '/dan/.claude/state/session-notes/-w-slate/s1/review/slate-copy', '/private/tmp/claude-501/-w-slate/s1/scratchpad/slate-copy', '/w/slate/.claude/state/session-notes/-w-slate/s1/review/slate-copy']
-          for (const root of [...copies, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop']) if (path === root || path.startsWith(root + '/')) return root
-          return null
+        workingTree: async (input: { path: string }) => {
+          if (input.path.startsWith('/w/locked/')) throw new Error('EACCES: /w/locked')
+          return ask('workingTree', input)
         },
         branch: async (input: { path: string }) => ask('branch', input),
         repo: async (input: { root?: string | null; remote: string | null }) => ask('repo', input),
@@ -139,6 +135,9 @@ export const withSilents = (...reads: [string, number][]) => ({ plugins: [secDef
 export const HOME = `${'/Users'}/dan`
 // The moment every test's clock starts at.
 export const T0 = Date.UTC(2026, 9, 9, 15, 0, 0)
+export const HEAD_OID = 'a'.repeat(40)
+const BLOB_OID = 'b'.repeat(40)
+const STATUS_OF_EVERY_FILE = 'status --porcelain=v2 --branch -z --untracked-files=all --no-renames'
 export const STORE = `${HOME}/.claude/plugins/store/design-round-guard_inline-ab12cd34ef56.json`
 // #2792: three throwaway copies of slate, each a checkout of its own, as the stand-in's walk finds
 // them: in this session's notes folder, in its scratchpad, and in a folder shaped like the notes
@@ -148,6 +147,8 @@ export const COPY_IN_NOTES = `${NOTES_FOLDER}/review/slate-copy`
 export const COPY_IN_SCRATCH = '/private/tmp/claude-501/-w-slate/s1/scratchpad/slate-copy'
 export const COPY_IN_SLATE = '/w/slate/.claude/state/session-notes/-w-slate/s1/review/slate-copy'
 export const COPIES = [COPY_IN_NOTES, COPY_IN_SCRATCH, COPY_IN_SLATE]
+const CHECKOUTS = [...COPIES, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop']
+const checkoutOf = (path: string): string | undefined => CHECKOUTS.find(root => path === root || path.startsWith(`${root}/`))
 
 export type Dialog = { answer?: string; afk?: boolean }
 export type Asked = { questions: { question: string; header: string; options: { label: string; description?: string }[]; multiSelect: boolean }[]; metadata?: Record<string, unknown> }
@@ -159,6 +160,7 @@ export type Asked = { questions: { question: string; header: string; options: { 
 // EBADF, as Claude Code 2.1.312's does (#1814, measured headless).
 export type Init = { cwd?: string; files?: Record<string, string>; fifos?: string[]; stdinLinks?: string[]; agents?: string[]; blobs?: Record<string, string>; env?: Record<string, string> }
 export const ok = (stdout: string) => ({ value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }) as never
+export const STORE_LIMIT = 4 * 1024 * 1024
 
 // The Mac and Claude Code beneath the mod: each checkout's branch (a test may change it, or make it
 // unreadable), git's answers, the disk, the mod's store, Claude Code's own question dialog (answered
@@ -199,6 +201,13 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
     sealed?: string[]
     sealFails?: boolean
     sealSilent?: boolean
+    status?: 'fails' | 'throws' | 'truncated'
+    statusAfterRun?: 'fails'
+    heads?: Record<string, string>
+    headsAfterRun?: Record<string, string>
+    runWaits?: (command: string) => Promise<void> | undefined
+    backgroundTaskId?: string
+    bashAnswers?: Record<string, unknown>
     // #3620: what mod-kit's write reader answers, changed before the guard is given it (a mark
     // taken off a word, or put there as something other than the reader's own `true`).
     reading?: (reading: ReturnType<typeof commandWrites>) => unknown
@@ -359,11 +368,14 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       const input = JSON.parse(String(args[1])) as TypedAnswer
       return ok(JSON.stringify({ toast: typedToast(input.guard), text: typedAnswerText(input) }))
     }
-    // mod-kit's branch reader, read here with its copy, over the checkouts the stand-in's walk finds.
+    if (cmd === '__modkit' && args[0] === 'workingTree') {
+      const { path } = JSON.parse(String(args[1])) as { path: string }
+      return ok(JSON.stringify(checkoutOf(path) ?? null))
+    }
     if (cmd === '__modkit' && args[0] === 'branch') {
       if (ctl.branchFails) return { value: { exitCode: 1, stdout: '', stderr: 'mod-kit: the branch reader failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
       const { path } = JSON.parse(String(args[1])) as { path: string }
-      const root = [...COPIES, '/w/slate-wt2', '/w/slate-wt', '/w/slate', '/w/other', '/w/tests/shop'].find(r => path === r || path.startsWith(r + '/'))
+      const root = checkoutOf(path)
       return ok(JSON.stringify(root === undefined ? null : await readBranch(root, git)))
     }
     if (cmd === '__modkit' && args[0] === 'repo') {
@@ -407,6 +419,26 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
         if (!(ctl.untracked ?? []).some(f => f.toLowerCase() === path)) out += `${rel}\0`
       }
       return ok(out)
+    }
+    if (cmd === 'git' && args[0] === '--no-optional-locks' && args[1] === '-C' && args.slice(3).join(' ') === STATUS_OF_EVERY_FILE) {
+      gitRuns.push(e.argv.join(' '))
+      const tree = String(args[2])
+      if (ctl.status === 'throws') throw new Error('spawn git ENOENT')
+      if (ctl.status === 'fails') return { value: { exitCode: 128, stdout: '', stderr: 'fatal: not a git repository\n', isStdoutTruncated: false, isStderrTruncated: false } } as never
+      const head = ctl.heads?.[tree] ?? HEAD_OID
+      const held = `${tree} ${head}:`
+      const under = CHECKOUTS.filter(root => root.startsWith(`${tree}/`))
+      const inside = under.filter(root => !under.some(outer => root.startsWith(`${outer}/`)))
+      const rows = [`# branch.oid ${head}`, '# branch.head main']
+      const own = Object.keys(files).filter(f => f.startsWith(`${tree}/`) && !inside.some(root => f.startsWith(`${root}/`)))
+      for (const f of [...own, ...inside.map(root => `${root}/`)].sort()) {
+        const rel = f.slice(tree.length + 1)
+        const was = blobs[`${held}${rel}`]
+        if (was === undefined) rows.push(`? ${rel}`)
+        else if (was !== files[f]) rows.push(`1 .M N... 100644 100644 100644 ${BLOB_OID} ${BLOB_OID} ${rel}`)
+      }
+      for (const key of Object.keys(blobs).sort()) if (key.startsWith(held) && files[`${tree}/${key.slice(held.length)}`] === undefined) rows.push(`1 .D N... 100644 100644 000000 ${BLOB_OID} ${BLOB_OID} ${key.slice(held.length)}`)
+      return { value: { exitCode: 0, stdout: `${rows.join('\0')}\0`, stderr: '', isStdoutTruncated: ctl.status === 'truncated', isStderrTruncated: false } } as never
     }
     // Taking away a file a shell write made (#1296): `rm -f -- <path>`.
     if (cmd === 'rm'&& args[0] === '-f' && args[1] === '--' && args.length === 3) {
@@ -481,6 +513,7 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
   })
   on('store.set', ($, e) => {
     if (ctl.storeSetFails || (ctl.storeSetFailKey !== undefined && e.key.includes(ctl.storeSetFailKey))) throw new Error('disk full')
+    if (JSON.stringify({ ...store, [e.key]: e.value }).length > STORE_LIMIT) throw new Error('the store would be over 4 MiB of JSON text in all')
     store[e.key] = e.value
     return { value: undefined } as never
   })
@@ -516,10 +549,15 @@ export const world = (engine: Engine, on: On, init: Init = {}) => {
       ctl.reached?.()
       await ctl.hold
     }
+    if (tool === 'Bash') await ctl.runWaits?.(String(input.command ?? ''))
     ran.push({ tool: String(tool), input })
     if (tool === 'Bash') for (const [path, text] of Object.entries(ctl.shell ?? {})) files[path] = text
     if (tool === 'Bash') for (const path of ctl.gone ?? []) delete files[path]
     if (tool === 'Bash' && ctl.readFailsAfterRun) ctl.unreadable = ctl.readFailsAfterRun
+    if (tool === 'Bash' && ctl.headsAfterRun) ctl.heads = { ...ctl.heads, ...ctl.headsAfterRun }
+    if (tool === 'Bash' && ctl.statusAfterRun) ctl.status = ctl.statusAfterRun
+    if (tool === 'Bash' && ctl.backgroundTaskId !== undefined) return { result: { backgroundTaskId: ctl.backgroundTaskId }, text: `Command running in background with ID: ${ctl.backgroundTaskId}. Output is being written to: /tmp/out.` } as never
+    if (tool === 'Bash' && ctl.bashAnswers !== undefined) return ctl.bashAnswers as never
     return { result: 'written', text: 'written' } as never
   })
   return { files, branches, store, ctl, ran, asked, dialog, cards, gitRuns, kitAsks, at, reads, clock, storeGets, toasts, logged, blobs, gitSays, writes, removed, sealChecks, opened, readAttempted }
