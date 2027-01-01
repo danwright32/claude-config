@@ -1932,34 +1932,70 @@ NAMES
   [ -z "$unread" ] || stop "$code" "Stopped: could not confirm any signed in gh account can merge in $slug ($out); that needs WRITE, MAINTAIN or ADMIN. $undone Run the same command again once GitHub answers, or sign gh in to an account with write access to $slug (gh auth login)."
   stop "$code" "Stopped: no signed in gh account can merge in $slug ($out); that needs WRITE, MAINTAIN or ADMIN. $undone Sign gh in to an account with write access to $slug (gh auth login), or have write access given to one already signed in, then run the same command again."
 }
-# HOW LONG THE REPOSITORY'S CHECKS TAKE (claude-config#1604), read each time this run is about to
-# take the turn (see turn_weigh): sets checks_took, in seconds, empty when there was nothing to
-# measure. It is the longest of the ten most recent heads among the repository's latest successful
-# pull request runs, a head's time running from its first run created (so a wait for a runner counts,
-# as it does for the helper) to its last finished, so two workflows on one head are one check run. A
-# re-run (run_attempt above 1) is left out, since it can finish hours after the run was created, and
-# so is a failed run, which can end early. The longest rather than a typical one because the two
-# errors cost differently (L648): too long refuses a turn the run might have finished, which costs
-# that run a rerun; too short lets it take a turn and run out, which costs everyone behind it.
-# Measured on claude-config on 2026-10-24: its last 100 such runs took 15 to 23 minutes.
-CHECK_TIMES_JQ='if (.workflow_runs | type) != "array" then error("no list of runs") else
-  [.workflow_runs[] | select(.conclusion == "success" and ((.run_attempt // 1) == 1) and ((.created_at | type) == "string") and ((.updated_at | type) == "string"))]
-  | group_by(.head_sha)
-  | map({at: (map(.created_at) | min), took: ((map(.updated_at | fromdateiso8601) | max) - (map(.created_at | fromdateiso8601) | min))})
-  | sort_by(.at) | reverse | .[0:10] | map(.took) | max // "" end'
-read_check_times(){
-  local out rc
-  checks_took=""
-  out="$(gh_as api "repos/$slug/actions/runs?status=success&event=pull_request&per_page=50" 2>&1)"; rc=$?
-  if [ "$rc" -eq 0 ] && checks_took="$(printf '%s' "$out" | jq -r "$CHECK_TIMES_JQ" 2>/dev/null)"; then
-    case "$checks_took" in ''|*[!0-9]*) checks_took="" ;; esac
+CHECK_GAP=600
+CHECK_RUNS_JQ='if (.workflow_runs | type) != "array" then error("no list of runs") else
+  [.workflow_runs[] | select(.conclusion == "success" and ((.run_attempt // 1) == 1) and ((.created_at | type) == "string") and ((.updated_at | type) == "string"))
+   | {id: (.id // "-"), head: .head_sha, at: .created_at, made: (.created_at | fromdateiso8601), touched: (.updated_at | fromdateiso8601)}]
+  | group_by(.head)
+  | map((map(.made) | min) as $first
+        | {at: (map(.at) | min), runs: map(select(.made - $first <= $gap) | {id, first: $first, took: (.touched - $first)})})
+  | sort_by(.at) | reverse | .[0:10] | map(.runs[]) end'
+CHECK_OVER_JQ='[.[] | select(.took > $left)] | sort_by(-.took) | .[] | "\(.id) \(.first)"'
+CHECK_TOOK_JQ='($seen | split("\n") | map(select(. != "") | split(" ") | {key: .[0], value: (.[1] | tonumber? // null)}) | from_entries) as $ends
+  | [.[] | if .took <= $left then .took else ($ends[.id | tostring] // null) as $end | if $end == null then null else $end - .first end end] as $times
+  | "\($times | map(select(. == null)) | length) \($times | map(select(. != null)) | max // "")"'
+JOB_END_JQ='if (.jobs | type) != "array" then error("no list of jobs")
+  elif (.total_count // 0) > (.jobs | length) then ""
+  else ([.jobs[] | .completed_at | select(type == "string") | fromdateiso8601] | max // "") end'
+checks_took=""; checks_untimed=0; ct_seen=""; ct_end=""
+ct_unread(){
+  local out="$1" rc="$2" not="$3" of="$4"
+  read_err="$of${out:0:300}, exit $rc"
+  [ "$rc" -ne 0 ] && ghp_rate_limited "$out" && return 5
+  if [ "$rc" -eq 0 ]; then read_err="GitHub's answer was not $not: ${out:0:200}"; return 1; fi
+  mt_gh_read_class "$out" "$account"
+}
+ct_job_end(){
+  local run="$1" out rc end
+  out="$(gh_as api "repos/$slug/actions/runs/$run/jobs?per_page=100" 2>&1 </dev/null)"; rc=$?
+  if [ "$rc" -eq 0 ] && end="$(printf '%s' "$out" | jq -r "$JOB_END_JQ" 2>/dev/null)"; then
+    case "$end" in ''|*[!0-9]*) end="-" ;; esac
+    ct_seen="$ct_seen$run $end"$'\n'
+    ct_end="$end"
     return 0
   fi
-  checks_took=""
-  read_err="${out:0:300}, exit $rc"
-  [ "$rc" -ne 0 ] && ghp_rate_limited "$out" && return 5
-  if [ "$rc" -eq 0 ]; then read_err="GitHub's answer was not a list of runs: ${out:0:200}"; return 1; fi
-  mt_gh_read_class "$out" "$account"
+  ct_unread "$out" "$rc" "a list of the jobs of run $run" "the jobs of run $run: "
+}
+ct_end_of(){
+  local run="$1" seen
+  while read -r seen ct_end; do
+    [ "$seen" != "$run" ] || return 0
+  done <<< "$ct_seen"
+  ct_job_end "$run"
+}
+read_check_times(){
+  local out rc runs over id first summed
+  checks_took=""; checks_untimed=0
+  out="$(gh_as api "repos/$slug/actions/runs?status=success&event=pull_request&per_page=50" 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ] || ! runs="$(printf '%s' "$out" | jq -c --argjson gap "$CHECK_GAP" "$CHECK_RUNS_JQ" 2>/dev/null)" \
+    || ! over="$(printf '%s' "$runs" | jq -r --argjson left "$turn_left" "$CHECK_OVER_JQ" 2>/dev/null)"; then
+    ct_unread "$out" "$rc" "a list of runs" ""
+    return
+  fi
+  while read -r id first; do
+    case "$id" in ''|*[!0-9]*) continue ;; esac
+    ct_end_of "$id" || return
+    case "$ct_end" in ''|*[!0-9]*) continue ;; esac
+    if [ $(( ct_end - first )) -gt "$turn_left" ]; then checks_took=$(( ct_end - first )); return 0; fi
+  done <<< "$over"
+  if ! summed="$(printf '%s' "$runs" | jq -r --argjson left "$turn_left" --arg seen "$ct_seen" "$CHECK_TOOK_JQ" 2>/dev/null)"; then
+    read_err="its runs could not be timed from GitHub's list"
+    return 1
+  fi
+  checks_untimed="${summed%% *}"; checks_took="${summed#* }"
+  case "$checks_took" in ''|*[!0-9]*) checks_took="" ;; esac
+  case "$checks_untimed" in ''|*[!0-9]*) checks_untimed=0 ;; esac
+  return 0
 }
 # "squash", "squash and rebase", "squash, merge and rebase"
 and_list(){
@@ -2901,6 +2937,10 @@ turn_weigh(){   # $1 = now
     turn_weighed="; $(signin_or_unread "$what" "$rrc"), so it was weighed against nothing"
     return 0
   fi
+  if [ -z "$checks_took" ] && [ "$checks_untimed" -gt 0 ]; then
+    turn_weighed="; how long $slug's recent check runs took could not be measured (GitHub gave no finish time for the jobs of $checks_untimed run$([ "$checks_untimed" -eq 1 ] || printf s)), so its deadline was weighed against nothing"
+    return 0
+  fi
   if [ -z "$checks_took" ]; then
     turn_weighed="; there are no recent successful pull request check runs in $slug to weigh its deadline against"
     return 0
@@ -2910,6 +2950,7 @@ turn_weigh(){   # $1 = now
     stop 3 "Did not take the turn to merge in $slug back: $(dur "$turn_left") is left of #$pr's $(span "$DEADLINE") deadline, shorter than the $(dur "$checks_took") its recent check runs took, so it would hold the turn and run out before an update's checks finished. Its place in line is given up so the next pull request goes now. Nothing was merged; run the same command again to resume, on a deadline that starts again when it next takes the turn."
   fi
   turn_weighed="; the longest of $slug's recent check runs took $(dur "$checks_took")"
+  [ "$checks_untimed" -eq 0 ] || turn_weighed="$turn_weighed, leaving out $checks_untimed whose jobs gave no finish time"
 }
 # THE FRONT OF THE LINE (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which
 # the five pull requests ahead of it needed in order to pass CI; each of them would have held the
