@@ -29,6 +29,7 @@ const SUBJECT = `${APP}@${BRANCH}`
 const FILE = `${APP}/src/export.ts`
 const MERGE = 'gh pr merge 34 --squash'
 const RAN = { result: 'ran beneath' }
+const SEARCHED = 5_000
 const DAY = 24 * 60 * 60 * 1000
 const HOUR = 60 * 60 * 1000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -3520,11 +3521,11 @@ test('#4600: a merge held for a stored offer that cannot be read is judged again
 test('#4600: a pass that cannot be read holds the merge of the branch it is kept for, found by the subject it still names or by its key, and one kept for another branch holds nothing and is said as before', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
+  await w.clock.advance(SEARCHED)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr()
   const key = passKeyOf(w, SUBJECT)
   const good = w.store[key] as Record<string, unknown>
-  // A newer format, which still names its subject.
   w.store[key] = { ...good, v: 9 }
   w.logs.length = 0
   const newer = await merge($, w)
@@ -3554,7 +3555,10 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   expect((await merge($, w)).deny).toContain(`read the pass it keeps for ${SHOWN}, in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
-  expect(said(claimed)).toContain(`The guard kept 2 passes for it that did not read as one (it names no subject; its kind is none a pass has), and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(said(claimed)).not.toContain('did not read')
+  expect((await merge($, w)).deny).toContain(`in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
+  await w.clock.advance(SEARCHED)
+  expect(w.logs.at(-1)).toBe(`The bigger is better guard replaced 2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
@@ -3596,6 +3600,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   const pieces = ['quokka', 'ledger', 'tuesday', 'run each']
   const w = await app($, on)
   await built($, w)
+  await w.clock.advance(SEARCHED)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr()
   const key = passKeyOf(w, SUBJECT)
@@ -3608,6 +3613,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   expect(held.deny).toContain('so this merge is held')
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
+  await w.clock.advance(SEARCHED)
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
   expect(w.store[elsewhere]).toBeUndefined()
   w.store['result:o1'] = { ...mislaid, offer: 'o1' }
@@ -3624,7 +3630,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   expect(about[1]?.shape).toMatchObject({ v: 1, typed: `string of ${words.length}`, [`(field 17, a name of ${words.length} characters)`]: [`string of ${words.length}`] })
   expect(about[2]?.shape).toMatchObject({ offer: 'string of 2', parts: { typed: [{ words: `string of ${words.length}` }] } })
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
-  expect(said(claimed)).toContain(`and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.logs).toContain(`The bigger is better guard replaced 2 passes it kept that did not read as one (its kind is none a pass has; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
   expect(said(again)).toContain(`and was written over: its shape is kept in ${ERRORS_FILE}, and none of its text.`)
 })
 
@@ -3644,11 +3650,12 @@ test("#4600: a claim under Dan's pick whose notice of the passes it replaced can
     throw new Error('the line could not be shown')
   }
   const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
+  await w.later()
   expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`])
   expect(w.store[key]).toEqual(pass)
   expect(w.store[elsewhere]).toBeUndefined()
   expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
-  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject', 'its kind is none a pass has'] })
+  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject'] })
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`

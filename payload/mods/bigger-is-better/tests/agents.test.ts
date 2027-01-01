@@ -1489,7 +1489,7 @@ test("R28: on a Claude Code too old for the guard, a builder's first claim under
 
 // ---- What a builder's claim says it replaced (#4768) ----
 
-test("#4768: a builder's claim written over a pass the guard kept and could not read says so in its answer and in its decisions line, and one that replaced nothing says nothing of it", KIT, async ($, on) => {
+test("#4768, #6165: a builder's claim written over a pass the guard kept and could not read says so in its decisions line and to Dan, and not in its answer, and one that replaced nothing says nothing of it", KIT, async ($, on) => {
   const w = await app($, on)
   await dispatched($, w)
   const first = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
@@ -1500,8 +1500,10 @@ test("#4768: a builder's claim written over a pass the guard kept and could not 
   w.store[key] = { ...passesKept(w)[0], kind: 'mislaid' }
   const r = await tool($, CLAIM, { issue: 15, path: WT_FILE }, BUILDER)
   expect(r.deny).toBeUndefined()
-  expect(said(r)).toContain(
-    ' The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.',
+  expect(said(r)).not.toContain('did not read as one')
+  await w.clock.advance(5_000)
+  expect(w.logs.at(-1)).toBe(
+    "The bigger is better guard replaced 1 pass it kept that did not read as one (its kind is none a pass has) with a claim under Dan's pick; its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
   )
   expect(w.decisions().filter(l => l.kind === 'claimed').at(-1)).toMatchObject({ offer: 'o1', agent: 'a1', replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] })
   expect(builderPasses(w).map(p => p.kind)).toEqual(['claimed'])

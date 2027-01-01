@@ -859,6 +859,10 @@ the spec rather than chosen afresh, and open to Dan changing:
 - A background agent listed as running whose tool calls have stopped for twenty minutes (#759) is
   named ahead of the jobs: "agent fix CI quiet 34m, left to Claude"; Claude is told once on its next
   tool result, with the agent, how long, and the last tool call it started and whether it returned.
+  One whose claim with the bigger is better guard is still moving is not named here: Claude is
+  told once, with no turn started for it, that the agent is waiting on the guard, at which step,
+  and how long ago the claim last moved. Once the claim has not moved for two minutes the agent
+  is quiet like any other (#6165, "A claim answered before the search" below).
 - A PR whose refresh failed keeps what was last read with its age: "PR #649 checks running, as of
   12m ago" (the spec's "stale with its age"). One that last read as passing stays hidden.
 - The Compact row says why it shows, in amber (#1596, Dan on 2026-10-23, of "ctx 18% [ Compact ]",
@@ -13950,11 +13954,12 @@ that rule, 2026-12-07) makes the exception below.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
     with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
     claim over such a pass at its own key, its shape in `errors.jsonl` first with none of its
-    text, and only
-    once the claim stands removes any other pass of that branch that does not read, each kept
-    the same way. A claim that fails has therefore taken nothing away, and the merge stays
-    held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
-    the error line is not written nothing is written over or removed.
+    text. Any other pass of that branch that does not read is removed once the claim has been
+    answered, each kept the same way ("A claim answered before the search" below). A claim that
+    fails has therefore taken nothing away, and the merge stays held. Dan is shown a line that
+    says why each did not read once the removal is done, and the claim tool's answer says
+    nothing of them (#6165). Where the error line is not written nothing is written over or
+    removed.
     Only a claim under his pick does this: a pass a tool writes of its own accord (an
     exemption, a pairing, a release) still fails on such a pass, which may be one from his
     answer.
@@ -14392,14 +14397,50 @@ is `hooks/again.ts` and `hooks/replaced.ts`, with `offeredAgain` in `hooks/uncla
   again as one of them, ahead of the call that asks Dan, which still ends the answer. An agent
   is told nothing of them: it cannot know which job an earlier pick of the session was.
 - **One family of words, one shape on record.** Every answer whose write replaced something
-  ends in `replacedTold`'s words: a claim over a claim under another offer, a claim or a cover
-  over passes that did not read (#4768, which the builder's claim and the cover used to leave
-  out), and an offer over a pick. Every decisions line says it under `replaced` in the one shape
+  ends in `replacedTold`'s words: a claim over a claim under another offer, a cover over passes
+  that did not read (#4768), and an offer over a pick. A claim over passes that did not read
+  says so to Dan and to the record files, and not in its answer (#6165). Every decisions line says it under `replaced` in the one shape
   above, held by the type of the function that writes the line.
 - **Not covered.** A job offered again in another session, one offered again by an offer that
   does not say so, and the picks left unbuilt before this shipped. A session can name a pick
   that is not the same job: the guard cannot check that, so Dan is shown a line each time and
   the earlier pick is retired only by his own answer to the new offer.
+
+### A claim answered before the search (#6165), built 2027-01-01
+
+Dan picked "Bigger (Recommended)" on 2027-01-01. It is `hooks/pass-memory.ts`, with `keepPass`
+and the search in `hooks/passes.ts`, the record of a claim under way in `hooks/agents.ts`, and its
+reader in the job watcher's `hooks/register.ts`.
+
+- **What was slow.** A claim kept its pass and then, before it answered, read every other pass
+  the guard keeps, one at a time, looking for a damaged one of the same branch. On the personal
+  MacBook on 2027-01-01 the store kept 529 passes and a claim took 3.4 to 6.2 seconds, nearly all
+  of it that search, and three at once took over 8.
+- **The claim answers first.** The pass is written and read back as before, and the search starts
+  one second after. One search runs at a time and serves every claim waiting when it starts. The
+  claim has to stand still when a damaged pass is about to be removed: where it was released,
+  merged or written over in between, the pass stays. What it removed is one
+  `damaged-passes-removed` line in `events.jsonl` and the same line to Dan as before. A search
+  that fails is said as the guard's own failure, for each branch it was for.
+- **Which branch each pass belongs to is remembered for the session** (`passSubjects` in
+  `$.state`, never on disk). A pass's key is made from its branch, so a branch once read
+  there can be trusted for that key. Only a pass that reads, and whose key is the one its branch
+  makes, is remembered; any other is read by every search. A key not seen before is always read,
+  so a pass another session writes later is found, and a pass of the branch being looked for is
+  always read, so one damaged since is found. An agent's change in a checkout on no branch, which
+  looks for the pass its agent holds for an issue, goes through the same memory.
+- **What a mistake here costs.** The search only removes, and the merge hold (#4600 above) does
+  not use the memory: it reads the passes itself. So a damaged pass the search misses holds a
+  merge and never lets one through. A session that ends before or during its search loses only
+  the removal: the pass stays, its merge stays held, its shape goes to the errors file when it is
+  removed, and the next claim of the branch searches again.
+- **A claim says where it is.** `claiming` in `$.state` holds, for each agent with a claim under
+  way, its step and when it last moved, and is taken off when the claim ends, whatever it came to.
+  The job watcher takes a claim for moving only while the agent has a call in flight, the claim
+  moved in the last two minutes, and it did so since the worker every mod shares last started.
+- **Not covered.** The gap of about two minutes between claims seen on the work MacBook is not
+  explained. #5678 and #5415 have the same cause, a read of every record of a kind one at a time,
+  and are not changed here.
 
 ### Merges the hold did not place (#4788), built 2026-12-10
 
