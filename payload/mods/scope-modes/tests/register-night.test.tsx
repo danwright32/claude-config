@@ -787,6 +787,16 @@ test("asleep where the repository only merges, a function deploy through the Sup
   expect(await call($ as never, { tool: 'mcp__claude_ai_Supabase__list_edge_functions', project_id: 'p', tool_use_id: 'f2' } as never)).toBe('ran')
 })
 
+test("asleep, a held function deploy is kept for the morning by its function's name and its files' names, never their source (#6074)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { clock } = world(on, night(MERGE_ONLY_NIGHT))
+  await start($ as never, clock)
+  const source = `const secretLooking = 1\n${'x'.repeat(50_000)}`
+  await call($ as never, { ...FUNCTION_DEPLOY, files: [{ name: 'index.ts', content: source }, { name: 'lib/a.ts', content: source }, { content: source }] } as never)
+  const kept = ((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { call: string }[]).map(h => h.call)
+  expect(kept).toEqual(['mcp__claude_ai_Supabase__deploy_edge_function {"project_id":"p","name":"hello","files":["index.ts","lib/a.ts","a file with no name"]}'])
+})
+
 test('asleep where the repository may deploy, a function deploy through the Supabase connector runs, as the typed deploy does (#6074)', withDeps, async ($, on) => {
   const { w, clock } = world(on, { ...night({ mayDeploy: ['o/r'], mergeOnly: [], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
   await start($ as never, clock)

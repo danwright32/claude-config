@@ -15805,8 +15805,8 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
   alone would not hold at night: sleep mode refuses the connector calls in its four bans and
-  the Supabase connector's three that can add to the bill (#6074), and
-  answers an enrolled session's own permission prompt yes for every other one (#4583).
+  the Supabase connector's three that can add to the bill (#6074), and answers an enrolled
+  session's own permission prompt yes for any other call to these three servers (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
   names one of the three connectors anywhere but in a tool name it holds whole, since a whole name

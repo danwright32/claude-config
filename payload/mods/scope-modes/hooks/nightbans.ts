@@ -71,6 +71,16 @@ export const connectorDeploy = (tool: string): string | undefined => {
   return SUPABASE.test(server) && words.join('_') === FUNCTION_DEPLOY ? `deploy an edge function with ${FUNCTION_DEPLOY}` : undefined
 }
 
+const deployedFileName = (file: unknown): string => {
+  const name = file !== null && typeof file === 'object' ? (file as { name?: unknown }).name : undefined
+  return typeof name === 'string' && name ? name : 'a file with no name'
+}
+
+export const connectorCallKept = (tool: string, args: Record<string, unknown>): string => {
+  const kept = connectorDeploy(tool) === undefined || args.files === undefined ? args : { ...args, files: Array.isArray(args.files) ? args.files.map(deployedFileName) : 'files that are not a list' }
+  return `${tool} ${JSON.stringify(kept)}`
+}
+
 export const connectorDeployDeny = (what: string, why: string): string =>
   `Blocked overnight: this would ${what}, and ${why}. Leave the function undeployed and write a note for the morning report saying what is waiting and why; carry on with other work.`
 

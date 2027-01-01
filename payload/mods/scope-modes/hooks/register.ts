@@ -65,7 +65,7 @@ import { NEVER_ASKED, awakeMarkRefusal, modeCheckFailed, namesSleepState, overni
 import { SEND_AGAIN_RULE } from './sendagain.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
-import { connectorDeploy, connectorDeployDeny, expandCommands } from './nightbans.ts'
+import { connectorCallKept, connectorDeploy, connectorDeployDeny, expandCommands } from './nightbans.ts'
 import { callClosed, callOpened, confirmationNote, confirmations, DECLINED, declinedLine, declineFor, resetConfirmations, tell, type DeclineFor } from './confirmations.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
@@ -3282,7 +3282,7 @@ const noLongerHeld = async ($: EngineInterface, raw: string, what: string): Prom
     $.ui.log(`scope-modes: ${what} let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
   }
 }
-const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
+const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || connectorCallKept(tool, toolArgs(input))
 const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
 const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, database?: HeldDatabase): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
@@ -7205,7 +7205,7 @@ export const register: Register = on => {
         await noteFirstMet($, sleeping.record, closed)
         const database = await heldDatabase($, tool, input, input.agentId)
         try {
-          await keepForWake($, { label: closed.what, call: `${tool} ${JSON.stringify(toolArgs(input))}`, why: closed.why, ...(database ? { database } : {}) })
+          await keepForWake($, { label: closed.what, call: heldCall(tool, input, ''), why: closed.why,...(database ? { database } : {}) })
         } catch (err) {
           $.ui.log(`scope-modes: a ${connectorDeploy(tool) ? 'function deploy' : 'database change'} held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
         }
