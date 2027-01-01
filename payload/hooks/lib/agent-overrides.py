@@ -16,16 +16,13 @@ the commands cannot come to disagree about what a skip is (L263, L370).
     agent-overrides.py config-edit           stdin: one hook payload (JSON)
         exit 0 printing the refusal when an Edit, Write or MultiEdit changes where git reads the
         hooks from in a git config file, 10 when it does not, 2 when the payload cannot be read
-        (claude-config#2140), and 20 printing the out of time refusal when the time its hook may
-        take ran out before git had answered, or before git could be asked (claude-config#5138).
+        (claude-config#2140).
     agent-overrides.py config-commands       stdin: one hook payload (JSON)
         exit 0 printing the refusal when a Bash call has a command that is not git and names a git
         config file (a read included, since what a shell command does to a file it names cannot be
         read before it runs), or a git command whose output a redirect or --output sends into one,
         or when git cannot list a folder's config; 10 when none does, 2 when
-        the payload cannot be read (claude-config#2160), and 20 printing the out of time refusal
-        when the time its hook may take ran out before git had answered, or before git could be
-        asked (claude-config#5138).
+        the payload cannot be read (claude-config#2160).
 
     EXIT CODES. No mode answers "nothing found" with 1, which is what Python exits on an uncaught
     exception: a crash must never read as clean (claude-config#1856, #1869, L1033). Each answers it
@@ -1399,7 +1396,7 @@ def hook_limit(root, hook):
     else:
         return HOOK_LIMIT_UNSET
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", errors="strict") as f:
             events = json.load(f).get("hooks")
     except (OSError, ValueError, AttributeError):
         return HOOK_LIMIT_UNSET
@@ -1424,7 +1421,7 @@ def _clock_file_moves():
 
     def moved():
         try:
-            with open(path, encoding="ascii") as f:
+            with open(path, encoding="ascii", errors="strict") as f:
                 text = f.readline().strip()
         except (OSError, ValueError):
             return 0
@@ -1820,9 +1817,10 @@ def config_commands(payload):
     return None
 
 
-def main(argv):
+def main(argv, given=None):
     mode = argv[1] if len(argv) > 1 else ""
-    data = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", errors="replace").read()
+    source = sys.stdin.buffer if given is None else io.BytesIO(given)
+    data = io.TextIOWrapper(source, encoding="utf-8", errors="replace").read()
     if mode == "skips":
         found = skips(data)
         for f in found:
@@ -1911,17 +1909,17 @@ def main(argv):
 def _asked(mode, data, *more):
     import traceback
     said, failed = io.StringIO(), io.StringIO()
-    was = sys.stdin, sys.stdout, sys.stderr
-    sys.stdin, sys.stdout, sys.stderr = io.TextIOWrapper(io.BytesIO(data)), said, failed
+    was = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = said, failed
     try:
         try:
-            code = main(["agent-overrides.py", mode] + list(more))
+            code = main(["agent-overrides.py", mode] + list(more), data)
         except Exception:
             traceback.print_exc()
             code = 1
     finally:
-        sys.stdin, sys.stdout, sys.stderr = was
-    written = was[1].encoding or "utf-8"
+        sys.stdout, sys.stderr = was
+    written = was[0].encoding or "utf-8"
     return code, said.getvalue().encode(written, "replace"), failed.getvalue().encode(written, "backslashreplace")
 
 

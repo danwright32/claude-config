@@ -35,6 +35,7 @@ NV_GATE="$DIR/no-verify-gate.sh"
 MON_GATE="$DIR/monitor-action-gate.sh"
 HB_GATE="$DIR/handback-claims-gate.sh"
 . "$DIR/lib/settings-file.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh"
 SETTINGS="$(hook_settings_file "$DIR/..")"
 
 pass=0
@@ -1627,7 +1628,8 @@ EOF
 chmod +x "$ONE/count/python3" "$ONE/dead/python3" "$ONE/mute/python3" "$ONE/git/git"
 ln -s "$NV_GATE" "$ONE/tree/hooks/no-verify-gate.sh"
 ln -s "$DIR/lib" "$ONE/tree/hooks/lib"
-printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"__CLAUDE_HOME__/hooks/other-gate.sh","timeout":9},{"type":"command","command":"__CLAUDE_HOME__/hooks/plain-gate.sh"},{"type":"command","command":"__CLAUDE_HOME__/hooks/no-verify-gate.sh","timeout":41}]},{"matcher":"Edit","hooks":[{"type":"command","command":"__CLAUDE_HOME__/hooks/no-verify-gate.sh","timeout":37}]}]}}' > "$ONE/tree/settings.hooks.json"
+ONE_SHIPPED="settings.hooks.json"
+printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"__CLAUDE_HOME__/hooks/other-gate.sh","timeout":9},{"type":"command","command":"__CLAUDE_HOME__/hooks/plain-gate.sh"},{"type":"command","command":"__CLAUDE_HOME__/hooks/no-verify-gate.sh","timeout":41}]},{"matcher":"Edit","hooks":[{"type":"command","command":"__CLAUDE_HOME__/hooks/no-verify-gate.sh","timeout":37}]}]}}' > "$ONE/tree/$ONE_SHIPPED"
 ONE_LS="$(edit_payload Bash "$ER" a1b2c3d4 command 'ls -la')"
 
 one_ctl() {
@@ -1639,12 +1641,10 @@ one_run() {
   HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" run_hook "${2:-$NV_GATE}" "$1"
 }
 one_ended() {
-  local p n left=""
+  local p left=""
   [ -s "$2" ] || { check "$1" "the stand in for git never reached the read it was to hang on"; return; }
   while IFS= read -r p; do
-    n=0
-    while kill -0 "$p" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
-    if kill -0 "$p" 2>/dev/null; then left="$left $p"; kill -9 "$p" 2>/dev/null; fi
+    hang_wait '! kill -0 "$p" 2>/dev/null' 0.05 || { left="$left $p"; kill -9 "$p" 2>/dev/null; }
   done < "$2"
   if [ -z "$left" ]; then check "$1" ok; else check "$1" "still running after the gate ended:$left"; fi
 }
@@ -1717,8 +1717,11 @@ says "#5138 and its stop comes from the lowest limit those settings give this ga
 one_ended "#5138 and that copy leaves nothing of git running" "$ONE/ctl/pids"
 one_ctl
 
-ONE_UNIT="$(python3 -B - "$LIB" "$ONE/tree" "$ONE/bare" "$DIR/lib/hook-time.pl" <<'PY' 2>&1
-import importlib.util, re, sys
+mkdir -p "$ONE/badbytes"
+printf '{"note":"caf\351","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"__CLAUDE_HOME__/hooks/no-verify-gate.sh","timeout":41}]}]}}\n' > "$ONE/badbytes/$ONE_SHIPPED"
+printf '\35140\n' > "$ONE/badbytes/clock"
+cat > "$ONE/unit.py" <<'PY'
+import importlib.util, os, re, sys
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
 lib = importlib.util.module_from_spec(spec)
@@ -1732,6 +1735,10 @@ want("another hook's limit", lib.hook_limit(sys.argv[2], "other-gate.sh"), 9)
 want("a hook registered with no limit", lib.hook_limit(sys.argv[2], "plain-gate.sh"), lib.HOOK_LIMIT_UNSET)
 want("a hook the settings do not name", lib.hook_limit(sys.argv[2], "absent-gate.sh"), lib.HOOK_LIMIT_UNSET)
 want("no settings file", lib.hook_limit(sys.argv[3], "no-verify-gate.sh"), lib.HOOK_LIMIT_UNSET)
+want("a settings file holding a byte that is not UTF-8", lib.hook_limit(sys.argv[5], "no-verify-gate.sh"), lib.HOOK_LIMIT_UNSET)
+os.environ[lib.CLOCK_FILE_ENV] = os.path.join(sys.argv[5], "clock")
+want("a clock file holding a byte that is not ASCII", lib._clock_file_moves()(), 0)
+del os.environ[lib.CLOCK_FILE_ENV]
 timer = re.search(r"^my \$DEFAULT_LIMIT = (\d+);", open(sys.argv[4], encoding="utf-8").read(), re.M)
 want("the limit of a hook that names none, against lib/hook-time.pl", lib.HOOK_LIMIT_UNSET, int(timer.group(1)) if timer else None)
 now = [0.0]
@@ -1750,7 +1757,7 @@ want("no time is left once the clock is moved past the stop", left.left() > 0, F
 want("what is kept back is whole seconds, above none and under the limit", 0 < lib.KEPT_BACK < 9 and lib.KEPT_BACK == int(lib.KEPT_BACK), True)
 print("; ".join(bad) or "ok")
 PY
-)"
+ONE_UNIT="$(python3 -B - "$LIB" "$ONE/tree" "$ONE/bare" "$DIR/lib/hook-time.pl" "$ONE/badbytes" < "$ONE/unit.py" 2>&1)"
 check "#5138 the gate's stop is the limit its settings give it, less what is kept back for its words, counted from the hook's start" "$ONE_UNIT"
 
 PATH="$ONE/dead:$PATH" run_hook "$NV_GATE" "$(bash_payload 'git commit --no-verify -m wip' a1b2c3d4)"
@@ -1772,12 +1779,28 @@ refused "#5138 a skip whose command ends in the start of a mark is still refused
 says "#5138 with its last word whole" "x@nv0"
 
 ONE_WIDE=$'git commit --no-verify -m "caf\xc3\xa9 \xe2\x98\x95 \xf0\x9f\x8e\x89 na\xc3\xafve"'
-for one_locale in C en_US.UTF-8; do
+ONE_BAD_HEAD='{"session_id":"s-5138","cwd":"/tmp","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"toolu_06","agent_id":"a1b2c3d4","tool_input":{"command":"'
+ONE_BAD_SKIP="$ONE_BAD_HEAD"$'git c\\\\ommit -n -m caf\xe9"}}'
+ONE_BAD_LS="$ONE_BAD_HEAD"$'ls caf\xe9"}}'
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/test_bad_byte_locale.sh"
+one_locales=(C)
+if BAD_BYTE_LOCALE="$(bad_byte_locale)" && [ "$(LC_ALL="$BAD_BYTE_LOCALE" bash -c 'printf %s "${#1}"' _ $'\xc3\xa9' 2>/dev/null)" = 1 ]; then
+  one_locales+=("$BAD_BYTE_LOCALE")
+else
+  echo "SUITE-PART-UNMEASURED #5138 the gate's answers reaching bash whole where the locale reads several bytes as one character: bash under $BAD_BYTE_LOCALE here counts a character of two bytes as two, so those rows would say only what the rows under C say"
+fi
+bad_byte_measured python-stdin "#5138 a call holding a byte that is not UTF-8, read by the gate" || true
+for one_locale in "${one_locales[@]}"; do
   LC_ALL="$one_locale" run_hook "$NV_GATE" "$(bash_payload "$ONE_WIDE" a1b2c3d4)"
   refused "#5138 a skip whose message holds characters of several bytes is refused where the locale is $one_locale"
   says "#5138 as the skip it is, where the locale is $one_locale" "skips the repository's own git hooks"
   LC_ALL="$one_locale" run_hook "$NV_GATE" "$(bash_payload $'echo "caf\xc3\xa9 \xe2\x98\x95" > /dev/stdin' a1b2c3d4)"
   allowed "#5138 and a write of such characters to standard input's device path goes through where the locale is $one_locale"
+  LC_ALL="$one_locale" run_hook "$NV_GATE" "$ONE_BAD_SKIP"
+  refused "#5138 a skip no word names, whose message holds a byte that is not UTF-8, is refused where the locale is $one_locale"
+  says "#5138 as the skip it is, its bad byte and all, where the locale is $one_locale" "skips the repository's own git hooks"
+  LC_ALL="$one_locale" run_hook "$NV_GATE" "$ONE_BAD_LS"
+  allowed "#5138 and an ls of a name holding such a byte goes through where the locale is $one_locale"
 done
 
 python3 -B -c '
@@ -1785,7 +1808,7 @@ import json, sys
 json.dump({"session_id": "s-5138", "cwd": "/tmp", "hook_event_name": "PreToolUse", "tool_name": "Bash",
            "tool_input": {"command": "printf %s " + "a" * 100000}, "tool_use_id": "toolu_03", "agent_id": "a1b2c3d4"}, sys.stdout)
 ' > "$ONE/long.json"
-ONE_LONG="$(python3 -B - "$NV_GATE" "$ONE/long.json" <<'PY' 2>&1
+cat > "$ONE/long.py" <<'PY'
 import os, subprocess, sys
 before = os.times()
 with open(sys.argv[2], "rb") as payload:
@@ -1799,7 +1822,7 @@ elif spent >= 3:
 else:
     print("ok")
 PY
-)"
+ONE_LONG="$(python3 -B - "$NV_GATE" "$ONE/long.json" < "$ONE/long.py" 2>&1)"
 check "#5138 a command of 100,000 characters goes through for under 3 seconds of processor time, where finding a mark by its pattern took over 8" "$ONE_LONG"
 
 echo "no-verify-gate.sh: no file of the folder it is started in, and no setting of python's, is run inside it (claude-config#5138)"
@@ -1902,21 +1925,19 @@ says "#5138 and as a payload that could not be read as a call, that json.py neve
 echo "no-verify-gate.sh: told to end while git reads, it stops git first (claude-config#5138)"
 
 one_told() {
-  local sig="$1" pid n=0
+  local sig="$1" pid
   one_ctl list=stay
   printf '%s' "$ONE_LS" > "$ONE/told.json"
   HOME="$EH" PATH="$ONE/git:$PATH" AGENT_OVERRIDES_CLOCK_FILE="$ONE/ctl/clock" \
     perl -e 'use POSIX; $SIG{INT} = "DEFAULT"; POSIX::setsid(); exec @ARGV' bash "$NV_GATE" < "$ONE/told.json" > /dev/null 2>&1 &
   pid=$!
-  until [ -s "$ONE/ctl/pids" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
+  hang_wait '[ -s "$ONE/ctl/pids" ]' 0.05
   kill "-$sig" -- "-$pid" 2>/dev/null
-  n=0
-  while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.05; n=$((n + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then
+  if hang_wait '! kill -0 "$pid" 2>/dev/null' 0.05; then
+    check "#5138 the gate ends when its group is sent $sig while git reads" ok
+  else
     check "#5138 the gate ends when its group is sent $sig while git reads" "still running"
     kill -9 -- "-$pid" 2>/dev/null
-  else
-    check "#5138 the gate ends when its group is sent $sig while git reads" ok
   fi
   wait "$pid" 2>/dev/null
   one_ended "#5138 and it leaves nothing of git running when sent $sig" "$ONE/ctl/pids"
@@ -1955,11 +1976,13 @@ one_reads "for a commit from /dev/fd/0 it reads both" 'git commit -F /dev/fd/0' 
 one_reads "for a word cut by a backslash it reads the skips answer" 'git c\ommit -n -m wip' 'device 10 skips 0 bytes 21 '
 one_reads "for a pair of braces it reads the skips answer" 'git push --no-verif{y,y} origin main' 'device 10 skips 0 bytes 36 '
 one_reads "and it says how many bytes it judged, counted the same in any locale" $'echo caf\xc3\xa9' 'device 10 skips 10 bytes 10 '
-LC_ALL=en_US.UTF-8 one_reads "and the same where the locale reads two of those bytes as one character" $'echo caf\xc3\xa9' 'device 10 skips 10 bytes 10 '
+if [ "${#one_locales[@]}" = 2 ]; then
+  LC_ALL="$BAD_BYTE_LOCALE" one_reads "and the same where the locale reads two of those bytes as one character" $'echo caf\xc3\xa9' 'device 10 skips 10 bytes 10 '
+fi
 
 printf '#!/bin/bash\nprintf "device 10\\nskips 10\\nbytes 999\\n"\n' > "$ONE/miscounts"
 chmod +x "$ONE/miscounts"
-ONE_ASKED="$(HOME="$EH" python3 -I -S -B - "$LIB" "$DIR" "$ER" "$(command -v bash)" "$ONE/miscounts" <<'PY' 2>&1
+cat > "$ONE/asked.py" <<'PY'
 import importlib.util, json, sys
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("agent_overrides", sys.argv[1])
@@ -1992,7 +2015,7 @@ for label, shell in (("a shell that fails", "/usr/bin/false"), ("a shell that is
     want("a skip no word names with " + label, ask("git c\\ommit -n -m wip", shell)[1], "device=10 named=10 skips=0 advice=10")
 print("; ".join(bad) or "ok")
 PY
-)"
+ONE_ASKED="$(HOME="$EH" python3 -I -S -B - "$LIB" "$DIR" "$ER" "$(command -v bash)" "$ONE/miscounts" < "$ONE/asked.py" 2>&1)"
 check "#5138 the library works out only the answers the gate says it reads, and all of them when the gate's own rule cannot be asked" "$ONE_ASKED"
 
 echo "no-verify-gate.sh: with its timing on, one call of the gate records one row (claude-config#5138)"
@@ -2004,10 +2027,8 @@ printf '{}\n' > "$ONE/timed/settings.json"
 printf '%s' "$ONE_LS" > "$ONE/timed.json"
 env -u HOOK_TIME_OFF -u _SC_SUPERVISED -u PS_READING HOOK_TIME_TESTED=1 HOME="$EH" bash "$ONE/timed/hooks/no-verify-gate.sh" < "$ONE/timed.json" > /dev/null 2>&1
 one_rc=$?
-n=0
-until [ -s "$ONE/timed/state/hook-times.tsv" ] || [ "$n" -ge 200 ]; do sleep 0.05; n=$((n + 1)); done
-n=0
-while pgrep -f "hook-time.pl record no-verify-gate.sh $ONE/timed " >/dev/null 2>&1 && [ "$n" -lt 200 ]; do sleep 0.05; n=$((n + 1)); done
+hang_wait '[ -s "$ONE/timed/state/hook-times.tsv" ]' 0.05
+hang_wait '! pgrep -f "hook-time.pl record no-verify-gate.sh $ONE/timed " >/dev/null 2>&1' 0.05
 one_rows="$(grep -c "$(printf '\tno-verify-gate.sh\t')" "$ONE/timed/state/hook-times.tsv" 2>/dev/null)"
 if [ "$one_rc" = 0 ] && [ "$one_rows" = 1 ]; then
   check "#5138 an agent's ls through the gate with its timing on goes through and records one row of the gate's time" ok
