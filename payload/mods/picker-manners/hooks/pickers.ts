@@ -3,7 +3,7 @@
 import { bareIssuesIn, issueRefsIn } from './mod-kit/openquestions.ts'
 import { guardAsks, guardIgnores } from './mod-kit/designquestions.ts'
 import { biggerOwed } from './mod-kit/biggerisbetter.ts'
-import { NEEDS, isNeedsKind, isRisk, needsRead, ownWordsOf, pastedAsks, servedBy, textsFrom, untrueReason, withoutToolWords, yesNeededIn, type NeedsKind, type Served } from './mod-kit/needsdan.ts'
+import { NEEDS, NEEDS_LISTED, isNeedsKind, isRisk, named, needsRead, ownWordsOf, pastedAsks, servedBy, textsFrom, unreadReason, untrueReason, withoutToolWords, yesNeededIn, type NeedsKind, type Served } from './mod-kit/needsdan.ts'
 
 /**
  * The issues a question names, as a log line says them, without asking GitHub or the session's
@@ -182,23 +182,10 @@ const bareLabel = (label: unknown): string => (typeof label === 'string' ? label
 const UNDER_ANOTHER_KIND =
   'Where he never asked, and another kind is true of it, ask it under that kind with that kind\'s own reason. Where none is, take the answer you recommend and list it under "Decided for you" in your reply, with how to reverse it.'
 const SETTLE_IT = 'List what you settle under "Decided for you" in your reply, with how to reverse it. Asking the same thing under another kind, or with the recommendation left off, is not a way past this.'
-const NAMED_MAX = 60
-const named = (asked: string): string => {
-  const line = asked.replace(/\s+/g, ' ').trim()
-  return line.length > NAMED_MAX ? `${line.slice(0, NAMED_MAX - 3).trimEnd()}...` : line
-}
 const listed = (items: readonly string[]): string => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
 const NO_TOOL_ASKED =
   'Where another kind is true of it, ask it under that kind with that kind\'s own reason. Where none is, take the answer you recommend and list it under "Decided for you" in your reply, with how to reverse it.'
-const meant = (kinds: readonly NeedsKind[], joined: string): string => kinds.map(kind => `"${kind}" (${NEEDS[kind]})`).join(joined)
-
-const notRead = (needs: unknown): string => {
-  const read = needsRead(needs)
-  if (read.kind !== undefined) return ''
-  if (read.either.length > 1) return `"${named(read.given)}" could mean ${meant(read.either, ' or ')}, and the guard does not guess. Give the one that is true of this question by its own name. Until then `
-  return read.closest.length === 0 ? '' : `"${named(read.given)}" is no reason the guard knows. The closest ${read.closest.length === 1 ? 'is' : 'are'} ${meant(read.closest, ' and ')}. Until it is given by a name the guard knows, `
-}
 
 export const wholeOf = (one: unknown): { asked: string; whole: string } => {
   const asked = withoutNeeds(String((one as { question?: unknown } | undefined)?.question ?? ''))
@@ -230,12 +217,11 @@ const questionFault = (one: unknown, metadata: { needs?: unknown; quote?: unknow
     if (untrue === undefined) return { asked, ...(needs === 'he-asked' ? { serves: servedBy(quote, asked) } : {}), ...(needs === 'tool-asked' ? { spends: { quote, whole } } : {}) }
     return { asked, fault: `"${needs}" is not true of this question. ${untrue} ${needs === 'he-asked' ? UNDER_ANOTHER_KIND : needs === 'tool-asked' ? NO_TOOL_ASKED : SETTLE_IT}` }
   }
-  const kinds = Object.entries(NEEDS).map(([kind, means]) => `"${kind}" (${means})`)
   return {
     asked: asked || question,
     fault:
-      `${notRead(metadata.needs)}this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ` +
-      `Where it needs him, ask again with metadata "needs" set to one of ${kinds.join(', ')}, with "does" beside it naming the answer that does it where the kind is a risk (${Object.keys(NEEDS).filter(k => isNeedsKind(k) && isRisk(k)).join(', ')}), and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`,
+      `${unreadReason(metadata.needs, 'question')}this question does not say why it needs Dan. Unless it is one of the kinds below, take the one you recommend, go on, and list it under "Decided for you" in your reply with how to reverse it. ` +
+      `Where it needs him, ask again with metadata "needs" set to one of ${NEEDS_LISTED}, with "does" beside it naming the answer that does it where the kind is a risk (${Object.keys(NEEDS).filter(k => isNeedsKind(k) && isRisk(k)).join(', ')}), and with a line of its own in the question that starts "Needs you: " and says why in ${NEEDS_WORDS_MIN} words or more. Pick the kind that is true: never one that only gets the question through.`,
   }
 }
 
@@ -275,9 +261,6 @@ export const needsFault = (questions: readonly unknown[], metadata: unknown, sai
 }
 
 const SERVED_KEPT = 100
-
-export const servedFrom = (kept: unknown): Served[] =>
-  Array.isArray(kept) ? kept.filter((s): s is Served => typeof s === 'object' && s !== null && typeof (s as Served).quote === 'string' && typeof (s as Served).question === 'string') : []
 
 export const choseOf = (questions: readonly unknown[], result: unknown, askedAs: readonly unknown[] = questions): unknown[] => {
   const { answers, afkTimeoutMs } = (typeof result === 'object' && result !== null ? result : {}) as { answers?: Record<string, unknown>; afkTimeoutMs?: unknown }

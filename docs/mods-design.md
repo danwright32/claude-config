@@ -4186,6 +4186,26 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   pinned (7 of the second review's 10 such wordings, left as it is since an extra pin is the
   cheap mistake). The second review's changes moved no hold: counted on 2026-12-30 on the same 270 records of 7
   days, the check before them and the check after both hold 147 turns, 21.0 a day.
+- **A step that only asks Dan is judged as a picker is** (#6161, built 2027-01-01). The picker refuses a
+  question with no true reason, the turn end holds one written in plain text, and on 2026-12-31 the same
+  question came as a step. `onlyAsks` (`hooks/asking.ts`) picks such a step out, and its `needs` and
+  `quote` go to `untrueReason`, the picker's own check, with what Dan said, what he pasted, the quotes
+  already used and the words of tools read from picker manners' state. Two such steps in one call cannot
+  share one quote, as two questions cannot. A quote a step used is not written down as used, since a pin
+  is no answer, so it can serve a later question too: the side that reaches him.
+  How a step that asks is told from one he does: it has to be answered in the session itself, and to ask
+  leave, ask for a decision or offer both a yes and a no, and any sign of a thing he does lets it
+  through. Every rule was read against the 1,271 steps (876 titles) pinned on the work MacBook in the 14 days
+  to 2026-12-31: 5 would be refused (4 titles), each asking leave to send a timed out call again, and the
+  three approvals of a database change in his own words pass. What it lets through on purpose: a step
+  worded as an approval for him to paste ("Approve the ...", "Tell me to ..."), since a check that takes
+  only his own typed words needs exactly that step, and the two cannot be told apart by their words.
+  The refusal says to do what the session recommends and list it, or where it needs him to ask with a
+  picker or pin it with a true reason, and that the same question in other words is not a way past it.
+  One question, one row: `asksTheSame` compares a step with a question row by the comparison picker
+  manners uses for a reworded question, moved to `mod-kit/hooks/samequestion.ts`, and by the act asked
+  about, so "merge" and "split" of one pull request stay two. When it is not sure both stay. A row a step
+  replaced comes back when that pin is withdrawn because another session holds the step (`putBack`).
 
 ### The band, shared by every mod
 
@@ -9848,14 +9868,21 @@ What picker manners does:
     second target still counts as the same choice: refusing those lost one of the five questions the replay
     recovers, whose picker had only added a date in its explanation, and he reads the added target in the
     question before he answers.
-  - Any message he types about a missing picker counts as asking for it, and nothing he types takes the
-    request back or turns these questions off. Until the fifth review round some messages were read as
+  - A message he types that a picker is missing counts as asking for it, in the wordings `COMPLAINS` and
+    `ASKS_FOR_ONE` list ("what happened to the picker?" and "I was expecting a picker" since #6161), and a
+    wording outside them does not. Nothing he types takes the request back or turns these questions off. Until the fifth review round some messages were read as
     wanting none. Each round found a complaint misread as such an instruction ("No picker, you just typed
     it out. Just ask me."), and that mistake hides a question he asked for. The other mistake costs one
     question: "no picker, just ask" and "skip the picker" let the last refused question through once, and a
     request for fewer pickers ("stop giving me pickers for small things") can do the same. In the replay of
     the week this let through one question of 852, about 20 hours after such a message, since a request
     stands until it is spent.
+  - Since #6182 the session is told, by a line in the `context` of the `prompt.submit` result
+    (`askAgainNote` in `hooks/missed.ts`): which question, clipped at 200 characters, that it goes through
+    once and is to be asked again now in the same words, and not to ask where the message says he wants no
+    question. Both are named where one was refused and another was put in plain words. The line comes only
+    once the mark was kept, so it never promises a pass the guard would refuse, and each message that
+    marks a question again brings it again.
   - A question put in plain words is remembered too, because one of the three had never been refused: the
     session had asked it at the end of a reply and he then asked why there was no picker.
   - The handing session's words: read from the handoff mod's `carried`. They are never copied into `said`,

@@ -15025,10 +15025,16 @@ know was waiting:
   the last question the session put to him in plain words in place of a picker. It has to be that question or
   the same choice reworded. One that swaps a number or a name for another is a different question and is
   refused; one that only adds a second thing still counts, and he reads what was added in the question.
-  Any message about a missing picker counts as asking, "no picker, just ask" and "skip the picker" included, and
-  so can one asking for fewer pickers. Nothing he types takes the request back or turns these questions off. Five
-  review rounds each found a complaint misread as an instruction, which hides a question he asked for; reading
-  an instruction as asking costs him one extra question.
+  What counts as asking is a list of wordings (`COMPLAINS` and `ASKS_FOR_ONE` in `hooks/missed.ts`): that there was
+  no picker, that he expected one, what happened to it, where it is, or to give him one. "No picker, just ask" and
+  "skip the picker" are on it too, and so can one asking for fewer pickers be. A complaint in words outside the
+  list brings nothing back, and "no picker?" always does. Nothing he types takes the request back or turns these
+  questions off. Five review rounds each found a complaint misread as an instruction, which hides a question he
+  asked for; reading an instruction as asking costs him one extra question.
+  Since #6182 the session is told as well: a line beside that message names the question, says it goes through once
+  and is to be asked again now in the same words, and leaves it to the session not to ask where his message says he
+  wants no question. Before that the question could come back and the session, not knowing, explained the guard
+  instead (two of two sessions tried on 2026-12-31). A message he did not type, or only pasted, brings no line.
   One question per call, a question he could not read whole and one with answers filled in are refused as before
   (`hooks/missed.ts` in picker manners).
 - **What he typed in the session that handed over.** The handoff mod saves it with the handoff, and pressing
@@ -15038,6 +15044,14 @@ know was waiting:
   read), the refusal of a quote says so and only the words of this session are judged.
 
 The first and the third hold for a row of the morning picker as well.
+
+Since #6161 the steps card holds to the same rule. On 2026-12-31 a session whose picker was refused pinned a step
+titled "Decide whether I may retry ..." with "Yes, retry ..." as the line to paste, so the question reached him by
+another door (his words: "it's getting around it by doing manual steps cards"). Now a step that only asks him for a
+yes or a decision is pinned only with a `needs` that is true of it, and a `quote` where the kind takes one, judged by
+the same `untrueReason` a picker gets. Without one nothing is pinned and the session is told to do what it
+recommends and list it under "Decided for you". What he does himself is never judged, and where it is unclear
+whether a step only asks, it is pinned. How the two are told apart is under `manual-steps` in the table of mods.
 
 Since #6058 there is a tenth kind, `tool-asked`, for a step a tool or a check will not take without a
 person's own yes: a command that sends one real test before it saves a change to something live, a run
@@ -23035,6 +23049,20 @@ finding it; a check that fails before it has read the reply has no question to n
 only that the turn ends unchecked. `tools/question-hold-count.ts` counts, with the mod's own
 reader and check, the turns of the last days it would hold, by kind, and the pickers that closed
 unanswered, and prints counts only.
+A step that only asks Dan for a yes or a decision is refused unless it gives a reason that is true of
+it (#6161, `onlyAsks` and `askingFault` in `hooks/asking.ts`). It only asks when he would answer it in
+the session itself and it either asks leave ("Decide whether I may ...", "May I ...", "Press Done to
+say yes: the agents may ..."), asks him to decide ("Decide which ..."), or offers him both a yes and a
+no, and nothing else in it is something he does. A slash command or a `!` command to type, a dialog or
+another window, a button or a setting named in its clicks, a fact he is asked for, and an approval of a
+database change he pastes are all steps of his own. Over the 1,271 steps of the 14 days to 2026-12-31
+it would have refused 5, each asking for leave to send a timed out call again, and none of the three
+database approvals. While an interview he asked for is running nothing is judged, and where what he
+said cannot be read the step is pinned and the log says so. The kind is read from `needs`, the same
+field that says what a step uses from an earlier one, and is never drawn.
+A question is on the card once: one that a shown step already asks gets no row, and a step that asks
+what a row asks takes its place (`asksTheSame`, the comparison picker manners uses for a reworded
+question, and the same act besides). A card he has not been shown yet does not count.
 A page
 published with the Artifact tool is judged as it is published, read from the file it came from
 (#1811, `hooks/page.ts`): two list items, numbered or bulleted, that each begin with a thing to do
@@ -23053,7 +23081,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860, #6073
+#3842, #3860, #6073, #6161
 
 </td></tr>
 <tr><td>

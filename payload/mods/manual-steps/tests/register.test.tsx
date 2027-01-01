@@ -4042,3 +4042,132 @@ test('a step keeps its number when a pinned question leaves the card, whether it
   await typed($, 'composer')
   expect(await numbered()).toEqual(['1. Turn on the WAF rule', `2. ${MORNING.title}`])
 })
+
+const pickerKeeps = (on: On, kept: Record<string, unknown>, fails?: string) =>
+  on('state.get', ($, e, next) => {
+    const ref = e as unknown as { plugin?: string; key: string }
+    if (ref.plugin !== 'picker-manners' && ref.plugin !== 'handoff') return next(e)
+    if (fails !== undefined) return { deny: fails } as never
+    return { value: { value: kept[ref.key], version: 1 } } as never
+  })
+const ASKING_STEP = {
+  title: 'Decide whether I may retry two saves that timed out (needed before about 4:00 PM ET)',
+  location: 'This session, where you type your messages to me',
+  clicks: ['Paste the line below to say yes, or type no', "Yes covers two things, both on this Mac: downloading the failed import's logs, and the harbor agent's edit of three files"],
+  value: "Yes, retry the log download and the harbor agent's three file edit, up to five tries each",
+  checked: 'not-done',
+}
+const ASKED_AGAIN = "May I send the failed import's log download and the harbor agent's three file edit again unchanged, with up to five tries each?"
+const ONE_CLICK = { ...ASKING_STEP, clicks: ASKING_STEP.clicks.join('. ') }
+const MERGE_STEP = { title: 'May I merge the harbor import now?', location: 'paste it where you type your messages to me', checked: 'not-done' }
+
+test('a step that only asks Dan for a yes is refused with nothing pinned, and the card already there stays as it was (#6161)', withKit, async ($, on) => {
+  const { mem } = world(on)
+  pickerKeeps(on, {})
+  await start($)
+  expect(await hand($, [step()])).toMatch(/^Pinned/)
+  const before = await bandText($)
+  const said = await hand($, [step({ title: 'Purge the cache' }), ASKING_STEP])
+  expect(said).toMatch(/^refused: Nothing was pinned: step 2 \("Decide whether I may retry/)
+  expect(said).toContain('"Decided for you"')
+  expect(await bandText($)).toEqual(before)
+  expect(stored(mem)?.steps.map(s => s.title)).toEqual(['Turn on the WAF rule'])
+})
+
+test('a step that asks is pinned with a reason that is true, read from what Dan said to the picker mod, and its kind is not drawn (#6161)', withKit, async ($, on) => {
+  world(on)
+  pickerKeeps(on, { said: ['Please ask me before the harbor import is merged.'] })
+  await start($)
+  expect(await hand($, [{ ...MERGE_STEP, needs: 'he-asked', quote: 'ask me before the quarry import is merged' }])).toMatch(/^refused: [\s\S]*"he-asked" is not true of this step/)
+  expect(await hand($, [{ ...MERGE_STEP, needs: 'he-asked', quote: 'ask me before the harbor import is merged' }])).toMatch(/^Pinned/)
+  const text = (await bandText($)).join('\n')
+  expect(text).toContain(MERGE_STEP.title)
+  expect(text).not.toMatch(/Needs:|he-asked/)
+})
+
+test('the words a tool said and a quote another question took are read from the picker mod too (#6161)', withKit, async ($, on) => {
+  world(on)
+  pickerKeeps(on, {
+    said: ['Please ask me before the harbor import is merged.'],
+    quoted: [{ quote: 'ask me before the harbor import is merged', question: 'merge the harbor import on monday' }],
+    toolSaid: ['the held harbor import merge needs more before it is merged a person has to say yes first'],
+  })
+  await start($)
+  expect(await hand($, [{ ...MERGE_STEP, needs: 'he-asked', quote: 'ask me before the harbor import is merged' }])).toMatch(/taken by another one/)
+  expect(await hand($, [{ ...MERGE_STEP, title: 'May I merge the harbor import that is held?', needs: 'tool-asked', quote: 'a person has to say yes first' }])).toMatch(/^Pinned/)
+})
+
+test('a step that asks is pinned while an interview Dan asked for is running (#6161)', withKit, async ($, on) => {
+  mock.clock(on, { now: EMPTIED_AT })
+  world(on)
+  pickerKeeps(on, { interview: true, interviewAt: EMPTIED_AT - 1_000 })
+  await start($)
+  expect(await hand($, [MERGE_STEP])).toMatch(/^Pinned/)
+})
+
+test('a step that asks is pinned where what Dan said cannot be read, and the log says it went unjudged (#6161)', withKit, async ($, on) => {
+  const { logs } = world(on)
+  pickerKeeps(on, {}, 'the state could not be read')
+  await start($)
+  expect(await hand($, [MERGE_STEP])).toMatch(/^Pinned/)
+  expect(logs.filter(l => l.includes('pinned a step that only asks Dan without judging its reason'))).toHaveLength(1)
+})
+
+test('steps Dan does himself are pinned with no reason asked for, a database approval among them, and what one needs from another is drawn (#6161)', withKit, async ($, on) => {
+  world(on, { wide: true })
+  pickerKeeps(on, {})
+  await start($)
+  const approval = { title: 'Approve the file retention check going live', location: 'paste it where you type your messages to me', clicks: ['Paste the approval', 'Press Return'], value: 'I approve applying migration 20300101000800_file_retention.sql to the production database with supabase db push', checked: 'not-done' }
+  expect(await hand($, [step({ needs: 'the password made in step 1' }), approval])).toMatch(/^Pinned/)
+  const text = ((await paneShown($))?.lines ?? []).map(textOf).join('\n')
+  expect(text).toContain('Needs: the password made in step 1')
+  expect(text).toContain(approval.title)
+})
+
+const endsOn = async ($: Engine, w: { turn: unknown }, question: string) => {
+  const reply = `Both are ready.\n\n${question}`
+  w.turn = [afterRefusal(reply), questionHeld(), wrote(reply)].join('\n')
+  return turnStop($, reply)
+}
+const numberedRows = async ($: Engine) => (await bandText($)).filter(l => /^\d+\. /.test(l)).map(l => l.replace(/  \[done-\d+\]$/, ''))
+
+test('a question a step on the card already asks is not pinned again as a row, and the log says so (#6161)', withKit, async ($, on) => {
+  const { w, logs } = world(on)
+  pickerKeeps(on, {})
+  await start($)
+  expect(await hand($, [{ ...ONE_CLICK, needs: 'spending' }])).toMatch(/^Pinned/)
+  await endsOn($, w, ASKED_AGAIN)
+  expect(await numberedRows($)).toEqual([`1. ${ASKING_STEP.title}`])
+  expect(logs.filter(l => l.includes('because a step on the card already asks it'))).toHaveLength(1)
+})
+
+test('a question about another thing is pinned beside a step that asks (#6161)', withKit, async ($, on) => {
+  const { w } = world(on)
+  pickerKeeps(on, {})
+  await start($)
+  expect(await hand($, [{ ...MERGE_STEP, title: 'May I merge pull request 12?', needs: 'design' }])).toMatch(/^Pinned/)
+  await endsOn($, w, 'May I merge pull request 13?')
+  expect(await numberedRows($)).toEqual(['1. May I merge pull request 12?', '2. May I merge pull request 13?'])
+})
+
+test('a question is pinned where the step that asks it is on a card Dan is not shown yet (#6161)', withKit, async ($, on) => {
+  const carried: StepsCard = { heading: 'Harbor', steps: [{ title: 'May I merge pull request 12?', location: 'this session' }] }
+  const { w, logs } = world(on, {}, { [`card:${ROOT}`]: carried })
+  pickerKeeps(on, {})
+  await start($)
+  await endsOn($, w, 'May I merge pull request 12?')
+  expect(logs.filter(l => l.includes('because a step on the card already asks it'))).toEqual([])
+  expect(logs.filter(l => l.includes('on a steps card that is not shown yet'))).toHaveLength(1)
+})
+
+test('a step that asks what a question row asks takes that row\'s place, and a row that asks another thing stays (#6161)', withKit, async ($, on) => {
+  const { w } = world(on)
+  pickerKeeps(on, {})
+  await start($)
+  await endsOn($, w, ASKED_AGAIN)
+  w.turn = nextPrompt([prompt()])
+  await endsOn($, w, 'May I merge pull request 13?')
+  expect(await numberedRows($)).toEqual([`1. ${ASKED_AGAIN}`, '2. May I merge pull request 13?'])
+  expect(await hand($, [{ ...ONE_CLICK, needs: 'spending' }])).toMatch(/^Pinned/)
+  expect(await numberedRows($)).toEqual([`1. ${ASKING_STEP.title}`, '2. May I merge pull request 13?'])
+})

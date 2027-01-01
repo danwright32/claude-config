@@ -1,4 +1,5 @@
-import { stems } from './mod-kit/needsdan.ts'
+import { named } from './mod-kit/needsdan.ts'
+import { putPlainly, sameChoice, wordsOf } from './mod-kit/samequestion.ts'
 import { withoutPasted } from './pickers.ts'
 
 type Put = { refused: readonly string[]; plain?: string }
@@ -13,46 +14,6 @@ export const NOTHING_MISSED: Missed = { refused: [] }
 
 const TEXT_LONGEST = 4000
 const shortened = (text: string): string => text.trim().slice(0, TEXT_LONGEST)
-
-const wordsOf = (text: string): string[] =>
-  text
-    .toLowerCase()
-    .replace(/['\u2018\u2019]/g, '')
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(word => word !== '')
-
-const NAMED_MID_SENTENCE = /(?<=[\p{L}\p{N},;'")`] )["'`(]*\p{Lu}[\p{L}\p{N}]*/gu
-const QUOTED_NAME = /`[^`\n]{1,60}`|"[^"\n]{1,60}"|\u201c[^\u201d\n]{1,60}\u201d/g
-const PATH_OR_FILE = /[\p{L}\p{N}_-]+(?:[/.][\p{L}\p{N}_-]+)+/gu
-const tellingApart = (text: string): Set<string> => {
-  const numbers = wordsOf(text).filter(word => /\p{N}/u.test(word) || (word.length === 1 && word !== 'a' && word !== 'i'))
-  const names = [NAMED_MID_SENTENCE, QUOTED_NAME, PATH_OR_FILE].flatMap(named => text.match(named) ?? [])
-  return new Set([...numbers, ...wordsOf(names.join(' ')).filter(word => word.length > 1)])
-}
-const namesAnother = (one: string, other: string): boolean => {
-  const lacks = (from: string, to: string): boolean => {
-    const there = new Set(wordsOf(to))
-    return [...tellingApart(from)].some(word => !there.has(word))
-  }
-  return lacks(one, other) && lacks(other, one)
-}
-
-const SHARE_OF_SMALLER = 0.8
-const SHARE_OF_BOTH = 0.5
-const sameChoice = (one: string, other: string): boolean => {
-  const [a, b] = [stems(one), stems(other)]
-  if (a.size === 0 || b.size === 0) return one.trim() !== '' && wordsOf(one).join(' ') === wordsOf(other).join(' ')
-  const shared = [...a].filter(word => b.has(word)).length
-  return shared / Math.min(a.size, b.size) >= SHARE_OF_SMALLER && shared / (a.size + b.size - shared) >= SHARE_OF_BOTH && !namesAnother(one, other)
-}
-
-const PLAIN_SHARED_MIN = 5
-const putPlainly = (plain: string, question: string, whole: string): boolean => {
-  if (sameChoice(plain, question)) return true
-  const [a, b] = [stems(plain), stems(whole)]
-  const shared = [...a].filter(word => b.has(word)).length
-  return shared >= PLAIN_SHARED_MIN && shared / a.size >= SHARE_OF_SMALLER && !namesAnother(plain, whole)
-}
 
 const holds = (put: Put, question: string, whole: string): boolean => put.refused.some(refused => sameChoice(refused, question)) || (put.plain !== undefined && putPlainly(put.plain, question, whole))
 
@@ -79,7 +40,12 @@ const PICKERS = 'pickers?(?! (?:manners|mods?|guards?|code|files?|rules?|tests?|
 const NONE_GIVEN =
   '(?:no|not|never|without|cannot|cant|(?:did|do|does|was|were|is|are|have|has|had|wo|could|would|should)nt|missing|refused|blocked|hidden|hid|hiding|gone|lost|dropped|instead of|rather than|skip\\w*|stopp\\w+|turn(?:ed)? off|forg[eo]t|disappeared|vanished|should have|shouldve|supposed to)'
 
-const COMPLAINS = anyOf(`${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`, `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`)
+const COMPLAINS = anyOf(
+  `${NONE_GIVEN} (?:\\w+ )*?${PICKERS}`,
+  `${PICKERS} (?:\\w+ )*?${NONE_GIVEN}`,
+  `what(?:ever)? happened to ${A_PICKER}${PICKERS}`,
+  `i (?:was |am |had |have )?expect(?:ed|ing) ${A_PICKER}${PICKERS}(?! to be )`,
+)
 const NOT_A_REQUEST = /(?:^| )(?:why|keep|keeps|kept|you always|did you|do you)(?: |$)/
 const ASKS_FOR_ONE = anyOf(
   `(?:where|wheres) (?:(?:is|are|was|were|did) )?${A_PICKER}${PICKERS}(?= (?:gone|go|now|for)|$)`,
@@ -96,7 +62,7 @@ const SENTENCE_READ = 1000
 export const asksForPicker = (text: string): boolean =>
   text
     .replace(/\[Image #\d+\]/g, ' ')
-    .split(/[.!?\n]+/)
+    .split(/[.!?\n\u2026]+/)
     .flatMap(sentence => sentence.slice(0, SENTENCE_READ).split(/[,;:]/))
     .map(clause => wordsOf(clause).join(' '))
     .some(words => COMPLAINS.test(words) || (ASKS_FOR_ONE.test(words) && !NOT_A_REQUEST.test(words)))
@@ -117,6 +83,17 @@ export const afterMissed = (missed: Missed, event: MissedEvent): Missed => {
   const whole = event.whole ?? event.question
   const spent = wanted !== undefined && holds(wanted, event.question, whole)
   return { ...without(put, event.question, whole), ...(wanted === undefined || spent ? {} : { wanted }) }
+}
+
+const SHOWN_LONGEST = 200
+export const askAgainNote = (before: Missed, now: Missed): string | undefined => {
+  const { wanted } = now
+  if (wanted === undefined || wanted === before.wanted) return undefined
+  const { refused, plain } = wanted
+  const questions = [...refused, ...(plain === undefined || refused.some(question => putPlainly(plain, question, question)) ? [] : [plain])].map(question => `"${named(question, SHOWN_LONGEST)}"`)
+  const [one] = questions
+  const which = questions.length === 1 ? `The question he got no picker for, ${one},` : `Whichever he means of the questions he got no picker for, ${questions.join(' or ')},`
+  return `Picker manners: Dan's message reads as asking where a picker went. ${which} now goes through once, whatever it was refused for. Ask it again now with AskUserQuestion, in the same words, by itself in the call. If his message says he wants no question, do not ask it.`
 }
 
 const putFrom = (kept: unknown): Put => {

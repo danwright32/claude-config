@@ -114,6 +114,20 @@ export const needsRead = (given: unknown): NeedsRead => {
   return { given: typeof given === 'string' ? given.trim() : '', either: read, closest: read.length > 0 || words === '' ? [] : closestTo(words) }
 }
 
+const NAMED_MAX = 60
+export const named = (text: string, longest = NAMED_MAX): string => {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > longest ? `${line.slice(0, longest - 3).trimEnd()}...` : line
+}
+const meant = (kinds: readonly NeedsKind[], joined: string): string => kinds.map(kind => `"${kind}" (${NEEDS[kind]})`).join(joined)
+export const NEEDS_LISTED = meant(KINDS, ', ')
+export const unreadReason = (needs: unknown, judged: 'question' | 'step'): string => {
+  const read = needsRead(needs)
+  if (read.kind !== undefined) return ''
+  if (read.either.length > 1) return `"${named(read.given)}" could mean ${meant(read.either, ' or ')}, and the guard does not guess. Give the one that is true of this ${judged} by its own name. Until then `
+  return read.closest.length === 0 ? '' : `"${named(read.given)}" is no reason the guard knows. The closest ${read.closest.length === 1 ? 'is' : 'are'} ${meant(read.closest, ' and ')}. Until it is given by a name the guard knows, `
+}
+
 const WHO = '(?:persons?|people|humans?|someone|somebody|users?|owners?|operators?|reviewers?|approvers?|admins?|administrators?|maintainers?|dan)'
 const WHOSE = '(?:persons|humans|someones|somebodys|users|owners|operators|reviewers|approvers|admins|administrators|maintainers|dans|his|her|their)'
 const BY_HAND = '(?:own|explicit|manual|human|written)'
@@ -288,6 +302,8 @@ export const withoutToolWords = (toolSaid: readonly string[], quote: unknown, wh
 }
 
 export type Served = { quote: string; question: string }
+export const servedFrom = (kept: unknown): Served[] =>
+  Array.isArray(kept) ? kept.filter((s): s is Served => typeof s === 'object' && s !== null && typeof (s as Served).quote === 'string' && typeof (s as Served).question === 'string') : []
 export const servedBy = (quote: unknown, question: string): Served | undefined => (typeof quote === 'string' ? { quote: plainWords(quote), question: plainWords(question) } : undefined)
 
 const startsOf = (run: readonly string[], message: readonly string[]): number[] =>

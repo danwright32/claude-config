@@ -73,7 +73,8 @@ const world = (on: On, his: { answer?: string; response?: string; away?: true } 
     if (his.away) return { result: { questions: [], answers: {}, afkTimeoutMs: 60_000 } } as never
     return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer }, ...(his.response === undefined ? {} : { response: his.response }) } } as never
   })
-  on('prompt.submit', ($, e) => ({ text: e.text }))
+  const beneath: { drops?: string } = {}
+  on('prompt.submit', ($, e) => (beneath.drops === undefined ? { text: e.text } : { drop: beneath.drops }))
   on('prompt.section', ($, e) => ({ text: e.text }))
   on('ui.invalidate', () => ({ value: undefined }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -88,7 +89,7 @@ const world = (on: On, his: { answer?: string; response?: string; away?: true } 
     const { origin } = JSON.parse(e.argv[2] as string)
     return { value: { exitCode: 0, stdout: JSON.stringify(isDans(origin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  return { logs, reachedEngine }
+  return Object.assign(beneath, { logs, reachedEngine })
 }
 
 type T$ = {
@@ -350,6 +351,59 @@ test('the checks on how a picker is laid out and read still hold a question he a
   await type($ as never, 'no picker?')
   expect(refused(await ask($ as never, UNREAD, {}))).toContain('would not reach Dan as written')
   expect(w.reachedEngine).toEqual([])
+})
+
+const beside = async ($: T$, text: string, kind: string | object = 'composer') => (((await type($, text, kind)) as unknown as { context?: readonly string[] }).context ?? []).join('\n')
+
+test('a message that brings a refused question back tells the session, beside it, which question to ask again now, and that it may be wanting none (#6182)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await ask($ as never, QUESTION, {})
+  const line = await beside($ as never, 'no picker?')
+  expect(line).toContain(`"${QUESTION.question}"`)
+  for (const part of ['goes through once', 'AskUserQuestion', 'in the same words', 'wants no question']) expect(line).toContain(part)
+  expect(await beside($ as never, 'still no picker?')).toContain(`"${QUESTION.question}"`)
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  expect(await beside($ as never, 'no picker?')).toBe('')
+})
+
+test('a question written in plain words is named the same way, one refused before it is named too, and a long one is cut short (#6182)', KIT, async ($, on) => {
+  world(on)
+  const PLAIN = 'Want me to list the files in the Harbor reports folder once, using the uploads connection?'
+  await says($ as never, `It works.\n\n${PLAIN}`)
+  const one = await beside($ as never, 'where is the picker?')
+  expect(one).toContain(`"${PLAIN}"`)
+  expect(one).not.toContain('" or "')
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'where is the picker?')).toContain(`"${QUESTION.question}" or "${PLAIN}"`)
+  const LONG = `Should the Harbor registry keep ${'every one of the old records '.repeat(20)}for 7 days?`
+  await ask($ as never, { ...QUESTION, question: LONG }, {})
+  const long = await beside($ as never, 'where is the picker?')
+  expect(long).toContain(LONG.slice(0, 150))
+  expect(long).not.toContain(LONG.slice(0, 250))
+})
+
+test('no line goes beside a message with nothing refused, one about something else, one that is not his typing, or one that was dropped (#6182)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(await beside($ as never, 'no picker?')).toBe('')
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'the picker manners mod is missing a test')).toBe('')
+  for (const kind of ['plugin', 'peer', 'task-notification', { kind: 'peer', from: 'agent-1' }]) expect(await beside($ as never, 'no picker?', kind)).toBe('')
+  expect(await beside($ as never, '<pasted_content id="a">no picker?</pasted_content id="a">')).toBe('')
+  expect(w.reachedEngine).toEqual([])
+  w.drops = 'a hook beneath dropped it'
+  expect(await type($ as never, 'no picker?')).toEqual({ drop: 'a hook beneath dropped it' } as never)
+})
+
+test('no line goes beside a message whose mark could not be kept, since the question would be refused again (#6182)', KIT, async ($, on) => {
+  world(on)
+  on('state.set', async ($, e, next) => {
+    const kept = e as unknown as { key?: string; value?: { wanted?: unknown } }
+    return kept.key === 'missed' && kept.value?.wanted !== undefined ? ({ deny: 'state store unavailable' } as never) : next(e)
+  })
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'no picker?')).toBe('')
+  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
 })
 
 test("a question an agent of the session wrote in its own reply is not one put to him (#6126)", KIT, async ($, on) => {

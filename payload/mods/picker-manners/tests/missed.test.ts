@@ -7,7 +7,7 @@ const SAVE = 'Save the new version of the Harbor intake job to the live account 
 const SAVE_REWORDED = 'The real test of the Harbor intake job passed. Save its new version to the live account now?'
 const MONITORS = 'Create two monitors for the Lantern import, on the usual alert rule?'
 
-test('messages that ask where the picker is, or for one, or wanting none, are told from the ones about something else (#6126)', async () => {
+test('messages that say a picker is missing, ask for one or ask for none are told from the ones about something else (#6126, #6161)', async () => {
   for (const text of [
     'no picker?',
     'No picker??',
@@ -101,6 +101,12 @@ test('messages that ask where the picker is, or for one, or wanting none, are to
     'You ask in plain text, never use a picker.',
     'It did this again: skip the picker, build it, move on',
     'You... skip the picker.',
+    'I was expecting a picker',
+    'I expected a picker here',
+    'what happened to the picker?',
+    'What happened to the pickers today?',
+    'Wait\u2026 where is the picker?',
+    'Why did you do that\u2026 picker please',
     'skip the picker?!',
     'No picker. Just ask me in a picker.',
     'No picker. Just do it properly next time.',
