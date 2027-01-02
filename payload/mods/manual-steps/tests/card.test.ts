@@ -203,6 +203,23 @@ describe('putBack', () => {
     expect(putBack(prior, asksIt)).toEqual(prior)
   })
 
+  const longRow = (ending: string) => ({ title: 'Shall I list every alert…', wholeQuestion: `Shall I list every alert that ${ending}?`, location: 'the prompt', isQuestion: true, isAdded: true })
+  const [posted, failed] = [longRow('posted today'), longRow('failed today')]
+
+  test('of two long questions whose rows read the same, brings back only the one the card still holds (#6150)', () => {
+    const both = { ...prior, steps: [open, posted, failed] } as StepsCard
+    expect(putBack(both, { heading: 'Another', steps: [failed] } as StepsCard)).toEqual({ ...prior, steps: [open, failed] } as StepsCard)
+    expect(putBack(both, { heading: 'Another', steps: [posted] } as StepsCard)).toEqual({ ...prior, steps: [open, posted] } as StepsCard)
+    expect(putBack(both, both)).toEqual(both)
+  })
+
+  test('a later pin that holds one of two long questions whose rows read the same keeps the other, and never doubles the one it holds (#6150)', () => {
+    const both = { ...prior, steps: [posted, failed] } as StepsCard
+    expect(keepAdded({ heading: 'y', steps: [posted] } as StepsCard, both).steps).toEqual([posted, failed])
+    expect(keepAdded({ heading: 'y', steps: [failed] } as StepsCard, both).steps).toEqual([failed, posted])
+    expect(keepAdded(both, both).steps).toEqual([posted, failed])
+  })
+
   test('leaves no card where nothing open is left', () => {
     expect(putBack(null, prior)).toBeNull()
     expect(putBack({ heading: 'A question for you', steps: [question] } as StepsCard, null)).toBeNull()

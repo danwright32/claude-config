@@ -329,7 +329,10 @@ expect_allow "a command that merges nothing"
 if [ -s "$WORK/gh.log" ]; then fail "a command that merges nothing still asked GitHub: $(cat "$WORK/gh.log")"; else pass; fi
 
 # 3. Cannot tell is never "nothing wrong" (L98, L490).
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3
+CLOCK_HELD="SECONDS=-100000"
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails SECONDS=1000
+expect_deny "(control) the gate's read budget is timed on the SECONDS a case starts it with" "this hook's read budget of $READ_USED seconds was spent"
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_deny "a scope read that keeps failing is a refusal" "Cannot tell"
 tries="$(grep -c 'contents/payload' "$WORK/gh.log")"
 if [ "$tries" -ge 3 ]; then pass; else fail "a transient scope failure was asked $tries times, wanted 3"; fi
@@ -390,9 +393,9 @@ chmod +x "$WORK/record-sleep"
 # cases record their waits too and still never wait in real time.
 mkdir -p "$WORK/sleep-bin"
 cp "$WORK/record-sleep" "$WORK/sleep-bin/sleep"
-slept_run() {  # [VAR=value ...] ; a scope read that keeps failing, its waits in $WORK/slept
+slept_run() {
   rm -f "$WORK/slept"
-  run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_SLEEP="$WORK/record-sleep" SLEPT_FILE="$WORK/slept" \
+  run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_SLEEP="$WORK/record-sleep" SLEPT_FILE="$WORK/slept" "$CLOCK_HELD" \
     PATH="$WORK/sleep-bin:$WORK/bin:$PATH" "$@"
   slept="$(cat "$WORK/slept" 2>/dev/null | tr '\n' ' ')"
 }
@@ -434,18 +437,18 @@ if [ "$slept" = "2 " ]; then pass; else fail "a wait that is not a number is not
 # below ask for 90 and more to be clamped and for 5 to be kept, so they test the clamp only while the
 # cap sits between the two.
 if [ 5 -lt "$READ_CAP" ] && [ "$READ_CAP" -lt 90 ]; then pass; else fail "the read budget cap of $READ_CAP is not between the 5 these cases keep and the 90 they clamp, so they no longer test the clamp"; fi
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=100
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=100 "$CLOCK_HELD"
 expect_deny "a read budget past the cap is clamped to it" "(3 tries, $READ_CAP seconds)"
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 MT_GATE_READ_BUDGET_SECONDS=90
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 MT_GATE_READ_BUDGET_SECONDS=90 "$CLOCK_HELD"
 expect_deny "so is the budget merge-when-ready.sh hands every gate" "(3 tries, $READ_CAP seconds)"
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=123456789012345678901234567890
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=123456789012345678901234567890 "$CLOCK_HELD"
 expect_deny "a budget too long for the shell's arithmetic is clamped too" "(3 tries, $READ_CAP seconds)"
 if says "integer expression expected"; then fail "a budget too long for the shell's arithmetic reached a comparison: $hook_out"; else pass; fi
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=lots MT_GATE_READ_BUDGET_SECONDS=-5
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=lots MT_GATE_READ_BUDGET_SECONDS=-5 "$CLOCK_HELD"
 expect_deny "a budget that is not a number is not believed, and the read still refuses" "(3 tries, $READ_USED seconds)"
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=5
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=5 "$CLOCK_HELD"
 expect_deny "(control) a budget under the cap is still the test's own" "(3 tries, 5 seconds)"
-run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=0005
+run_hook "$MERGE 7 --squash" FAKE_SCOPE=fails WN_MERGE_READ_TRIES=3 WN_MERGE_READ_BUDGET_SECONDS=0005 "$CLOCK_HELD"
 expect_deny "a budget padded with zeros is read as its value, not clamped for its length" "(3 tries, 5 seconds)"
 run_hook "$MERGE 7 --squash" WN_MERGE_READ_BUDGET_SECONDS=08
 expect_allow "a budget with a leading zero is read in base ten, not crashed on"
@@ -615,12 +618,12 @@ no_old_advice "a failed page"
 if [ "$(asked 'page=2')" = 1 ]; then pass; else fail "a page GitHub refused was asked for again: $(cat "$WORK/gh.log")"; fi
 run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=1 FAKE_PAGE_ERR="gh: Not Found (HTTP 404)"
 expect_deny "a comparison GitHub does not have is refused, never read as no commits" "GitHub has nothing at page 1 of the commits"
-run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" WN_MERGE_READ_TRIES=3
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_deny "a page that fails on every try is refused" "page 2 of the commits"
 expect_deny "as GitHub not answering within the budget" "did not answer within this hook's read budget"
 if [ "$(asked 'page=2')" = 3 ]; then pass; else fail "a page that failed transiently was not asked for 3 times: $(cat "$WORK/gh.log")"; fi
 rm -f "$WORK/failed-once"
-run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" FAKE_PAGE_ERR_ONCE="$WORK/failed-once" WN_MERGE_READ_TRIES=3
+run_hook "$MERGE 7 --squash" FAKE_PAGE_ERR_AT=2 FAKE_PAGE_ERR="gh: Bad Gateway (HTTP 502)" FAKE_PAGE_ERR_ONCE="$WORK/failed-once" WN_MERGE_READ_TRIES=3 "$CLOCK_HELD"
 expect_allow "a page that fails once and then answers is read"
 if [ "$(asked 'page=2')" = 2 ]; then pass; else fail "the page that failed once was not asked for twice: $(cat "$WORK/gh.log")"; fi
 

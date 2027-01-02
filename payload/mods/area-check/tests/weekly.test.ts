@@ -7,7 +7,7 @@ import {
   ESCALATE_AGAIN_MS,
   ESCALATE_SESSIONS,
   ESCALATE_WINDOW_MS,
-  GROWTH_FLOOR,
+  FIRST_EDITS_FLOOR,
   LINE_EVERY_MS,
   claimStale,
   escalationKey,
@@ -94,7 +94,7 @@ test('a week when half or fewer first edits were judged with growth unread says 
 })
 
 test('under fifty first edits the week says nothing about the rate, and at fifty it does (#4595)', () => {
-  expect(GROWTH_FLOOR).toBe(50)
+  expect(FIRST_EDITS_FLOOR).toBe(50)
   expect(weeklyLine(read(loaded('s1'), ...firstEdits(49, UNREAD)), none, NOW)).not.toContain(GROWTH_SAID)
   expect(weeklyLine(read(loaded('s1'), ...firstEdits(50, UNREAD)), none, NOW)).toContain('50 of 50')
 })
@@ -113,6 +113,56 @@ test('records of another week, and records that say nothing of growth, are not i
   const old = firstEdits(60, UNREAD, 'old', 8)
   expect(weeklyLine(read(loaded('s1'), ...old, ...firstEdits(50, READ)), none, NOW)).not.toContain(GROWTH_SAID)
   expect(weeklyLine(read(loaded('s1'), ...old, judged(), unread('held'), ...firstEdits(50, UNREAD)), none, NOW)).toContain('50 of 50')
+})
+
+const UNLISTED = { files: { state: 'unlisted', why: 'not read within 7 seconds' } }
+const LISTED = { files: { state: 'listed', count: 2400 } }
+const listEdits = (n: number, files: object, at = 'a', o: { days?: number; agent?: string; growth?: object } = {}) =>
+  Array.from({ length: n }, (_, i) => line({ v: 2, kind: 'judged', at: ago(o.days ?? 1), session: 's1', agent: o.agent ?? null, repo: 'dan/app', path: `src/${at}${i}.ts`, decision: 'quiet', issues: { state: 'read', count: 3 }, matches: [], growth: o.growth ?? READ, ...files }))
+const LIST_SAID = "judged without the list of the repository's files"
+const weekOf = (...lines: string[]) => weeklyLine(read(loaded('s1'), ...lines), none, NOW)
+
+test('a week when most first edits were judged with no list of files says so in one sentence with the two counts (#6152)', () => {
+  expect(weekOf(...listEdits(31, UNLISTED), ...listEdits(29, LISTED, 'b'))).toContain(
+    "0 errors. Most first edits were judged without the list of the repository's files, 31 of 60 with each file counted once for a session or agent, so none of those 31 could be held because an issue names another file in the same folder. " + TAIL,
+  )
+})
+
+test('a week when half or fewer first edits were judged with no list of files says nothing about it (#6152)', () => {
+  expect(weekOf(...listEdits(30, UNLISTED), ...listEdits(30, LISTED, 'b'))).not.toContain(LIST_SAID)
+  expect(weekOf(...listEdits(60, LISTED))).not.toContain(LIST_SAID)
+})
+
+test('under fifty first edits that say whether the list was read, the week says nothing about the rate, and at fifty it does (#6152)', () => {
+  expect(weekOf(...listEdits(49, UNLISTED))).not.toContain(LIST_SAID)
+  expect(weekOf(...listEdits(50, UNLISTED))).toContain(`${LIST_SAID}, 50 of 50 `)
+})
+
+test('a record from before the list was recorded, or whose files says neither, is left out of the rate (#6152)', () => {
+  const older = firstEdits(60, READ, 'old')
+  expect(weekOf(...older)).not.toContain(LIST_SAID)
+  expect(weekOf(...older, ...listEdits(49, UNLISTED))).not.toContain(LIST_SAID)
+  expect(weekOf(...older, ...listEdits(50, UNLISTED))).toContain(`${LIST_SAID}, 50 of 50 `)
+  const odd = [{ files: null }, { files: 'unlisted' }, { files: {} }, { files: { state: 'other' } }].flatMap((f, i) => listEdits(20, f, `odd${i}-`))
+  expect(weekOf(...odd, ...listEdits(50, UNLISTED))).toContain(`${LIST_SAID}, 50 of 50 `)
+})
+
+test('a file judged again and again with no list is one first edit, by its first record in the week, and another agent is another (#6152)', () => {
+  const again = Array.from({ length: 100 }, () => listEdits(1, UNLISTED)[0]!)
+  expect(weekOf(...again, ...listEdits(59, LISTED, 'b'))).not.toContain(LIST_SAID)
+  expect(weekOf(...listEdits(60, LISTED), ...listEdits(60, UNLISTED, 'a', { days: 2 }))).toContain(`${LIST_SAID}, 60 of 60 `)
+  expect(weekOf(...Array.from({ length: 60 }, (_, i) => listEdits(1, UNLISTED, 'a', { agent: `a${i}` })[0]!))).toContain(`${LIST_SAID}, 60 of 60 `)
+  expect(weekOf(...listEdits(60, UNLISTED, 'old', { days: 8 }), ...listEdits(50, LISTED))).not.toContain(LIST_SAID)
+})
+
+test('the list and the growth are counted apart, and a week short of both says both, never a path or why (#6152)', () => {
+  const both = weekOf(...listEdits(60, UNLISTED, 'a', { growth: UNREAD }))
+  expect(both).toContain(GROWTH_SAID)
+  expect(both).toContain(LIST_SAID)
+  expect(both).not.toContain('src/')
+  expect(both).not.toContain('7 seconds')
+  expect(weekOf(...listEdits(60, LISTED, 'a', { growth: UNREAD }))).not.toContain(LIST_SAID)
+  expect(weekOf(...listEdits(60, UNLISTED))).not.toContain(GROWTH_SAID)
 })
 
 test('a missing errors file is no errors, an unreadable one is said, never zero (L90)', () => {

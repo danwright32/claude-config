@@ -5,6 +5,7 @@ import { ASK_TOOL, QUESTION_MARK, blocksOf, recordsIn, textOf, turnIn, type Rec 
 export const TAIL_MAX = 250
 export const NOT_FOR_DAN = 'Not a question for Dan.'
 const RUN_MAX = 5
+const NAMES_MAX = 50
 
 const FENCE = /^\s*(?:```|~~~)/
 const QUOTE_LINE = /^\s*>/
@@ -37,10 +38,16 @@ const ADDRESS = /https?:\/\/[^\s<>"\u201c\u201d`]+/g
 const ENDS_AN_ADDRESS = new Set('?!.,;:\'")]*_')
 const STOPS_IN_CODE = new Set('.?!"\u201c\u201d')
 const FILLER = 'x'
+const EMPHASIS = new Set('*_')
+const MARK_RUN = /\*+|_+/g
+const OPENING_LETTERS = new Set('"\'\u2018\u201c([*_')
+const ENDS_ON_MARKS = /\.([*_]+)[ \t]+$/
+const CLOSING_LETTERS = new Set('"\'\u2019\u201d)]')
 
 type Span = { from: number; to: number }
 type Plain = { text: string; at: number[]; wrapped: Span[]; bolds: Span[]; dropped: Set<number> }
 type Mark = { char: string; at: number[]; isBold: boolean }
+type OpenMark = { run: string; letter: string; at: number }
 
 const isGap = (letter: string | undefined): boolean => letter === undefined || letter.trim() === ''
 
@@ -176,15 +183,80 @@ const sentenceStart = (paragraph: string, before: number): number => {
   return start
 }
 
+const spanAt = (plain: Plain, index: number): Span => plain.wrapped.find(span => span.from <= index && index < span.to) ?? { from: index, to: index + 1 }
+
+const past = (reply: string, letters: ReadonlySet<string>, from: number): number => {
+  let at = from
+  while (letters.has(reply[at] as string)) at++
+  return at
+}
+
+const marksBefore = (reply: string, from: number): number => {
+  let at = from
+  while (EMPHASIS.has(reply[at - 1] as string)) at--
+  return at
+}
+
+const openMarks = (reply: string, plain: Plain, from: number, to: number): OpenMark[] => {
+  const letters = reply.slice(from, to).split('')
+  for (const span of plain.wrapped) if (span.from >= from && span.to <= to) letters.fill(FILLER, span.from - from, span.to - from)
+  const line = letters.join('')
+  const open: OpenMark[] = []
+  for (const { 0: run, index } of line.matchAll(counted(MARK_RUN))) {
+    const before = line[index - 1]
+    const after = line[index + run.length]
+    const isOfAName = before === '/' || before === '-'
+    const opened = isGap(before) || isLetter(after) || isOfAName ? -1 : open.findLastIndex(mark => mark.run === run)
+    if (opened >= 0) open.splice(opened)
+    else if ((isLetter(after) || OPENING_LETTERS.has(after as string)) && !isLetter(before) && !isOfAName) open.push({ run, letter: run[0] as string, at: from + index })
+  }
+  return open
+}
+
+const lineOf = (reply: string, at: number): number => (at === 0 ? 0 : reply.lastIndexOf('\n', at - 1) + 1)
+
+const isAfterAName = (reply: string, plain: Plain, first: number, end: number): boolean => {
+  const from = lineOf(reply, first)
+  const { from: words } = spanAt(plain, first)
+  const found = counted(ENDS_ON_MARKS).exec(reply.slice(from, marksBefore(reply, words)))
+  if (!found) return false
+  const [, run = ''] = found
+  const at = from + found.index + 1
+  const after = at + run.length
+  const isClosing = openMarks(reply, plain, from, after).length < openMarks(reply, plain, from, at).length
+  const behind = past(reply, CLOSING_LETTERS, end)
+  const isClosedLater = reply.slice(behind, past(reply, EMPHASIS, behind)).includes(run[0] as string) && !openMarks(reply, plain, after, end).some(mark => mark.letter === run[0] && mark.at < words)
+  const letter = reply[first] as string
+  return !isClosing || isClosedLater || (run.length === 1 && letter !== letter.toUpperCase())
+}
+
+const OPENER_OF: ReadonlyMap<string, string> = new Map([[')', '('], [']', '[']])
+const closesInside = (row: string, next: string | undefined): boolean => {
+  const opener = OPENER_OF.get(next ?? '')
+  const count = (bracket: string | undefined): number => [...row].filter(letter => letter === bracket).length
+  return opener !== undefined && count(opener) > count(next)
+}
+
 const asWritten = (reply: string, plain: Plain, from: number, to: number): string => {
-  const isAt = (index: number) => (span: Span) => span.from <= index && index < span.to
-  const first = plain.at[from] as number
-  const last = plain.at[to - 1] as number
-  const start = plain.wrapped.find(isAt(first))?.from ?? first
-  const end = plain.wrapped.find(isAt(last))?.to ?? last + 1
-  const letters: string[] = []
-  for (let i = start; i < end; i++) if (!plain.dropped.has(i)) letters.push(reply[i] as string)
-  return letters.join('').replace(counted(/\s+/g), ' ').trim()
+  let start = marksBefore(reply, spanAt(plain, plain.at[from] as number).from)
+  let { to: end } = spanAt(plain, plain.at[to - 1] as number)
+  const words = past(reply, EMPHASIS, start)
+  const open = openMarks(reply, plain, lineOf(reply, start), end)
+  const isAround = (letter: string): boolean => {
+    const marks = open.filter(mark => mark.letter === letter)
+    return marks.length > 0 && marks.every(mark => start <= mark.at && mark.at < words)
+  }
+  const around = new Set([...EMPHASIS].filter(isAround))
+  let closing = past(reply, CLOSING_LETTERS, end)
+  let closed = past(reply, EMPHASIS, closing)
+  while (start < words && closing < closed && reply[start] === reply[closed - 1] && around.has(reply[start] as string)) {
+    start++
+    closed--
+  }
+  const inside = new Set([...reply.slice(start, words), ...open.filter(mark => mark.at >= start).map(mark => mark.letter)])
+  while (closing < closed && inside.has(reply[closing] as string)) end = ++closing
+  while (closesInside(reply.slice(start, end), reply[end])) end++
+  return reply.slice(start, end).replace(counted(/\s+/g), ' ').trim()
 }
 
 const pastLabel = (plain: Plain, from: number, to: number): string => {
@@ -244,19 +316,25 @@ export const askAtEnd = (reply: string): Ask | null => {
   const after = p.slice(at + 1)
   const isLast = counted(CLOSERS).test(after)
   const more = after.replace(counted(CLOSING_MARKS), '').trim()
-  let start = sentenceStart(p, at)
-  if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(plain, from + firstWord(p, start), from + at + 1, more))) return null
+  if (!isLast && !(more.length <= TAIL_MAX && isPutToDan(plain, from + firstWord(p, sentenceStart(p, at)), from + at + 1, more))) return null
+  const { to: end } = spanAt(plain, plain.at[from + at] as number)
+  const shownFrom = (before: number): number => {
+    let start = sentenceStart(p, before)
+    for (let i = 0; i < NAMES_MAX && start > 0 && isAfterAName(reply, plain, plain.at[from + firstWord(p, start)] as number, end); i++) start = sentenceStart(p, p.slice(0, start).trimEnd().length)
+    return start
+  }
+  let start = shownFrom(at)
   for (let i = 1; i < RUN_MAX && start > 0; i++) {
     const earlier = p.slice(0, start).trimEnd()
     const mark = earlier.lastIndexOf('?')
     if (!counted(ENDS_ASKING).test(earlier) || mark < 0 || isQuoted(p, mark)) break
-    start = sentenceStart(p, mark)
+    start = shownFrom(mark)
   }
   const question = asWritten(reply, plain, from + firstWord(p, start), from + at + 1)
   return question ? { question, kind: isLast ? 'ends' : 'then-more' } : null
 }
 
-export const questionAtEnd = (reply: string): string | null => askAtEnd(reply)?.question ?? null
+export const questionAtEnd =(reply: string): string | null => askAtEnd(reply)?.question ?? null
 
 export type Asking = {
   isAsked: boolean
@@ -550,7 +628,11 @@ const heldGone = (heldFor: string, asking: Asking, last: string | null): LetGo |
 
 const ASKS_FOR_LEAVE_TO = /^(?:(?:and|or|so|also|then),? )?(?:(?:should|shall|may|can|could) i|(?:do you )?want me to|would you like me to) /
 
-const askedFor = (question: string): string => withoutClosing(quotable(question)).replace(counted(ASKS_FOR_LEAVE_TO), '')
+const BOLD_WORDS = /`[^`]*`|(?<![^\s("'\u2018\u201c])\*\*([\p{L}\p{N}`"'(\u2018\u201c][^*_]*)\*\*(?=[?!.,;:)"'\u2019\u201d]*(?:\s|$))/gu
+const QUOTING = /[`"'\u2018\u2019\u201c\u201d\u00ab\u00bb]/g
+
+const askedFor = (question: string): string =>
+  withoutClosing(question.replace(counted(BOLD_WORDS), (shown: string, words?: string) => words ?? shown).replace(counted(QUOTING), '').toLowerCase().replace(counted(/\s+/g), ' ').trim()).replace(counted(ASKS_FOR_LEAVE_TO), '')
 
 export const isSameQuestion = (one: string, other: string): boolean => askedFor(one) === askedFor(other)
 

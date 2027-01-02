@@ -6948,11 +6948,13 @@ choices inside it, and why:
   with no group in it. Left saying running, it had every later reader test the same numbers for
   two weeks, long after the system could have handed them to something else. For the same
   reason a group with no first process left, which only its number names, is stopped only while
-  the run that named it began no longer ago than a run's deadline and ten minutes (a setting, not
-  measured), and group 0, group 1 and the reader's own group are never signaled. The suite reads
-  which groups would be signaled through a stand in that sends nothing, so the row for group 1
-  can fail without signaling every process of the user. Each group is judged again just before
-  it is killed, and a first process the reader may not signal counts as there, not as gone.
+  the run that named it began no longer ago than that run may last and ten minutes (a setting, not
+  measured). Since #5790 and #5726 its record says how long it may last: its deadline, its time in
+  line and the time its comparison with main has of its own. Group 0, group 1 and the reader's own
+  group are never signaled. The suite reads which groups would be signaled through a
+  stand in that sends nothing, so the row for group 1 can fail without signaling every process of
+  the user. Each group is judged again just before it is killed, and a first process the reader
+  may not signal counts as there, not as gone.
 - **A run signals a job only while the shell says it is running.** bash collects a child the
   moment it ends, not when the script waits on it, so a job's number is free for any process from
   then on. The first cut kept every workflow script's number until the run ended and signaled
@@ -7463,10 +7465,11 @@ whole, and a pass that says nothing of a part with no result. The choices:
 Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
 to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the
 runner's own deal, so a check that picks the suite runs 9 to 16 minutes longer at the three suites
-it runs at once. The whole suite is 3,090 of the 5,400 seconds the check takes on at its default
-deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less with each
-suite at the seconds the deal records today, and with the whole suite 1 does: 11 more would be
-refused at once with the deadline that fits, and run again with it.
+it runs at once. The whole suite was 3,090 of the 5,400 seconds the check then took on at its
+default deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less
+with each suite at the seconds the deal recorded that day, and with the whole suite 1 did: 11 more
+would have been refused at once with the deadline that fits, and run again with it. #5790 replaced
+that refusal: the check now works its deadline out from those seconds and runs them.
 
 Not covered:
 
@@ -7474,6 +7477,6 @@ Not covered:
   still a note and never a refusal. 12 of the 96 passes carried one, 7 for a reason no commit on
   the branch can clear.
 - The push gate runs what it lists and nothing here changes it.
-- The largest thing left alone: the ceiling. A branch that picks the suite now usually needs
-  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal names. Raising the default,
-  or running more than three suites at once, would remove that second run and was not asked for.
+- The largest thing left alone: the ceiling. A branch that picked the suite then usually needed
+  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal named. #5790 removed that
+  second run: the check now works its deadline out from the recorded time of the suites it picked.

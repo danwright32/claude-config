@@ -9,7 +9,7 @@ Every later command that names the run hands itself to
 the copy before it imports anything else beside it: `run_session.py` drive, stop, status,
 screenshots and compare, `screenshots.py shoot`, and `verification.py` record render and receipt show. So a
 config pull that installs new scripts while a run is going does not reach those steps, whichever
-path a session types; SKILL.md names what it can still reach. A run that keeps no copy, one started
+path a session types; run-folders.md names what it can still reach. A run that keeps no copy, one started
 by a harness from before this file, is gone by with whatever is installed, as before.
 
 What callers can rely on: the copy's place is a contract between the version installed now and

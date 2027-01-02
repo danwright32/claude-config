@@ -39,8 +39,9 @@ TIMEOUT_STUB_DIR="$TMPROOT/timeout-stub"; mkdir -p "$TIMEOUT_STUB_DIR"
 printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$TIMEOUT_STUB_DIR/timeout"; chmod +x "$TIMEOUT_STUB_DIR/timeout"
 for judge_path in "$PATH_STUB" "$TIMEOUT_STUB_DIR:$PATH_STUB"; do
   case "$judge_path" in "$TIMEOUT_STUB_DIR"*) how="with a timeout binary" ;; *) how="without a timeout binary" ;; esac
-  rm -f "$ARGS_FILE" "$ARGS_FILE.mds"
+  rm -f "$ARGS_FILE" "$ARGS_FILE.mds" "$ARGS_FILE.mods"
   W="$(mk_repo)"; seed_source_and_test "$W"
+  CLAUDE_CODE_PLUGIN_DIRS="$TMPROOT/a-mod" STUB_CLAUDE_MODS="$ARGS_FILE.mods" \
   STUB_CLAUDE_ARGS="$ARGS_FILE" STUB_CLAUDE_MDS="$ARGS_FILE.mds" STUB_CLAUDE_OUT='{"result":"{\"verdict\":\"pass\",\"changes\":[],\"missing\":[]}"}' \
     run_hook "$W" "git push" "$judge_path"
   if [ -f "$ARGS_FILE" ] && grep -qx -- '--setting-sources' "$ARGS_FILE" \
@@ -54,6 +55,11 @@ for judge_path in "$PATH_STUB" "$TIMEOUT_STUB_DIR:$PATH_STUB"; do
     pass=$((pass + 1))
   else
     fail=$((fail + 1)); echo "FAIL: the judge $how is not launched with CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 (it saw: $(cat "$ARGS_FILE.mds" 2>/dev/null || echo 'judge never ran'))"
+  fi
+  if [ "$(cat "$ARGS_FILE.mods" 2>/dev/null)" = "unset" ]; then
+    pass=$((pass + 1))
+  else
+    fail=$((fail + 1)); echo "FAIL: the judge $how loads the session's mods (CLAUDE_CODE_PLUGIN_DIRS was: $(cat "$ARGS_FILE.mods" 2>/dev/null || echo 'judge never ran'))"
   fi
 done
 
