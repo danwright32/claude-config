@@ -6,15 +6,15 @@
 // Two questions, one comparison. The dev update reads the announcements channel since each announce
 // change merged, and where the post is there it says "found posted" and asks Dan nothing
 // (foundPosted, whose command line is `gather.js posted`). And once a change is live its post is
-// saved as a Slack draft, which counts as saved only when it is the approved wording (judgeDraft,
-// whose command line is `draft` below, asked by the is it live mod).
+// saved as a Slack draft, which counts as saved only when it is the wording it is compared with
+// (judgeDraft, whose command line is `draft` below, asked by the is it live mod).
 //
 // Slack's copy and the wording never match as text: measured 2026-11-25 (claude-config#3664), a post
 // read back from Slack has *bold* where the draft had **bold**, <url|label> where it had
 // [label](url), dot bullets where it had dash bullets, blank lines lost, and an opening <!here>
 // where it had @here. So the comparison is of WORDS only: markup, link targets, entities,
 // punctuation and spacing all go. A post is found when its words appear in the read, in order and
-// unbroken; a draft is the approved wording when its words are those words and no others.
+// unbroken; a draft holds the wording when its words are those words and no others.
 //
 // This is the one place that decides either. It was skills/pennie-dev-update/posted.js until #3667
 // gave it a second caller, a mod, which can load nothing and so asks the command line; nothing else
@@ -143,15 +143,7 @@ function whereTheyPart(want, got) {
   return 'they first differ at ' + at + ', where the recorded wording has "' + want[i] + '" and the draft has "' + got[i] + '"';
 }
 
-// What became of one draft of an announcement. `text` is the approved wording, `message` what the
-// draft call carried, `answer` what Slack's draft tool answered ({text, isError}). Four answers, kept
-// apart (L11), judged in this order so an answer that kept nothing is never read by its wording:
-//   error     the answer is an error or names one: `error` (the name, '' where it named none), `why`.
-//   not-kept  it names no error and holds no draft_id, so Slack kept nothing: `why`.
-//   differs   Slack kept a draft (`draftId`) whose words are not the approved wording's: `why` says
-//             where they part.
-//   saved     Slack kept a draft (`draftId`) holding the approved wording, word for word.
-// Whatever cannot be judged throws, since a judgement nobody could make is never "saved" (L98).
+// `text` is the wording the draft is compared with, which the caller may not have checked.
 function judgeDraft(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the draft to judge was not given as an object holding the wording, the message and Slack\'s answer');
   if (typeof input.text !== 'string') throw new Error('the recorded wording was not given, so there is nothing to compare the draft with');

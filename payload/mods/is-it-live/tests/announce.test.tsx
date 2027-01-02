@@ -155,8 +155,7 @@ const reads = (repo: string, pr: { labels: { name: string }[]; body: string }): 
 
 /**
  * The judgement, standing in for the hooks' command line, whose own suite
- * (hooks/test-announce-compare.sh) proves the real one: an error is an error, no draft_id is a draft
- * not kept, and a kept draft is the approved wording when its words are, markup and spacing aside.
+ * (hooks/test-announce-compare.sh) proves the real one.
  */
 type Judged = { texts: string[]; wanted?: number; message: string; answer: { text: string; isError?: boolean } }
 const wordsOf = (s: string) => (s.toLowerCase().match(/[a-z0-9]+/g) ?? []).join(' ')
@@ -488,8 +487,6 @@ test('a card for a change that owes none says nothing of one, and one whose labe
   expect(said(await card($))).toContain(`Whether ${NAME} owes an announcement for agents could not be told (GitHub could not be asked for its labels: HTTP 502).`)
 })
 
-// ---- R8: the draft counts only when Slack kept it and it is the approved wording ----
-
 test('a draft Slack kept, holding the recorded wording, is kept as where the draft is and never as sent, and no later card asks for a second one (R2)', withKit, async ($, on) => {
   const { store, toasts, clock } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
@@ -549,7 +546,7 @@ test('a draft of other words, or one of an announcement he is not making, brings
   expect(toasts).toEqual([])
 })
 
-test('a draft that differs from the approved wording is said as that, to Dan and the session, and the announcement stays owed (R8)', withKit, async ($, on) => {
+test('a draft that differs from the recorded wording is said as that, to Dan and the session, and the announcement stays owed (R8)', withKit, async ($, on) => {
   const { store, toasts } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
@@ -1174,6 +1171,28 @@ test('a row whose announcement another session settled says so when pressed, and
   store.set(`announce-done:${REPO}#9`, { how: 'not-announcing', at: T0 })
   expect(await live($)).not.toContain('nnouncement')
   expect(await shown($)).toEqual(['engine band'])
+})
+
+test('a row whose draft another session saved says so after the next turn end', withKit, async ($, on) => {
+  const { store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
+  await start($)
+  await card($)
+  expect(await shown($)).toEqual(ROW)
+  store.set(DRAFT_KEY, { at: T0, draftId: 'Dr1' })
+  expect(await shown($)).toEqual(ROW)
+  expect((await turnEnd($)).block).toBeUndefined()
+  expect(await shown($)).toEqual(DRAFTED_ROW)
+})
+
+test('a row whose draft another session saved says so after the next /live', withKit, async ($, on) => {
+  const { store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
+  await start($)
+  await card($)
+  expect(await shown($)).toEqual(ROW)
+  store.set(DRAFT_KEY, { at: T0, draftId: 'Dr1' })
+  expect(await shown($)).toEqual(ROW)
+  await live($)
+  expect(await shown($)).toEqual(DRAFTED_ROW)
 })
 
 test('an announcement whose wording was not read has no Copy, and its session start line names only the buttons its row has', withKit, async ($, on) => {

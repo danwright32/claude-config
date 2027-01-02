@@ -48,7 +48,7 @@ check(typeof judge === 'function', 'announce-compare.js has no judgeDraft');
 
 if (typeof judge === 'function') {
   let j = judge({ text: POST, message: POST, answer: KEPT });
-  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the approved wording, is not judged saved with its id', JSON.stringify(j));
+  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the recorded wording, is not judged saved with its id', JSON.stringify(j));
 
   // Words only: Slack's own marks, a blank line more or fewer, and its entity for & change nothing.
   const asSlack = '<!here>\n*Handing a call back*\nYou can now hand a call back to the queue &amp; pick a reason.\n\n\n'
@@ -64,7 +64,7 @@ if (typeof judge === 'function') {
   j = judge({ text: POST, message: POST + '\nThanks all', answer: KEPT });
   check(j.state === 'differs' && /goes on/.test(j.why), 'a draft with a line added is not judged as differing', JSON.stringify(j));
   j = judge({ text: POST, message: 'Before that. ' + POST, answer: KEPT });
-  check(j.state === 'differs', 'a draft with words put before the approved wording is not judged as differing', JSON.stringify(j));
+  check(j.state === 'differs', 'a draft with words put before the recorded wording is not judged as differing', JSON.stringify(j));
 
   [POST.replace('pick a reason', 'choose a reason'), POST.split('\n').slice(0, -1).join('\n'), POST + '\nThanks all'].forEach(function (message) {
     const k = judge({ text: POST, message: message, answer: KEPT });
