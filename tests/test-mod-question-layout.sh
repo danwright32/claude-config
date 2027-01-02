@@ -23,6 +23,7 @@ ROOT="$(cd "$DIR/.." && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 CHECK="$ROOT/tools/check-mod-question-layout.sh"
 MODS="$ROOT/payload/mods"
 LAYOUT="$MODS/mod-kit/hooks/questionlayout.ts"

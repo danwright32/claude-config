@@ -6,6 +6,12 @@ declare namespace NodeJS {
   interface ProcessEnv {
     [name: string]: string | undefined
   }
+  interface ErrnoException extends Error {
+    errno?: number
+    code?: string
+    path?: string
+    syscall?: string
+  }
 }
 
 declare var process: {
@@ -60,7 +66,8 @@ declare module 'node:fs' {
   export function writeFileSync(path: PathLike | number, data: string | Uint8Array, options?: BufferEncoding | { encoding?: BufferEncoding; mode?: Flag; flag?: string }): void
   export function mkdirSync(path: PathLike, options: { recursive: true; mode?: Flag }): string | undefined
   export function mkdirSync(path: PathLike, options?: { recursive?: false; mode?: Flag }): void
-  export function readdirSync(path: PathLike): string[]
+  export function readdirSync(path: PathLike, options?: { encoding?: BufferEncoding | null; recursive?: boolean; withFileTypes?: false }): string[]
+  export function lstatSync(path: PathLike, options?: { throwIfNoEntry?: true }): Stats
   export function realpathSync(path: PathLike): string
   export function statSync(path: PathLike, options?: { throwIfNoEntry?: true }): Stats
   export function statSync(path: PathLike, options: { throwIfNoEntry: false }): Stats | undefined
