@@ -6688,7 +6688,8 @@ const DBWRITE_3602 = [
   "expect_bash \"eval of what a read only client command prints\" none 'eval \"$(supabase status -o env | grep API_URL)\"'",
 ].join('\n')
 const HOOKS_3602 = '/w/slate/payload/hooks'
-test('#3602: a suite handing its own helper a command as text, whose $( ) the shell hands on as written, runs unasked', withKit, async ($, on) => {
+const textStillRead = (command: string) => command.replace(/\bbash (?=\S*test-)/g, 'timeout 600 bash ')
+test('#3602: a suite handing its own helper a command as text, whose $( ) the shell hands on as written, runs unasked, run plainly and where its text is still read (behind timeout)', withKit, async ($, on) => {
   const suites: Record<string, string> = {
     'test-work-names-publish.sh': `${PUBLISH_3602}\n`,
     'test-slack-drafts-unread-shapes.sh': `${SHAPES_3602}\n`,
@@ -6702,7 +6703,7 @@ test('#3602: a suite handing its own helper a command as text, whose $( ) the sh
     `bash ${HOOKS_3602}/test-slack-drafts-unread-shapes.sh > ${SCRATCH}/suite.txt 2>&1; echo "exit $?"`,
     // The four in one command, in the form the first refused call ran them.
     `cd /w/slate && ${Object.keys(suites).map(name => `bash payload/hooks/${name} 2>&1 | cut -c1-300 | grep -E "^FAIL|SUITE-RESULT"`).join('; ')}`,
-  ]
+  ].flatMap(command => [command, textStillRead(command)])
   for (const command of commands) expect({ command, why: refusalOf(await sh(command)) }).toEqual({ command, why: '' })
   expect(w.ran.length).toBe(commands.length)
 })
@@ -7738,7 +7739,8 @@ fi
 const SUITE_2991_AT = '/w/slate/payload/skills/design-rounds/score/test-score-adapters.sh'
 test('#2991: a suite whose programs write only under a folder in a variable runs; one writing a screen file by its full name is still held', withKit, async ($, on) => {
   const w = world($, on, { files: { [SUITE_2991_AT]: SUITE_2991, '/w/slate/app/index.html': '<main></main>\n' } })
-  const runs = ['bash payload/skills/design-rounds/score/test-score-adapters.sh', `bash ${SUITE_2991_AT}`, 'cd /w/slate && bash payload/skills/design-rounds/score/test-score-adapters.sh 2>&1 | tail -5']
+  const plain = ['bash payload/skills/design-rounds/score/test-score-adapters.sh', `bash ${SUITE_2991_AT}`, 'cd /w/slate && bash payload/skills/design-rounds/score/test-score-adapters.sh 2>&1 | tail -5']
+  const runs = [...plain.map(textStillRead), ...plain]
   for (const command of runs) expect({ command, why: refusalOf(await call($, { tool: 'Bash', command })) }).toEqual({ command, why: '' })
   expect(w.ran.length).toBe(runs.length)
   // Controls: the same suite's program writing the project's screen file by its full name, and its
@@ -7805,12 +7807,11 @@ printf '%s\n' "x" > "$W/src/feat.tsx"
 const SUITE_3057_AT = '/w/slate/payload/hooks/test-check-duplication.sh'
 test('#3057: a suite running git through an array of plain words, handed a screen named file in its fixture repository, runs', withKit, async ($, on) => {
   const w = world($, on, { files: { [SUITE_3057_AT]: SUITE_3057, '/w/slate/src/feat.tsx': 'export const F = () => <main />\n' } })
-  const command = 'bash payload/hooks/test-check-duplication.sh'
-  expect({ command, why: refusalOf(await call($, { tool: 'Bash', command })) }).toEqual({ command, why: '' })
+  for (const command of ['timeout 600 bash payload/hooks/test-check-duplication.sh', 'bash payload/hooks/test-check-duplication.sh']) expect({ command, why: refusalOf(await call($, { tool: 'Bash', command })) }).toEqual({ command, why: '' })
   // Typed whole, the same command runs too.
   const typed = 'G=(git -c user.name=t)\ncd /w/slate/.claude/fixture && "${G[@]}" add src/feat.tsx'
   expect({ typed, why: refusalOf(await call($, { tool: 'Bash', command: typed })) }).toEqual({ typed, why: '' })
-  expect(w.ran.length).toBe(2)
+  expect(w.ran.length).toBe(3)
 })
 
 test('#3057 control: an array that writes, or whose words the guard cannot be sure of, is judged as before', withKit, async ($, on) => {
@@ -7833,7 +7834,7 @@ test('#3057 control: an array that writes, or whose words the guard cannot be su
     `G=(git -c user.name=t)\ncat > /tmp/notes.txt <<'EOF'\n"\${G[@]}" src/feat.tsx\nEOF\n${use}\n`,
   ]) {
     w.files[SUITE_3057_AT] = text
-    const why = refusalOf(await call($, { tool: 'Bash', command: 'bash payload/hooks/test-check-duplication.sh' }))
+    const why = refusalOf(await call($, { tool: 'Bash', command: 'timeout 600 bash payload/hooks/test-check-duplication.sh' }))
     expect({ text, held: why.includes(SKIP_QUESTION), named: why.includes('src/feat.tsx') }).toEqual({ text, held: true, named: true })
   }
   expect(w.ran).toEqual([])
