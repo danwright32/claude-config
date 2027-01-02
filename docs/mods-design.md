@@ -3259,10 +3259,12 @@ filing itself and says which it left (#5715).
   "Only what I ticked" and "None of them", which settles it (#5794; `settleQuestion` in
   `mod-kit/morningpicker.ts`, which the bigger is better guard's batch asks from too). It names what each
   3.n row of the picker records ticked and unticked. None is told as the one option of the question that is
-  no row's, never by its first words. The dialog puts
-  a label holding a comma in double quotes. That is the only case seen in real answers (8 of 1,985 recorded
-  over 25 days to 2026-12-26); how it writes a double quote inside a label has not been seen, so the shared
-  reader takes that one escaped with a backslash, doubled or left as it is (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
+  no row's, never by its first words. A label holding
+  a comma comes back in double quotes or bare, and the shared reader takes both, in any place. In 466 tick
+  box answers over 30 days to 2027-01-01 the terminal's dialog quoted the 29 labels with a comma and a space
+  and left the one with `,...` bare, and a second route quoted none of its 13. An answer that reads as two
+  different sets of rows records nothing (#6043). A double quote inside a label is taken escaped with a
+  backslash, doubled or as it is (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
   with his next message, as any picker still waiting at a turn end does. The tool called with nothing
   hands back the picker still to ask. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:
