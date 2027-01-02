@@ -295,20 +295,18 @@ PARTS=(
   "api-merge|mergePullRequest|pulls\\\\/[^ ]*\\\\/merge|apiMerges(api) and namesApiMerge(text) from the copy of hooks/apimerge.ts kept at hooks/mod-kit/apimerge.ts"
 )
 
+reader_broke() {
+  [ "$1" -gt 1 ] || { [ "$1" -eq 1 ] && [[ "$2" != *"cannot be read:"* ]]; }
+}
+
 n=0
 failed=0
 for d in "$dir"/*/; do
   [ -f "$d.claude-plugin/plugin.json" ] || continue
   n=$((n + 1))
   name="$(basename "$d")"
-  # hang ceiling (#1577): every test file, mod-kit's own included, takes `test` from mod-kit's
-  # tests/hang-ceiling.ts, never from 'claude-code/testing' itself, whose 5,000 ms per test has no
-  # file wide or global setting and so judged how busy the Mac was (twenty copies of mod-kit's tests
-  # under load failed 20 of 20 on 2026-10-23, nothing broken). Any spelling of the import is read:
-  # on one line or across lines, renamed, or the whole module; a type alone is not a test.
-  # Exit 1 is a file it could not read, named among the lines; any other exit is the reader broken.
   takers="$(python3 -I "$TS_SOURCE" kit-test-takers "${d%/}")"; rc=$?
-  if [ "$rc" -gt 1 ]; then
+  if reader_broke "$rc" "$takers"; then
     failed=1
     echo "check-mod-shared-parts: $name's source could not be read for where its tests take test from (the reader exited $rc), so it was not checked."
   fi
@@ -337,14 +335,8 @@ for d in "$dir"/*/; do
     rel="${h#"${d%/}/"}"; file="${rel%%:*}"; rest="${rel#*:}"
     echo "check-mod-shared-parts: $name's $file:${rest%%:*} hand rolls a promise that never settles, which outlives its test and finishes inside a later one: use never() from $never_from, which every test ends as it ends."
   done <<< "$rolled"
-  # real waits (#1789): Claude Code's test runner gives every hook 10,000 ms of real time (its
-  # HookBudget setting, not a measurement), which the test clock never moves, and cuts a held
-  # stand-in off there (seen on 2026-10-26), so a mod test waiting on real time is
-  # judged by how busy the Mac is (L290). Read by ts_source.py real-waits, comments and strings out:
-  # a timer past a small floor (a yield to the event loop passes), Bun.sleep, Atomics.wait, or timers
-  # from timers/promises. Exit 1 is a file it could not read, named among the lines.
   waits="$(python3 -I "$TS_SOURCE" real-waits "${d%/}")"; rc=$?
-  if [ "$rc" -gt 1 ]; then
+  if reader_broke "$rc" "$waits"; then
     failed=1
     echo "check-mod-shared-parts: $name's tests could not be read for waits on real time (the reader exited $rc), so they were not checked."
   fi
@@ -357,6 +349,41 @@ for d in "$dir"/*/; do
       *) echo "check-mod-shared-parts: $name's $at waits on real time ($what), which a busy Mac stretches toward the 10,000 ms of real time Claude Code gives each hook and the test clock never moves: move the time the mod sees with mock.clock(on) and clock.advance, and wait on the condition itself, never a time (L290)." ;;
     esac
   done <<< "$waits"
+  timings="$(python3 -I "$TS_SOURCE" own-timings "${d%/}")"; rc=$?
+  if reader_broke "$rc" "$timings"; then
+    failed=1
+    echo "check-mod-shared-parts: $name's tests could not be read for timings of their own (the reader exited $rc), so they were not checked."
+  fi
+  if [ "$name" = mod-kit ]; then
+    measure="takesUnder from ./fastest-times.ts"
+  else
+    measure="takesUnder from a copy of mod-kit's tests/fastest-times.ts (cp \"$dir/mod-kit/tests/fastest-times.ts\" \"${d%/}/tests/mod-kit/tests/fastest-times.ts\", then import { takesUnder } from './mod-kit/tests/fastest-times.ts')"
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    failed=1
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether it times its work itself was not checked." ;;
+      *) echo "check-mod-shared-parts: $name's $at times its work itself ($what), so a busy Mac can fail it with nothing broken: compare the work with a yardstick through $measure, which keeps measuring before it fails." ;;
+    esac
+  done <<< "$timings"
+  returned="$(python3 -I "$TS_SOURCE" returned-notes "${d%/}")"; rc=$?
+  if [ "$rc" -gt 1 ] || [[ "$returned" != *$'read\thooks='* ]]; then
+    failed=1
+    echo "check-mod-shared-parts: $name could not be read for notes added to a submitted message's result (the reader exited $rc), so it was not checked."
+  fi
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    at="${h%%$'\t'*}"; what="${h#*$'\t'}"
+    [ "$at" = read ] && continue
+    failed=1
+    case "$what" in
+      'cannot be read:'*) echo "check-mod-shared-parts: $name's $at $what, so whether its note on a submitted message reaches the session was not checked." ;;
+      stand-in) echo "check-mod-shared-parts: $name's $at is a stand-in for Claude Code that hands a submitted message's context back, which Claude Code does not, so a note that never reaches the session passes its tests: return { text: e.text } and record e.context where the test reads it (#6182)." ;;
+      *) echo "check-mod-shared-parts: $name's $at adds a note to what next returned for a submitted message, which Claude Code drops, so it never reaches the session: hand it down instead, next({ ...e, context: [...(e.context ?? []), note] }) (#6182)." ;;
+    esac
+  done <<< "$returned"
   # uncounted patterns (#3924): a file that imports counted() hands every pattern it runs through
   # it, so its tests count the steps each takes, which the Mac's load cannot move as it moves a time.
   # A pattern run without it is work no count sees. Read by ts_source.py uncounted-patterns, whose
@@ -388,17 +415,8 @@ for d in "$dir"/*/; do
       echo "check-mod-shared-parts: $name keeps its own $label at ${h#"$sd"}: use $remedy from mod-kit instead."
     done <<< "$hits"
   done
-  # unanswered read (#3673): Claude Code fails a call to another mod's noun that got no answer in
-  # the words "<noun>: <mod> did not answer within <n>ms", and which failure is asked again, and how
-  # often in one call, is decided once, in askedTwice. Read by ts_source.py unanswered-readers, not
-  # by a pattern over lines: it tries every pattern and every search text in the mod's hooks against
-  # that sentence and against others that share its words, so a reader is told by what it finds,
-  # however it is spelled, and a mod that only says the words, or reads another service's, passes.
-  # What it does not follow is said where it is written (L400). Exit 1 is a file it could not read,
-  # named among the lines. Exit 1 with no such line is the reader broken, as any other exit is: an
-  # uncaught Python error ends in 1 too and prints no line, and that is no mod with nothing to name.
   readers="$(python3 -I "$TS_SOURCE" unanswered-readers "${d%/}")"; rc=$?
-  if [ "$rc" -gt 1 ] || { [ "$rc" -eq 1 ] && [[ "$readers" != *$'\tcannot be read:'* ]]; }; then
+  if reader_broke "$rc" "$readers"; then
     failed=1
     echo "check-mod-shared-parts: $name's hooks could not be read for a reader of an unanswered call of its own (the reader exited $rc), so they were not checked."
   fi

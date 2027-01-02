@@ -1955,16 +1955,11 @@ export const register: Register = on => {
     return say(`Dan chose Proceed anyway: this work goes ahead on ${heldNames(h)}. ${again(h, null)}`)
   }).catch(($, e, next) => cutCall('the area check', e, next))
 
-  // The questions waiting on Dan, said beside each prompt of the main session until he answers.
   on('prompt.submit', async ($, e, next) => {
-    const r = await next(e)
-    if (r.drop !== undefined) return r
-    try {
-      const lines = await waitingLines($)
-      return lines.length ? { ...r, context: [...(r.context ?? []), ...lines] } : r
-    } catch (err) {
+    const lines = await waitingLines($).catch((err: unknown): string[] => {
       $.ui.log(`${MOD}: the questions waiting on Dan could not be read (${msg(err)})`, { to: 'debug' })
-      return r
-    }
+      return []
+    })
+    return next(lines.length ? { ...e, context: [...(e.context ?? []), ...lines] } : e)
   })
 }

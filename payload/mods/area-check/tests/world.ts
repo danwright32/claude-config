@@ -292,7 +292,10 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     return { value: { tool: `mcp__area-check__${e.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('prompt.submit', ($, e) => ({ text: e.text, context: e.context ?? [] }) as never)
+  on('prompt.submit', ($, e) => {
+    delivered = e.context ?? []
+    return { text: e.text } as never
+  })
   // Core, standing in (mod-kit's tests/core.ts): the tool.check chain over every plugin decides
   // whether the call may run; beneath every plugin's hook a settings hook may refuse it.
   const core = standInCore($ as Engine, on, () => (ctl.refuse ? { decision: 'deny', reason: 'refused beneath' } : { decision: 'allow' }))
@@ -546,6 +549,12 @@ export const askDan = async ($: T$, call: string, extra: object = {}) =>
     metadata: { source: `area-check:${call}` },
     ...extra,
   } as never)) as R
+let delivered: readonly string[] = []
+export const besideTyped = async ($: T$, text: string): Promise<string> => {
+  delivered = []
+  await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+  return delivered.join(' ')
+}
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.text ?? ''].join(' ')
 export const REASON = 'This only renames a local variable inside one function.'
 export const SLACK = `${APP}/src/lib/slack.ts`

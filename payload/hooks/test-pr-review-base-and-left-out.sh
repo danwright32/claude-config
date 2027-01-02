@@ -260,14 +260,7 @@ mcand="$(cd "$MREPO" && bash -c '. "$1"; ar_left_out_candidates "$2" "$3"' _ "$D
 check "#583 a file the base already marked generated is a candidate" "old.gen" "$mcand"
 check_not "#583 a file marked generated only by this branch is not" "new.gen" "$mcand"
 
-seal_page(){
-  python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import design_file
-page = "<html><body><p>" + sys.argv[2] + "</p>\n" \
-  + "<script type=\"application/json\" id=\"decision-map\">{\"decisions\": []}</script>\n" \
-  + "<script type=\"application/json\" id=\"design-frames\">{\"frames\": []}</script>\n" \
-  + "<script>try { load() } catch (e) { return [] }</script></body></html>\n"
-sys.stdout.write(design_file.seal(page))' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../skills/design-rounds" "$1"
-}
+. "$DIR/lib/test_sealed_page.sh" || { echo "FAIL: lib/test_sealed_page.sh is missing, so there is no sealed page to review"; echo "SUITE-RESULT passed=$pass failed=$((fail + 1))"; exit 1; }
 DREPO="$WORKDIR/design"; git init -q "$DREPO"
 DG(){ git -C "$DREPO" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 printf 'base\n' > "$DREPO/README.md"; DG add README.md; DG commit -q -m base; DB="$(DG rev-parse HEAD)"

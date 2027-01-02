@@ -306,7 +306,7 @@ describe('morningPrompt in every session: its own questions and approvals as row
     expect(p).toContain('3.1 o/r #7: Which date format does the export want?')
   })
   test("each merge, deploy or database change the night's lists held in it is a row of the pickers too, done where he ticks it or where it needs nothing of him (#4561, #5715, #6116)", () => {
-    expect(p).toContain('The merges, deploys and database changes the night\'s lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
+    expect(p).toContain('The merges, deploys, workflow starts, reruns and database changes the night\'s lists held in this session, numbered 4.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.')
     expect(p).toContain('4.1 merge a pull request (o/r waits overnight: no merge). The call held: gh pr merge 31 --squash')
   })
   test('every row that needs Dan is asked in pickers of one question each that the morning picker tool builds, and the night is told in the chat and nowhere else (#5123)', () => {
@@ -631,9 +631,10 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
   })
   test("the night's lists are said to hold database changes as well as merges and deploys (#6116)", () => {
     const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], merges: [{ label: 'apply a migration with apply_migration', call: 'mcp__s__apply_migration {}', why: 'o/r waits overnight' }] })
-    expect(q).toContain("The merges, deploys and database changes the night's lists held in this session, numbered 4.n in the block below")
-    expect(q).toContain('the merges, deploys and database changes, 4.n')
-    expect(q).toContain('the merges, deploys and database changes held in it (4.n)')
+    expect(q).toContain("The merges, deploys, workflow starts, reruns and database changes the night's lists held in this session, numbered 4.n in the block below")
+    expect(q).toContain('the merges, deploys, workflow starts, reruns and database changes, 4.n')
+    expect(q).toContain('the merges, deploys, workflow starts, reruns and database changes held in it (4.n)')
+    expect(q).not.toContain('merges, deploys and database changes')
     expect(q).not.toMatch(/merge and deploy lists|the merges and deploys/)
   })
   test('all of it rides in the one data block, after the sentence naming what it holds', () => {

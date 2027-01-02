@@ -75,7 +75,10 @@ const world = (on: On, his: { answer?: string; response?: string; away?: true } 
     return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer }, ...(his.response === undefined ? {} : { response: his.response }) } } as never
   })
   const beneath: { drops?: string } = {}
-  on('prompt.submit', ($, e) => (beneath.drops === undefined ? { text: e.text } : { drop: beneath.drops }))
+  on('prompt.submit', ($, e) => {
+    delivered = e.context ?? []
+    return beneath.drops === undefined ? { text: e.text } : { drop: beneath.drops }
+  })
   on('prompt.section', ($, e) => ({ text: e.text }))
   on('ui.invalidate', () => ({ value: undefined }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -354,7 +357,12 @@ test('the checks on how a picker is laid out and read still hold a question he a
   expect(w.reachedEngine).toEqual([])
 })
 
-const beside = async ($: T$, text: string, kind: string | object = 'composer') => (((await type($, text, kind)) as unknown as { context?: readonly string[] }).context ?? []).join('\n')
+let delivered: readonly string[] = []
+const beside = async ($: T$, text: string, kind: string | object = 'composer') => {
+  delivered = []
+  await type($, text, kind)
+  return delivered.join('\n')
+}
 
 test('a message that brings a refused question back tells the session, beside it, which question to ask again now, and that it may be wanting none (#6182)', KIT, async ($, on) => {
   const w = world(on, { answer: '7 days' })

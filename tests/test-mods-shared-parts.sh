@@ -303,6 +303,83 @@ out="$(bash "$SHARED" "$M9RT" 2>&1)"; code=$?
 [ "$code" -eq 0 ] && check "#1789: with no real wait in any mod test, the run passes" ok \
   || check "#1789: with no real wait in any mod test, the run passes" "exit=$code out=$out"
 
+M9OT="$TMPROOT/m9ot"
+MEASURE="$ROOT/payload/mods/mod-kit/tests/fastest-times.ts"
+mkmodsrc "$M9OT" mod-kit "export const reader = 1"
+mkdir -p "$M9OT/mod-kit/tests"
+cp "$HC" "$M9OT/mod-kit/tests/hang-ceiling.ts"
+cp "$MEASURE" "$M9OT/mod-kit/tests/fastest-times.ts"
+printf "import { test } from './hang-ceiling.ts'\nconst from = performance.now()\n" > "$M9OT/mod-kit/tests/kit.test.ts"
+mkmodsrc "$M9OT" times "export const register = () => {}"
+mkdir -p "$M9OT/times/tests/mod-kit/tests"
+cp "$HC" "$M9OT/times/tests/mod-kit/tests/hang-ceiling.ts"
+cat > "$M9OT/times/tests/register.test.ts" <<'TS'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+const from = performance.now()
+const { now } = performance
+const took = globalThis.performance
+  .now() - from
+const t0 = Date.now()
+read(text)
+expect(Date.now() - t0).toBeLessThan(50)
+const ended: number = new Date().getTime()
+expect(ended - t0).toBeLessThan(50)
+const before = new Date()
+expect(+new Date() - before.getTime()).toBeLessThan(50)
+const ns = process.hrtime.bigint()
+const bun = Bun.nanoseconds()
+const sinceStart = (rows: Row[], started = Date.now()) => {
+  read(rows)
+  return Date.now() - started
+}
+TS
+printf "export const timed = (run: () => void): number => {\n  const from = performance.now()\n  run()\n  return performance.now() - from\n}\n" > "$M9OT/times/tests/stopwatch.ts"
+mkmodsrc "$M9OT" stamps "export const register = () => {}"
+mkdir -p "$M9OT/stamps/tests/mod-kit/tests"
+cp "$HC" "$M9OT/stamps/tests/mod-kit/tests/hang-ceiling.ts"
+cp "$MEASURE" "$M9OT/stamps/tests/mod-kit/tests/fastest-times.ts"
+cat > "$M9OT/stamps/tests/register.test.ts" <<'TS'
+import { takesUnder } from './mod-kit/tests/fastest-times.ts'
+import { test } from './mod-kit/tests/hang-ceiling.ts'
+// it used to read performance.now() around the work, and /* Date.now() - t0 */ before that
+const now = Date.now()
+const aged = world({ movingAt: Date.now() - 11 * 60_000, seenAt: now - HOUR })
+const said = "expect(performance.now() - from) and Date.now() - now"
+const sent = clock.now()
+expect(clock.now() - sent).toBe(0)
+const opens = new Date('2026-01-01').getTime()
+const closes = new Date('2026-01-02').getTime()
+expect(closes - opens).toBe(DAY)
+const shown = { performance: 3, skill: page.performance }
+takesUnder({ times: 6, leastRounds: 7, yardstick: reading(100), subject: reading(400) })
+TS
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#6145: a mod test timing its work itself fails the run" ok \
+  || check "#6145: a mod test timing its work itself fails the run" "exit=$code out=$out"
+for at in "times's tests/register.test.ts:2" "times's tests/register.test.ts:3" "times's tests/register.test.ts:4" "times's tests/register.test.ts:8" "times's tests/register.test.ts:10" "times's tests/register.test.ts:12" "times's tests/register.test.ts:13" "times's tests/register.test.ts:14" "times's tests/register.test.ts:17" "times's tests/stopwatch.ts:2" "times's tests/stopwatch.ts:4" "mod-kit's tests/kit.test.ts:2"; do
+  printf '%s\n' "$out" | grep -F "$at " | grep -q 'takesUnder.*fastest-times.ts' \
+    && check "#6145: $at is named, pointing at the shared measure" ok \
+    || check "#6145: $at is named, pointing at the shared measure" "$out"
+done
+printf '%s\n' "$out" | grep -F "times's tests/stopwatch.ts:2" | grep -qF "cp \"$M9OT/mod-kit/tests/fastest-times.ts\" \"$M9OT/times/tests/mod-kit/tests/fastest-times.ts\"" \
+  && check "#6145: and the cp that brings the measure in is given whole" ok \
+  || check "#6145: and the cp that brings the measure in is given whole" "$out"
+case "$out" in *"stamps's"*|*"times's tests/register.test.ts:6 "*|*"mod-kit's tests/fastest-times.ts:"*) check "#6145: a time written into a record, the test clock, comments, strings and the measure itself pass" "$out" ;; *) check "#6145: a time written into a record, the test clock, comments, strings and the measure itself pass" ok ;; esac
+rm -f "$M9OT/mod-kit/tests/kit.test.ts" "$M9OT/times/tests/register.test.ts" "$M9OT/times/tests/stopwatch.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "#6145: with every timing in the shared measure, the run passes" ok \
+  || check "#6145: with every timing in the shared measure, the run passes" "exit=$code out=$out"
+printf '\n' >> "$M9OT/stamps/tests/mod-kit/tests/fastest-times.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && case "$out" in *"stamps's tests/mod-kit/tests/fastest-times.ts differs from mod-kit's own"*) true ;; *) false ;; esac \
+  && check "#6145: a copy of the measure that differs from mod-kit's fails the run" ok \
+  || check "#6145: a copy of the measure that differs from mod-kit's fails the run" "exit=$code out=$out"
+printf '\377\376' > "$M9OT/times/tests/torn.ts"
+out="$(bash "$SHARED" "$M9OT" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && case "$out" in *"times's tests/torn.ts cannot be read:"*"whether it times its work itself was not checked"*) true ;; *) false ;; esac \
+  && check "#6145: a test file that cannot be read is said not to be checked for timings" ok \
+  || check "#6145: a test file that cannot be read is said not to be checked for timings" "exit=$code out=$out"
+
 # #3924: a file that imports counted() hands every pattern it runs through it, so a test can count the
 # steps each one takes. A pattern run without it is work no count sees, so it fails, by file and line.
 M9CP="$TMPROOT/m9cp"
@@ -350,6 +427,103 @@ n="$(printf '%s\n' "$out" | grep -c "counts's .* counted(")"
 listed="$(python3 -I "$ROOT/tools/lib/ts_source.py" uncounted-patterns "$M9CP/counts" | tail -n 1)"
 [ "$listed" = "$(printf 'counted\thooks/judge.ts tests/frozen.ts')" ] && check "#3924: the files under the rule are listed, so a file that drops the import is seen" ok \
   || check "#3924: the files under the rule are listed, so a file that drops the import is seen" "$listed"
+M9N="$TMPROOT/m9n"
+mkmodsrc "$M9N" notes "import { withLine } from './helper.ts'
+export const register = on => {
+  on('prompt.submit', async (\$, e, next) => {
+    const r = await next(e)
+    return r.drop !== undefined ? r : { ...r, context: [...(r.context ?? []), 'late'] }
+  })
+  on('prompt.submit', async (\$, e, next) => withLine(\$, await next(e)))
+  on('prompt.submit', async (\$, e, next) => {
+    const beneath = await next(e)
+    return withLine(\$, beneath)
+  })
+  on('prompt.submit', async (\$, e, next) => next(e).then(r => ({ ...r, context: ['late'] })))
+  on('prompt.submit', async (\$, e, next) => {
+    const r = await next(e)
+    r.context = ['late']
+    return r
+  })
+  on('prompt.submit', named)
+  on('prompt.submit', async (\$, e, next) => {
+    const context = ['late']
+    return { ...(await next(e)), context }
+  })
+  on('prompt.submit', imported.handler)
+}
+async function named(\$, ev, down) {
+  const r = await down(ev)
+  return { ...r, context: ['late'] }
+}"
+printf "export async function withLine(\$, r) {\n  return { ...r, context: ['late'] }\n}\n" > "$M9N/notes/hooks/helper.ts"
+cat > "$M9N/notes/hooks/more.ts" <<'TS'
+export const more = on => {
+  on('prompt.submit', async ($, e, next) => next(e).then(r => withLine($, r)))
+  on('prompt.submit', async ($, e, next) => next(e).then(withBare))
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    return withAssigned(r)
+  })
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    r.context?.push('late')
+    ;(r.context ??= []).push('late')
+    r.context ||= ['late']
+    return r
+  })
+}
+function withAssigned(r) { r.context = ['late']; return r }
+const withBare = r => ({ ...r, context: ['late'] })
+TS
+mkdir -p "$M9N/notes/tests"
+printf "const world = on => {\n  on('prompt.submit', (\$, e) => ({ text: e.text, context: e.context }))\n  on('prompt.submit', (\$, e) => {\n    seen.push({ text: e.text, context: e.context })\n    return { text: e.text, context: e.context }\n  })\n  on('prompt.submit', (\$, e) => e as never)\n  on('prompt.submit', (\$, e) => ({ ...e }))\n  on('prompt.submit', (\$, e) => {\n    if (e.text === '') return { drop: 'empty' }\n    return e\n  })\n}\n" > "$M9N/notes/tests/register.test.ts"
+mkmodsrc "$M9N" handed "export const register = on => {
+  on('prompt.submit', async (\$, e, next) => next({ ...e, context: [...(e.context ?? []), 'note'] }))
+  on('prompt.submit', async (\$, e, next) => {
+    const handed = { ...e, context: ['note'] }
+    const r = await next(handed)
+    // return { ...r, context: ['late'] }
+    await log(\$, \"{ ...r, context: ['late'] }\")
+    return r
+  })
+  on('prompt.submit', async (\$, e, next) => {
+    const r = await next(e)
+    await record(\$, r)
+    if (r.context?.length === 0) await next(e).then(s => record(\$, s))
+    return r
+  })
+  on('tool.call', async (\$, e, next) => {
+    const r = await next(e)
+    return { ...r, context: [...(r.context ?? []), 'beside the result'] }
+  })
+}
+async function record(\$, r) { await \$.state.set(ref, r.text) }"
+mkdir -p "$M9N/handed/tests"
+printf "const world = on => {\n  on('prompt.submit', (\$, e) => {\n    seen.push({ text: e.text, context: e.context ?? [] })\n    return { text: e.text }\n  })\n  on('prompt.submit', (\$, e) => e.text === '' ? { drop: 'empty' } : say(e, { ...e }))\n  on('prompt.submit', \$ => ({ drop: 'closed' }))\n}\n" > "$M9N/handed/tests/register.test.ts"
+out="$(bash "$SHARED" "$M9N" 2>&1)"; code=$?
+[ "$code" -eq 1 ] && check "#6182: a note added to a submitted message's result fails the run" ok \
+  || check "#6182: a note added to a submitted message's result fails the run" "exit=$code out=$out"
+for at in "hooks/register.ts:5" "hooks/register.ts:7" "hooks/register.ts:10" "hooks/register.ts:12" "hooks/register.ts:15" "hooks/register.ts:21" "hooks/register.ts:27" "hooks/more.ts:2" "hooks/more.ts:3" "hooks/more.ts:6" "hooks/more.ts:10" "hooks/more.ts:11" "hooks/more.ts:12"; do
+  printf '%s\n' "$out" | grep -F "notes's $at " | grep -qF 'next({ ...e, context:' \
+    && check "#6182: $at is named, saying to hand the note down through next" ok \
+    || check "#6182: $at is named, saying to hand the note down through next" "$out"
+done
+for at in "tests/register.test.ts:2" "tests/register.test.ts:5" "tests/register.test.ts:7" "tests/register.test.ts:8" "tests/register.test.ts:11"; do
+  printf '%s\n' "$out" | grep -F "notes's $at " | grep -qF 'stand-in' \
+    && check "#6182: $at, a stand-in handing the context back, is named" ok \
+    || check "#6182: $at, a stand-in handing the context back, is named" "$out"
+done
+printf '%s\n' "$out" | grep -F "notes's hooks/register.ts:23 " | grep -qF 'not checked' \
+  && check "#6182: a handler this reader cannot find is said, never passed over" ok \
+  || check "#6182: a handler this reader cannot find is said, never passed over" "$out"
+n="$(printf '%s\n' "$out" | grep -c "notes's ")"
+[ "$n" -eq 19 ] && check "#6182: and a stand-in's own record of what it was handed is not" ok \
+  || check "#6182: and a stand-in's own record of what it was handed is not" "named $n, not 19: $out"
+case "$out" in *"handed's"*) check "#6182: a note handed down, a tool call's result, a comment and a string pass" "$out" ;; *) check "#6182: a note handed down, a tool call's result, a comment and a string pass" ok ;; esac
+read_at="$(python3 -I "$ROOT/tools/lib/ts_source.py" returned-notes "$M9N/handed" | tail -n 1)"
+[ "$read_at" = "$(printf 'read\thooks=3 stand-ins=3')" ] && check "#6182: how many hooks and stand-ins were read is stated" ok \
+  || check "#6182: how many hooks and stand-ins were read is stated" "$read_at"
 # #698: the band and result row were caught in one literal form on one line; a probe of 11 hand
 # rolled forms caught 3. The engine takes an unfiltered ui.render hook that tests e.component, and a
 # filter however it is spelled, so each form a mod could write is caught, with the remedy for it.
@@ -867,19 +1041,24 @@ for m in honest-asks-shared honest-sentence honest-comment honest-own-timeout ho
   case "$out" in *"$m"*) check "#3673: a mod that reads no unanswered call of its own passes: $m" "$out" ;; *) check "#3673: a mod that reads no unanswered call of its own passes: $m" ok ;; esac
 done
 printf '%s\n' "$out" | grep -q 'planted-const keeps its own unanswered-read at hooks/register.ts:2 ' && check "#3673: a search that names a const is named at the line of the search" ok || check "#3673: a search that names a const is named at the line of the search" "$out"
-# #3673: a reader that broke is not a mod with nothing to name. An uncaught Python error ends in
-# exit 1, the exit of a file that could not be read, and prints no line, so the scan takes exit 1 as
-# read only where a line names the file. The stand in python3 ends that way for this reader alone
-# and hands every other call to the real one.
-M9B="$TMPROOT/m9-unanswered-broken"
-mkmodsrc "$M9B" planted-built "const again = new RegExp('did not answer within \\\\d+ms').test(why)"
-M9BIN="$TMPROOT/m9-unanswered-broken-bin"; mkdir -p "$M9BIN"
-printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = unanswered-readers ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v python3)" > "$M9BIN/python3"
+M9B="$TMPROOT/m9-reader-broken"
+mkmodsrc "$M9B" plain "const greeting = 'hello'"
+out="$(bash "$SHARED" "$M9B" 2>&1)"; code=$?
+[ "$code" -eq 0 ] && check "#3673, #6145: the mod the broken readers are tried on passes while every reader works" ok || check "#3673, #6145: the mod the broken readers are tried on passes while every reader works" "exit=$code out=$out"
+M9BIN="$TMPROOT/m9-reader-broken-bin"; mkdir -p "$M9BIN"
+printf '#!/bin/bash\nfor a in "$@"; do [ "$a" = "$BROKEN_READER" ] && exit 1; done\nexec "%s" "$@"\n' "$(command -v python3)" > "$M9BIN/python3"
 chmod +x "$M9BIN/python3"
-out="$(PATH="$M9BIN:$PATH" bash "$SHARED" "$M9B" 2>&1)"; code=$?
-[ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q "planted-built's hooks could not be read for a reader of an unanswered call of its own (the reader exited 1)" \
-  && check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" ok \
-  || check "#3673: a reader of unanswered calls that broke fails the run, said in words, never passed as nothing found" "exit=$code out=$out"
+while IFS='|' read -r reader says; do
+  out="$(BROKEN_READER="$reader" PATH="$M9BIN:$PATH" bash "$SHARED" "$M9B" 2>&1)"; code=$?
+  [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -qF "plain's $says (the reader exited 1)" \
+    && check "#3673, #6145: $reader ending in an uncaught error fails the run, said in words, never passed as nothing found" ok \
+    || check "#3673, #6145: $reader ending in an uncaught error fails the run, said in words, never passed as nothing found" "exit=$code out=$out"
+done <<'READERS'
+kit-test-takers|source could not be read for where its tests take test from
+real-waits|tests could not be read for waits on real time
+own-timings|tests could not be read for timings of their own
+unanswered-readers|hooks could not be read for a reader of an unanswered call of its own
+READERS
 # #3321: a mod that reads the answers Claude Code's question dialog hands back acts on what Dan
 # chose, and his answer covers only text he could read, so it first judges the call with askFault
 # from the copy of mod-kit's hooks/shown.ts. A mod reading the answers without it fails the run,

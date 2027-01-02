@@ -660,15 +660,8 @@ def _arguments(code, open_at):
     return args
 
 
-def real_waits(mod):
-    """Each wait on real time in a mod's tests, as <file>:<line><TAB><what> (claude-config#1789), and a
-    file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any folder
-    named mod-kit) are mod-kit's own, read in mod-kit."""
-    tests = os.path.join(mod, "tests")
-    found, failed = [], 0
-    if not os.path.isdir(tests):
-        return found, failed
-    for top, dirs, files in os.walk(tests):
+def _test_sources(mod):
+    for top, dirs, files in os.walk(os.path.join(mod, "tests")):
         dirs[:] = sorted(x for x in dirs if x not in ("node_modules", ".claude-plugin", "mod-kit"))
         for f in sorted(files):
             if not f.endswith(SOURCE) or f.endswith(".d.ts"):
@@ -679,34 +672,210 @@ def real_waits(mod):
                 with open(path) as fh:
                     text = fh.read()
             except (OSError, UnicodeDecodeError) as e:
-                found.append(f"{rel}\tcannot be read: {e}")
+                yield rel, None, e
+                continue
+            yield rel, text, None
+
+
+SHARED_MEASURE = os.path.join("tests", "fastest-times.ts")
+STOPWATCH = re.compile(
+    r"(?<![\w$.])(?:(?:window|globalThis|self)\s*\.\s*)?"
+    r"(?:(performance)(?![\w$])(?!\s*\??\s*:)|(process)\s*\.\s*hrtime(?![\w$])|(Bun)\s*\.\s*nanoseconds(?![\w$]))"
+)
+STOPWATCH_NAMES = ("performance", "process.hrtime", "Bun.nanoseconds")
+DATE_READ = r"(?:Date\s*\.\s*now\s*\(\s*\)|\+?\s*new\s+Date\s*(?:\(\s*\))?(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?)"
+DATE_KEPT = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?::[^=;,)\n]*)?=\s*" + DATE_READ + r"(?=\s*(?:[;,)\n]|$))")
+
+
+EMPTY_DATE = re.compile(r"new\s+Date\s*\(\s*\)")
+
+
+def without_given_dates(code, text):
+    return EMPTY_DATE.sub(lambda m: m[0] if m[0] == text[m.start():m.end()] else m[0].replace("Date", "    "), code)
+
+
+def own_timings(mod):
+    found, failed = [], 0
+    is_kit = os.path.basename(os.path.normpath(mod)) == "mod-kit"
+    for rel, text, why in _test_sources(mod):
+        if is_kit and rel == SHARED_MEASURE:
+            continue
+        if text is None:
+            found.append(f"{rel}\tcannot be read: {why}")
+            failed = 1
+            continue
+        code = without_given_dates(code_only(text, is_jsx(rel)), text)
+        hits = [(m.start(), STOPWATCH_NAMES[m.lastindex - 1]) for m in STOPWATCH.finditer(code)]
+        kept = sorted({m.group(1) for m in DATE_KEPT.finditer(code)})
+        names = "".join(rf"|{re.escape(name)}(?:\s*\.\s*(?:getTime|valueOf)\s*\(\s*\))?" for name in kept)
+        reading = rf"(?:{DATE_READ}{names})"
+        taken = re.compile(rf"(?<![\w$.]){reading}\s*-\s*{reading}(?![\w$.(])")
+        hits += [(m.start(), "one reading of Date taken from another") for m in taken.finditer(code)]
+        found += [f"{rel}:{code.count(chr(10), 0, at) + 1}\t{what}" for at, what in sorted(hits)]
+    return found, failed
+
+
+def real_waits(mod):
+    """Each wait on real time in a mod's tests, as <file>:<line><TAB><what> (claude-config#1789), and a
+    file that cannot be read as <file><TAB>cannot be read: why. Copies of mod-kit's files (any folder
+    named mod-kit) are mod-kit's own, read in mod-kit."""
+    found, failed = [], 0
+    for rel, text, why in _test_sources(mod):
+        if text is None:
+            found.append(f"{rel}\tcannot be read: {why}")
+            failed = 1
+            continue
+        jsx = is_jsx(rel)
+        code = code_only(text, jsx)
+        line_of = lambda i: code.count("\n", 0, i) + 1
+        for m in REAL_TIMER.finditer(code):
+            if m.group(1) and re.search(r"\bfunction\s*$", code[: m.start()]):
+                continue
+            name = m.group(1) or ("Bun." + m.group(2) if m.group(2) else "Atomics." + m.group(3))
+            if m.group(3):
+                found.append(f"{rel}:{line_of(m.start())}\t{name}, which blocks on real time")
+                continue
+            args = _arguments(code, m.end() - 1)
+            if args is None:
+                found.append(f"{rel}:{line_of(m.start())}\t{name}, a call that never closes, so its delay cannot be read")
+                continue
+            delay = (args[1] if len(args) > 1 else "") if m.group(1) else (args[0] if args else "")
+            if delay == "" and m.group(1):
+                continue
+            if NUMBER_LITERAL.fullmatch(delay) and int(delay.replace("_", "")) <= REAL_WAIT_FLOOR_MS:
+                continue
+            said = f"{delay} ms" if NUMBER_LITERAL.fullmatch(delay) else f"a delay of {' '.join(delay.split()) or 'nothing'}, not a number"
+            found.append(f"{rel}:{line_of(m.start())}\t{name}, {said}")
+        clean = strip_comments(text, jsx)
+        for m in TIMERS_MODULE.finditer(clean):
+            found.append(f"{rel}:{clean.count(chr(10), 0, m.start()) + 1}\ttimers taken from timers/promises")
+    return found, failed
+
+
+HANDLER = re.compile(r"=>|\bfunction\b")
+NAMED_CALL = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(")
+CONTEXT_KEY = re.compile(r"(?<![\w$.])context\s*(?=[:,}])")
+QUOTED_CONTEXT_KEY = re.compile(r"(['\"])context\1\s*:")
+
+
+def _parameters(code):
+    arrow = code.find("=>")
+    declared = re.search(r"\bfunction\b[^(]*\(", code)
+    bare = re.search(r"(?:^|[,(=])\s*(?:async\s+)?([A-Za-z_$][\w$]*)\s*$", code[: max(arrow, 0)])
+    if bare and not (declared and declared.start() < arrow):
+        return [bare.group(1)]
+    if declared and (arrow < 0 or declared.start() < arrow):
+        found = _arguments(code, declared.end() - 1)
+    else:
+        found = next((_arguments(code, m.start()) for m in re.finditer(r"\(", code[: max(arrow, 0)]) if (closing(code, m.start()) or 0) <= arrow and not re.match(r"\s*[\w$.]*\s*\(", code[closing(code, m.start()) or 0 : arrow])), None)
+    if found is None:
+        return None
+    return [m.group(0) if (m := re.match(r"[\w$]+", p)) else "" for p in found]
+
+
+def _context_literals(code, text, kind, start, end):
+    spots = [m.start() for m in CONTEXT_KEY.finditer(code, start, end)]
+    spots += [m.start() for m in QUOTED_CONTEXT_KEY.finditer(text, start, end) if kind[m.start()] == STRING]
+    opens = []
+    brackets = [i for i in range(start, end) if code[i] in "([{"]
+    for at in sorted(spots):
+        inner = max((i for i in brackets if i < at and (closing(code, i) or 0) > at), default=None)
+        if inner is None or code[inner] != "{":
+            continue
+        if re.match(r"\s*=(?![=>])", code[closing(code, inner) :]):
+            continue
+        opens.append((at, inner, _arguments(code, inner) or []))
+    return opens
+
+
+def _is_returned(code, at):
+    before = code[:at].rstrip()
+    while before.endswith("("):
+        before = before[:-1].rstrip()
+        if re.search(r"[\w$]$", before) and not re.search(r"\b(?:return|await)$", before):
+            return False
+    return not before.endswith(("=", ",", "["))
+
+
+def _context_changes(code, names, start, end):
+    return [m.start() for name in names for m in re.compile(r"(?<![\w$.])" + re.escape(name) + r"\.context\s*(?:(?:\?\?|\|\|)?=(?![=>])|!?\s*(?:\?\.|\.)\s*(?:push|unshift|splice)\b)").finditer(code, start, end)]
+
+
+def returned_notes(mod):
+    found, failed, hooks, stand_ins = [], 0, 0, 0
+    sources = []
+    tests = os.path.join(mod, "tests")
+    copied = os.path.join(mod, "tests", "mod-kit")
+    for path in [*mod_code(mod), *(p for p in _sources(tests) if not p.startswith(copied + os.sep))]:
+        rel = os.path.relpath(path, mod)
+        try:
+            with open(path) as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError) as e:
+            found.append(f"{rel}\tcannot be read: {e}")
+            failed = 1
+            continue
+        kind = kinds(text, is_jsx(path))
+        code = "".join(c if kind[i] == CODE or c == "\n" else " " for i, c in enumerate(text))
+        sources.append((rel, text, code, kind, path.startswith(tests + os.sep)))
+
+    def adds_a_note(name):
+        for _, text, code, kind, in_tests in sources:
+            span = None if in_tests else function_span(code, name, kind)
+            if span is None:
+                continue
+            params = [p for p in _parameters(code[span[0] : span[1]]) or [] if p]
+            given = {f"...{p}" for p in params}
+            return bool(_context_changes(code, params, *span)) or any(given & set(entries) or _is_returned(code, at) for _, at, entries in _context_literals(code, text, kind, *span))
+        return False
+
+    for rel, text, code, kind, in_tests in sources:
+        line_of = lambda i: code.count("\n", 0, i) + 1
+        for m, event in on_calls(text, code, kind):
+            if event != "prompt.submit":
+                continue
+            span = (m.end() - 1, closing(code, m.end() - 1) or m.end())
+            args = _arguments(code, span[0]) or [""]
+            if not HANDLER.search(args[-1]):
+                span = function_span(code, args[-1], kind) if IDENT.fullmatch(args[-1]) else None
+            names = _parameters(code[span[0] + (code[span[0]] == "(") : span[1]]) if span else None
+            if names is None:
+                found.append(f"{rel}:{line_of(m.start())}\tcannot be read: its handler is not a function written in this file")
                 failed = 1
                 continue
-            jsx = is_jsx(path)
-            code = code_only(text, jsx)
-            line_of = lambda i: code.count("\n", 0, i) + 1
-            for m in REAL_TIMER.finditer(code):
-                # A declaration of the timer's type (declare function setTimeout(...)) waits on nothing.
-                if m.group(1) and re.search(r"\bfunction\s*$", code[: m.start()]):
+            event_name, down = (names + ["", "", ""])[1:3]
+            literals = _context_literals(code, text, kind, *span)
+            if in_tests and not down:
+                stand_ins += 1
+                back = {at for at, opened, _ in literals if _is_returned(code, opened)}
+                if event_name:
+                    back |= {w.start(1) for w in re.compile(r"(?:=>\s*|\breturn\s+)(" + re.escape(event_name) + r")(?![\w$])(?!\s*(?:\?\.|[.(\[?=]))").finditer(code, *span)}
+                    for s in re.compile(r"\{\s*\.\.\." + re.escape(event_name) + r"(?![\w$.(\[])").finditer(code, *span):
+                        if _is_returned(code, s.start()) and not any(opened == s.start() for _, opened, _ in literals):
+                            back.add(s.start())
+                found += [f"{rel}:{n}\tstand-in" for n in sorted({line_of(at) for at in back})]
+                continue
+            hooks += 1
+            passed = [(c.end() - 1, closing(code, c.end() - 1) or c.end()) for c in NAMED_CALL.finditer(code, *span) if c.group(1) == down]
+            handed = lambda i: any(a < i < b for a, b in passed)
+            lines = {line_of(at) for at, opened, entries in literals if not handed(opened) and (f"...{event_name}" not in entries or _is_returned(code, opened))}
+            results = set(re.findall(r"([\w$]+)(?:\s*:[^=;\n]*)?\s*=(?![=>])[^;\n]*?(?<![\w$.])" + re.escape(down) + r"\s*\(", code[span[0] : span[1]])) if down else set()
+            for _, after in passed:
+                then = re.compile(r"\s*\.\s*then\s*\(").match(code, after)
+                callback = (_arguments(code, then.end() - 1) or [""])[0] if then else ""
+                if HANDLER.search(callback):
+                    results |= {p for p in (_parameters(callback) or [])[:1] if p}
+                elif callback and adds_a_note(callback):
+                    lines.add(line_of(then.end()))
+            lines |= {line_of(at) for at in _context_changes(code, results, *span)}
+            for c in NAMED_CALL.finditer(code, *span):
+                if c.group(1) == down or handed(c.start()):
                     continue
-                name = m.group(1) or ("Bun." + m.group(2) if m.group(2) else "Atomics." + m.group(3))
-                if m.group(3):
-                    found.append(f"{rel}:{line_of(m.start())}\t{name}, which blocks on real time")
-                    continue
-                args = _arguments(code, m.end() - 1)
-                if args is None:
-                    found.append(f"{rel}:{line_of(m.start())}\t{name}, a call that never closes, so its delay cannot be read")
-                    continue
-                delay = (args[1] if len(args) > 1 else "") if m.group(1) else (args[0] if args else "")
-                if delay == "" and m.group(1):
-                    continue
-                if NUMBER_LITERAL.fullmatch(delay) and int(delay.replace("_", "")) <= REAL_WAIT_FLOOR_MS:
-                    continue
-                said = f"{delay} ms" if NUMBER_LITERAL.fullmatch(delay) else f"a delay of {' '.join(delay.split()) or 'nothing'}, not a number"
-                found.append(f"{rel}:{line_of(m.start())}\t{name}, {said}")
-            clean = strip_comments(text, jsx)
-            for m in TIMERS_MODULE.finditer(clean):
-                found.append(f"{rel}:{clean.count(chr(10), 0, m.start()) + 1}\ttimers taken from timers/promises")
+                given = _arguments(code, c.end() - 1) or []
+                if any(g in results or re.search(r"(?<![\w$.])" + re.escape(down) + r"\s*\(", g) for g in given if down) and adds_a_note(c.group(1)):
+                    lines.add(line_of(c.start()))
+            found += [f"{rel}:{n}\tresult" for n in sorted(lines)]
+    found.append(f"read\thooks={hooks} stand-ins={stand_ins}")
     return found, failed
 
 
@@ -1277,15 +1446,19 @@ if __name__ == "__main__":
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    if len(sys.argv) == 3 and sys.argv[1] == "real-waits":
-        lines, bad = real_waits(sys.argv[2])
+    if len(sys.argv) == 3 and sys.argv[1] in ("real-waits", "own-timings"):
+        lines, bad = (real_waits if sys.argv[1] == "real-waits" else own_timings)(sys.argv[2])
         if lines:
             print("\n".join(lines))
+        sys.exit(bad)
+    if len(sys.argv) == 3 and sys.argv[1] == "returned-notes":
+        lines, bad = returned_notes(sys.argv[2])
+        print("\n".join(lines))
         sys.exit(bad)
     if len(sys.argv) == 3 and sys.argv[1] == "unanswered-readers":
         lines, bad = unanswered_readers(sys.argv[2])
         if lines:
             print("\n".join(lines))
         sys.exit(bad)
-    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
+    print("usage: ts_source.py strip-hooks <mods dir> <out dir> | unscreened <hooks dir> | kit-test-takers <mod dir> | real-waits <mod dir> | own-timings <mod dir> | returned-notes <mod dir> | unanswered-readers <mod dir> | guard-catches <mod dir> [mod-kit's hooks/hold.ts] | uncounted-patterns <mod dir>", file=sys.stderr)
     sys.exit(2)

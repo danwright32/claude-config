@@ -449,7 +449,7 @@ test('a merge the night held in a session is a row of its morning (#1285)', with
   await clock.advance(MIN)
   await clock.settle()
   const m = morningOf(w)[0] as string
-  expect(m).toMatch(/The merges, deploys and database changes the night's lists held in this session, numbered 4\.n in the block below/)
+  expect(m).toMatch(/The merges, deploys, workflow starts, reruns and database changes the night's lists held in this session, numbered 4\.n in the block below/)
   expect(m).toMatch(/4\.1 merge a PR \(.*o\/r.*\)\. The call held: gh pr merge 12 --squash/)
 })
 

@@ -43,7 +43,7 @@ const world = (on: On, opts: { dropBelow?: boolean } = {}) => {
   on('prompt.submit', ($, e) => {
     if (opts.dropBelow) return { drop: 'blocked by a settings hook' }
     seen.push({ text: e.text, context: e.context ?? [] })
-    return { text: e.text, context: e.context, origin: e.origin }
+    return { text: e.text, origin: e.origin }
   })
   on('ui.toast', ($, e) => {
     toasts.push(e.text)
