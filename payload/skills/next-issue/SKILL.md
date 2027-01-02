@@ -14,6 +14,10 @@ Before any merge this skill makes, here and in sections 3 and 5, follow
 where a pull request touches a checked area with no passing verification run at its head, the main
 session runs one and merges after its record is posted (claude-config#5226).
 
+Before the same merge, settle whether agents should be told about what the pull request changes, as
+`~/.claude/skills/milestone/ANNOUNCING.md` says. Its last section tells a repository that announces
+from one that does not and from one that could not be read, and what to do for each.
+
 If there is an open PR for the work just finished:
 1. Wait for CI and merge in one step, through the shared watcher, run from a checkout of the
    repository: `bash ~/.claude/hooks/lib/merge-when-ready.sh <pr> --squash --delete-branch` (match

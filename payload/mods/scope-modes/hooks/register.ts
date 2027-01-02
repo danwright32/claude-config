@@ -67,7 +67,7 @@ import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, name
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { connectorCallKept, connectorDeploy, connectorDeployDeny, expandCommands } from './nightbans.ts'
 import { callClosed, callOpened, confirmationNote, confirmations, DECLINED, declinedLine, declineFor, resetConfirmations, tell, type DeclineFor } from './confirmations.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, markOf, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
@@ -213,7 +213,7 @@ import {
   type Run,
   type Unread,
 } from './branchasked.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, branchOfReading, comesOffOnceRun, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, namesItsFolder, oneCommandAlone, outweighs, ranToItsEnd, type HeldBranch, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -2272,7 +2272,7 @@ const endedNight = (record: SleepRecord | null, self: string): Night => ({
   offers: true,
   ...(typeof record?.generation === 'string' ? {} : { unread: 'the sleep record names no generation' }),
 })
-type HeldItem = HeldDelivery & { why?: string; banned?: true; database?: HeldDatabase }
+type HeldItem = HeldDelivery & { why?: string; banned?: true; database?: HeldDatabase; folder?: string; branch?: HeldBranch }
 
 // What the morning picker (#4561) needs of this mod, bound to the session.
 const morningIo = ($: EngineInterface): MorningIo => ({
@@ -3257,38 +3257,73 @@ const without = (held: HeldItem[], gone: readonly HeldItem[]) => held.filter(x =
 // Kept once each, in the order held: the same call held twice is delivered once.
 const heldTwice = (was: HeldItem | undefined, h: HeldItem): HeldItem => {
   const database = heldDatabaseOf(h.database)
-  if (!database) return was ?? { label: h.label, call: h.call, ...(h.why !== undefined ? { why: h.why } : {}), ...(h.banned ? { banned: true as const } : {}) }
   const kept = heldDatabaseOf(was?.database)
-  const said = h.why !== undefined || was?.why === undefined ? { label: h.label, why: h.why } : { label: was.label, why: was.why }
+  const heavier = database !== undefined && kept !== undefined && outweighs(kept, database)
+  const said = was !== undefined && (database === undefined || (h.why === undefined && (was.why !== undefined || heavier))) ? was : h
+  const mark = database === undefined ? was?.database : heavier ? kept : database
+  const folder = was === undefined || was.folder === h.folder ? h.folder : undefined
+  const branch = was === undefined || was.branch === h.branch ? h.branch : undefined
   return {
     label: said.label,
     call: h.call,
     ...(said.why !== undefined ? { why: said.why } : {}),
     ...(h.banned || was?.banned ? { banned: true as const } : {}),
-    database: kept?.deletes && !database.deletes ? kept : database,
+    ...(mark !== undefined ? { database: mark } : {}),
+    ...(folder ? { folder } : {}),
+    ...(branch !== undefined ? { branch } : {}),
   }
 }
-const keepForWake = ($: EngineInterface, h: HeldItem) =>
-  changeHeld($, held => {
-    const was = held.find(x => x.call === h.call)
-    const row = heldTwice(was, h)
-    if (row === was) return held
-    return was ? held.map(x => (x.call === h.call ? row : x)) : [...held, row]
-  })
-const noLongerHeld = async ($: EngineInterface, raw: string, what: string): Promise<void> => {
+const sentFrom = async ($: EngineInterface, agentId: unknown): Promise<string> => {
   try {
-    if ((await heldList($)).some(h => h.call === raw && !isRefused(h))) await changeHeld($, list => list.filter(h => h.call !== raw || isRefused(h)))
+    return (await senderFolder($, agentId)).cwd
   } catch (err) {
-    $.ui.log(`scope-modes: ${what} let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+    $.ui.log(`scope-modes: the folder a held call was sent from could not be read (${msg(err)}), so what this session held of it stays for the morning`, { to: 'debug' })
+    return ''
+  }
+}
+const branchIn = async ($: EngineInterface, folder: string): Promise<HeldBranch | undefined> => {
+  if (!folder) return undefined
+  try {
+    return branchOfReading(await $.modkit.branch({ path: folder }))
+  } catch (err) {
+    $.ui.log(`scope-modes: the branch checked out where a held call was sent from could not be read (${msg(err)}), so what this session held of it stays for the morning`, { to: 'debug' })
+    return undefined
+  }
+}
+const keepForWake = async ($: EngineInterface, h: HeldItem, agentId: unknown): Promise<void> => {
+  const folder = await sentFrom($, agentId)
+  const branch = await branchIn($, folder)
+  await changeHeld($, held => {
+    const was = held.find(x => x.call === h.call)
+    const row = heldTwice(was, { ...h, ...(folder ? { folder } : {}), ...(branch !== undefined ? { branch } : {}) })
+    return was ? held.map(x => (x === was ? row : x)) : [...held, row]
+  })
+}
+const heldStanding = async ($: EngineInterface, call: string, agentId: unknown): Promise<HeldItem | undefined> => {
+  const row = (await heldList($)).find(h => h.call === call)
+  if (row === undefined) return undefined
+  const folder = await sentFrom($, agentId)
+  return comesOffOnceRun(row, { folder, branch: await branchIn($, folder) }) ? row : undefined
+}
+const noLongerHeld = async ($: EngineInterface, stood: HeldItem, raw: string): Promise<void> => {
+  try {
+    const commands = raw ? await readCommands($, raw) : []
+    if (raw && (!oneCommandAlone(raw, commands) || namesItsFolder(raw, commands))) return
+    if (!(await heldList($)).includes(stood)) return
+    if ((await sleepNow($)).state !== 'asleep') return
+    await changeHeld($, list => list.filter(h => h !== stood))
+  } catch (err) {
+    $.ui.log(`scope-modes: a held call that then ran could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
   }
 }
 const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || connectorCallKept(tool, toolArgs(input))
 const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
-const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, database?: HeldDatabase): Promise<boolean> => {
+type RefusedAs = { banned: true; database?: HeldDatabase } | { database: HeldDatabase }
+const keepRefused = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, how: RefusedAs): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
   const call = heldCall(tool, input, raw)
   try {
-    await keepForWake($, { label: what, call, banned: true, ...(database ? { database } : {}) })
+    await keepForWake($, { label: what, call, ...how }, input.agentId)
     return true
   } catch (err) {
     const kept = heldNow?.some(h => h.call === call) ?? false
@@ -6285,13 +6320,14 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   if (asleep) {
     const what = await overnightWhy($, tool, input)
     if (what) {
-      const kept = await keepBanned($, tool, input, raw, what, await heldDatabase($, tool, input, input.agentId, j.expanded))
+      const marked = await heldDatabase($, tool, input, input.agentId, j.expanded)
+      const kept = await keepRefused($, tool, input, raw, what, { banned: true, ...(marked ? { database: marked } : {}) })
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept && heldMarked(heldCall(tool, input, raw)) ? 'asked' : kept) }
     }
     const database = await nightDatabaseRefusal($, tool, input, input.agentId, j.expanded)
     if (database) {
-      const kept = !database.retry && (await keepBanned($, tool, input, raw, database.what, heldMark(database)))
+      const kept = !database.retry && (await keepRefused($, tool, input, raw, database.what, { database: markOf(database) }))
       await $.modkit.blocked({ toolUseId, ...databaseCard(database) })
       return { deny: databaseDeny(database, kept) }
     }
@@ -7107,7 +7143,7 @@ export const register: Register = on => {
     // An overnight proposal being filed (#1389), claimed for this session first: where it is
     // recorded filed once gh made it. The words are a cheap first look; the reader decides.
     let filing: { dir: string } | null = null
-    const go = async (cleanups: readonly ScopeModesCleanup[] = []) => {
+    const go = async (cleanups: readonly ScopeModesCleanup[] = [], letThroughAsleep = false) => {
       // The morning picker this mod built (#4561), told to the letter by what its own state keeps:
       // its rows are read from it, and never by the numbers in a label.
       let ownMorning: KeptMorning | undefined
@@ -7132,6 +7168,7 @@ export const register: Register = on => {
       // A stash a pop takes back is gone once it runs, so what it holds is read first (#1123).
       const stashed = raw ? await stashedFiles($, raw) : []
       const working = mayBeOwnWork(raw) ? await workFrom($, input.agentId) : null
+      const stood = letThroughAsleep ? await heldStanding($, heldCall(tool, input, raw), input.agentId) : undefined
       let r: Awaited<ReturnType<typeof next>>
       callOpened(confirming, toolUseId, tool)
       try {
@@ -7171,6 +7208,7 @@ export const register: Register = on => {
       if (working && !r.deny) await noteOwnWork($, raw, working)
       // A call refused here or beneath never ran, so it wrote nothing (#1108).
       if (mayWrite && !r.deny) await noteWritten($, tool, input, raw, stashed)
+      if (stood !== undefined && ranToItsEnd(tool, input, r)) await noLongerHeld($, stood, raw)
       // The same call as one the check gave no verdict on tonight (#3158), watched for its result
       // once nothing here or beneath turned it away; a refusal by the check still to come forgets it.
       if (refusedCalls.size && toolUseId && !r.deny) {
@@ -7205,7 +7243,7 @@ export const register: Register = on => {
         await noteFirstMet($, sleeping.record, closed)
         const database = await heldDatabase($, tool, input, input.agentId)
         try {
-          await keepForWake($, { label: closed.what, call: heldCall(tool, input, ''), why: closed.why,...(database ? { database } : {}) })
+          await keepForWake($, { label: closed.what, call: heldCall(tool, input, ''), why: closed.why, ...(database ? { database } : {}) }, input.agentId)
         } catch (err) {
           $.ui.log(`scope-modes: a ${connectorDeploy(tool) ? 'function deploy' : 'database change'} held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
         }
@@ -7235,7 +7273,7 @@ export const register: Register = on => {
         if (!over.otherForm) {
           const database = await heldDatabase($, tool, input, input.agentId, expanded)
           try {
-            await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) })
+            await keepForWake($, { label: over.what, call: raw, why: over.why, ...(database ? { database } : {}) }, input.agentId)
           } catch (err) {
             $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
           }
@@ -7284,7 +7322,7 @@ export const register: Register = on => {
         // (L42). The list is changed in memory before it is written, so a failed write keeps it for
         // this session's morning, losing it only to a reload (lessons review).
         try {
-          await keepForWake($, { label, call: `${tool} ${JSON.stringify(args)}` })
+          await keepForWake($, { label, call: `${tool} ${JSON.stringify(args)}` }, input.agentId)
         } catch (err) {
           $.ui.log(`scope-modes: a delivery held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
         }
@@ -7339,7 +7377,7 @@ export const register: Register = on => {
       if (stopped) {
         if (!stopped.again) {
           try {
-            await keepForWake($, { label: stopped.what, call: raw, why: stopped.why })
+            await keepForWake($, { label: stopped.what, call: raw, why: stopped.why }, input.agentId)
           } catch (err) {
             $.ui.log(`scope-modes: a workflow start or rerun held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
           }
@@ -7347,7 +7385,6 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${stopped.what}: ${stopped.why}.`, safeWay: stopped.again ? 'Claude sends the same command again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: stopped.deny }
       }
-      await noLongerHeld($, raw, 'a workflow start or rerun')
     }
     // Asked last, once nothing else refuses the call, so the night's record holds only merges that
     // were let through (#4920). A stop that throws refuses, as every check here does.
@@ -7363,7 +7400,7 @@ export const register: Register = on => {
         // merge is expected to go through tonight.
         if (!held.again) {
           try {
-            await keepForWake($, { label: held.what, call: raw, why: held.why })
+            await keepForWake($, { label: held.what, call: raw, why: held.why }, input.agentId)
           } catch (err) {
             $.ui.log(`scope-modes: a merge held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
           }
@@ -7371,9 +7408,8 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: held.deny }
       }
-      await noLongerHeld($, raw, 'a merge')
     }
-    return go(verdict?.cleanups ?? [])
+    return go(verdict?.cleanups ?? [], asleep)
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
     // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers

@@ -517,6 +517,13 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
+  erroredBeneath?: string
+  throwsBeneath?: string
+  backgroundedBeneath?: string
+  movedBeneath?: string
+  interruptedBeneath?: string
+  unreadBeneath?: string
+  whileRunning?: (said: string) => void | Promise<void>
   /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
   monitorNoTask?: string[]
   duringCall?: (e: { tool: string; tool_use_id?: string }) => Promise<void>
@@ -1198,7 +1205,7 @@ export const world = (on: On, o: Opts = {}) => {
     }
     return { value: undefined }
   })
-  on('tool.call', ($, e) => {
+  on('tool.call', async ($, e) => {
     // $.ui.ask raises the AskUserQuestion dialog as a tool call; Dan answers it here.
     if (e.tool === 'AskUserQuestion') {
       const first = (e as unknown as { questions: { question: string; options?: unknown[] }[] }).questions[0]
@@ -1245,7 +1252,16 @@ export const world = (on: On, o: Opts = {}) => {
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
-    w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    const said = String(command ?? (e as { file_path?: string }).file_path ?? e.tool)
+    await o.whileRunning?.(said)
+    if (o.throwsBeneath && said.includes(o.throwsBeneath)) throw new Error('the tool threw')
+    w.reached.push(said)
+    if (o.erroredBeneath && said.includes(o.erroredBeneath)) return { isError: true, result: 'Exit code 1', text: 'Exit code 1' } as never
+    if ((e as { run_in_background?: unknown }).run_in_background === true) return { result: { stdout: '', stderr: '', interrupted: false }, text: 'Command running in background with ID: bash_1' } as never
+    if (o.backgroundedBeneath && said.includes(o.backgroundedBeneath)) return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bash_2' }, text: 'ran' } as never
+    if (o.movedBeneath && said.includes(o.movedBeneath)) return { result: { stdout: '', stderr: '', interrupted: false }, text: 'Command was moved to the background (ID: bash_3) after running for 120s' } as never
+    if (o.interruptedBeneath && said.includes(o.interruptedBeneath)) return { result: { stdout: '', stderr: '', interrupted: true }, text: 'ran' } as never
+    if (o.unreadBeneath && said.includes(o.unreadBeneath)) return { result: 'ran', text: 'ran' } as never
     // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
     // can list it in a stop's background_tasks under that id.
     if (e.tool === 'Monitor') {
@@ -1258,8 +1274,8 @@ export const world = (on: On, o: Opts = {}) => {
     if (started && !o.switchFails) o.branch = started[1]
     if (/\bpr create\b/.test(command ?? '') && o.created) return { result: { stdout: o.created, stderr: '' }, text: o.created } as never
     if (/\bissue create\b/.test(command ?? '') && o.issueCreated) return { result: { stdout: o.issueCreated, stderr: '' }, text: o.issueCreated } as never
-    if (o.duringCall) return o.duringCall(e as never).then(() => ({ result: 'ran', text: 'ran' })) as never
-    return { result: 'ran', text: 'ran' } as never
+    const ran = e.tool === 'Bash' ? { result: { stdout: 'ran', stderr: '', interrupted: false }, text: 'ran' } : { result: 'ran', text: 'ran' }
+    return (o.duringCall ? o.duringCall(e as never).then(() => ran) : ran) as never
   })
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)

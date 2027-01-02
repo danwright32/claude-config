@@ -127,6 +127,7 @@ const GH_READS: Record<string, Set<string>> = {
   secret: new Set(['list']),
   variable: new Set(['list', 'get']),
 }
+export const ghOnlyReads = (gh: ModKitGh): boolean => !gh.unreadable && (GH_READS[gh.sub]?.has(gh.act) ?? false)
 const ghRefusal = (gh: ModKitGh | undefined): string | undefined => {
   // Read by mod-kit's one reading of gh's arguments (#834, #961), asked once per command, so the
   // subcommand and action are found past gh's global flags (`gh -R o/x pr merge 5`), which a

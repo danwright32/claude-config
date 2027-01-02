@@ -3858,6 +3858,14 @@ question for every pull request under `changelog/visible`: must or can agents ac
   one that carries more of its record would close nothing. The refusal does not print the
   override, since its remedy is one line and always open.
 
+What sessions are told to do is in one file, `skills/milestone/ANNOUNCING.md` (#6206): the question,
+the two answers with an example of each, when in the work to ask, and how to tell whether a
+repository announces. The global rules and the feature interview, `/plan-lite`, `/plan-council`,
+`/milestone`, `/next-issue` and the dev update each point at it from the step where the question
+belongs. Where people use an app whose repository names no channel, a yes is one line to Dan saying
+nobody will be told. `tests/test-must-always-be-true.sh` fails when one of them stops pointing at it,
+and puts both examples to the merge gate's own judge.
+
 What this does not see: a merge made on GitHub's own page or from a teammate's machine, a pull
 request the dependency bot opened (which leaves the gate before its record is read unless it
 carries the announce label), and whether a stated reason is right.
@@ -4101,7 +4109,9 @@ is settled there too.
 Dan, 2026-11-25: "also, it should ask me before applying the label. It can be part of the new
 feature discovery". Whether a feature is announced to agents is his decision, asked once at feature
 discovery, carried by the feature's milestone, and held to at the merge that finishes it. It applies
-only where this Mac's dev update registry names an announcements channel for the repository.
+only where this Mac's dev update registry names an announcements channel for the repository; where
+it names none, the interview says so to Dan in one line when the feature changes what the people
+who use the app must or can do (#6206).
 
 - **Feature discovery asks.** Agenda item 7 of `skills/feature-discovery/SKILL.md` puts one picker
   of one question: `Will "<feature name>" be announced to agents when it ships? The test: agents
@@ -20114,7 +20124,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
   rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
   rendered to on 2026-12-24. The rule that each machine caller gets its own credential (#4753)
-  took it to 42,910, and the builder's from 92,600 to 92,840. It carries
+  took it to 42,910, and the builder's from 92,600 to 92,840. The rule on asking whether agents
+  should be told (#6206) took the builder's to 93,220. The reader's prompt carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends
@@ -26663,7 +26674,8 @@ or `execute_sql` through the connector, a `drop table` among them), and a call r
 that also holds a database change (`git push --force && supabase db push`). A call that names no
 database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
 asked about for this. A missing dry run and a reader that fails or times out are each marked as
-could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+could not be told, and as never judged by the reader (`unjudged` on the mark). So is a call
+whose command cannot be read at all, as when a session's mods are
 out of step, but only where its text could name a database client (`namesClient` in
 `hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
 lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
@@ -26678,10 +26690,26 @@ given that way whatever the session recommends. A row kept before the mark exist
 The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
 the session would recommend, where an unmarked one says only if it needs you. One function
 (`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
-read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
-mark gives the row its mark, and its own label and reason too where it brings a reason or the
-stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
-replaced by one that could not be told.
+read that failed. A newer hold with no mark keeps the stored label, reason and mark, and adds its
+ban where it is an action you ban. One that carries a mark gives the row its own label and reason
+where it brings a reason or the stored row had none, except that one bringing no reason keeps the
+stored label where the stored mark is the heavier. Of two marks the heavier stays, and the newer
+of two alike: deleting data, then a mark that cannot be read, then a change the reader judged,
+then one it never judged.
+A held row comes off the list only once its own call has run to its end (#6133): sent from the
+folder and branch it was held on, as one command alone, in the foreground, its result saying it
+was not interrupted, and with the same words not held again while it ran. So the row stays for
+the morning where another guard refused the call, it failed, it went to the background or to a
+program that returns at once (`tmux`, `open`), it ran in a pipe or a chain or on another branch,
+any word of it could name a folder (`-C`, `--workdir`, a path leading out), or it was still
+running when sleep mode ended. Two kinds never come off this way: an action you ban while you
+sleep, and a database change the reader judged, since the same words can push other migrations
+later. The morning drops a row whose pull request GitHub shows merged only where the call's
+other commands leave nothing undone (`cd`, a print, `git pull`, a read of that pull request or
+of runs). A call the reader could not tell is the exception: its pull request or its worktree
+settles it unless it holds a database change, a deploy, a workflow start or a rerun. No deploy,
+database change, workflow start or rerun is ever checked, so the session is told to read the
+target first. The detail is in `docs/mods-design.md`.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:
