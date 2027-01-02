@@ -197,11 +197,12 @@ plain_lines() { cat "$LOG" "$LOG.1" 2>/dev/null | grep -c '	plain-gate.sh	'; }
 hang_wait '[ "$(plain_lines)" -ge 20 ]'
 if [ "$(grep -c '	old.sh	' "$LOG.1" 2>/dev/null)" = 9000 ]; then pass; else fail "twenty recorders ending together lost the moved aside record: $(grep -c '	old.sh	' "$LOG.1" 2>/dev/null) of 9000 old lines left"; fi
 
-echo "hook-time: the report names each hook past a third of its limit (#5688)"
+echo "hook-time: the report names each hook past a third of the limit it is judged by (#5688)"
 printf '%s\n' "2026-01-01T00:00:00-0500	slow-gate.sh	4200	10	99.1" "2026-01-01T00:00:00-0500	quick-gate.sh	90	10	99.1" >> "$LOG"
 report="$(/usr/bin/perl "$T/conf/hooks/lib/hook-time.pl" report "$T/conf")"
-if printf '%s\n' "$report" | grep -q '^slow-gate.sh	1	4200	4200	10	yes$'; then pass; else fail "the report does not name slow-gate.sh as near its limit: $report"; fi
-if printf '%s\n' "$report" | grep -q '^quick-gate.sh	.*	yes$'; then fail "the report names quick-gate.sh as near its limit"; else pass; fi
+if printf '%s\n' "$report" | grep -q '^slow-gate.sh	1	4200	4200	10	yes$'; then pass; else fail "the report does not name slow-gate.sh as slow: $report"; fi
+if [ "${report%%$'\n'*}" = "hook	runs	median_ms	max_ms	limit_s	slow" ]; then pass; else fail "the report's heading does not call the mark slow: ${report%%$'\n'*}"; fi
+if printf '%s\n' "$report" | grep -q '^quick-gate.sh	.*	yes$'; then fail "the report names quick-gate.sh as slow"; else pass; fi
 
 S="$T/slow"
 SLOW="$S/state/hook-times-slow.tsv"
@@ -238,7 +239,7 @@ fill_rows() {
 }
 fill_row_bytes=$(fill_rows 1 | wc -c | tr -d ' ')
 
-echo "hook-time: a run past a third of its limit is kept in the record of slow runs too, and one short of it is not (#6163)"
+echo "hook-time: a run past a third of the limit it is judged by is kept in the record of slow runs too, and one short of it is not (#6163)"
 fresh_state
 aged_run seven.sh 240
 if [ "$(rows "$SLOW")" = 1 ] && cmp -s "$SLOW" "$ALL"; then pass; else fail "a run of 2.4 s of a 7 s limit left [$(cat "$SLOW" 2>/dev/null)] in the slow record and [$(cat "$ALL" 2>/dev/null)] in the ordinary one, not the same row in both"; fi
@@ -346,12 +347,31 @@ if [ "$(has_line "e.sh	2	90	4000	10	yes")" = 1 ]; then pass; else fail "a newer 
 if [ "$(has_line "f.sh	2	100	9000	10	")" = 1 ]; then pass; else fail "a run with no readable limit was judged by the limit of the hook's other run: $report"; fi
 if says "2 runs in the first table had no limit that could be read, of e.sh, f.sh. " && ! says "shown as ?"; then pass; else fail "the note on runs with no readable limit does not name their hooks, or says the table shows a ? it does not: $report"; fi
 
-echo "hook-time: a third of the limit is one rule for the recorder and the report (#6163)"
+echo "hook-time: a third of the limit a run is judged by is one rule for the recorder and the report (#6163)"
 printf '%s\n' "2026-12-31T04:24:00-0500	at-third.sh	3000	9	1.0" "2026-12-31T04:24:00-0500	past-third.sh	3001	9	1.0" > "$ALL"
 report="$(slow_report)"
-if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-third.sh	1	3001	3001	9	yes")" = 1 ]; then pass; else fail "3000 ms of 9 s should not be near the limit and 3001 ms should: $report"; fi
+if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-third.sh	1	3001	3001	9	yes")" = 1 ]; then pass; else fail "3000 ms of 9 s should not be marked slow and 3001 ms should: $report"; fi
 shares="$(grep -cE '/ *3([^0-9]|$)|SLOW_SHARE *=' "$HERE/lib/hook-time.pl")"
 if [ "$shares" = 1 ]; then pass; else fail "a third of the limit is written $shares times in hook-time.pl, not once"; fi
+
+echo "hook-time: a limit over 10 s and up to 60 s is judged as 10 s, so a longer limit never hides a run that was slow before it (#5138)"
+for limit in 10 11 15 30 60; do
+  printf '%s\n' "2026-12-31T04:24:00-0500	at-bar.sh	3333	$limit	1.0" "2026-12-31T04:24:00-0500	past-bar.sh	3334	$limit	1.0" > "$ALL"
+  report="$(slow_report)"
+  if [ "$(has_line "at-bar.sh	1	3333	3333	$limit	")" = 1 ] && [ "$(has_line "past-bar.sh	1	3334	3334	$limit	yes")" = 1 ]; then pass; else fail "with a limit of $limit s, 3333 ms should not be slow and 3334 ms should: $report"; fi
+done
+printf '%s\n' "2026-12-31T04:24:00-0500	long-at.sh	60000	180	1.0" "2026-12-31T04:24:00-0500	long-past.sh	60001	180	1.0" "2026-12-31T04:24:00-0500	just-over.sh	20000	61	1.0" > "$ALL"
+report="$(slow_report)"
+if [ "$(has_line "long-at.sh	1	60000	60000	180	")" = 1 ] && [ "$(has_line "long-past.sh	1	60001	60001	180	yes")" = 1 ] && [ "$(has_line "just-over.sh	1	20000	20000	61	")" = 1 ]; then pass; else fail "a limit over 60 s should still be judged by a third of itself: $report"; fi
+fresh_state
+sed 's/"timeout": 7/"timeout": 30/' "$S/settings.json" > "$S/settings.thirty" && mv "$S/settings.json" "$S/settings.seven" && mv "$S/settings.thirty" "$S/settings.json"
+aged_run seven.sh 400
+aged_run seven.sh 200
+if [ "$(rows "$ALL")" = 2 ] && [ "$(cut -f 4 "$ALL" | sort -u)" = 30 ] && [ "$(rows "$SLOW")" = 1 ] && [ "$(cat "$SLOW")" = "$(head -1 "$ALL")" ]; then pass; else fail "of runs of 4 s and 2 s under a limit of 30 s, the first alone should be in the slow record: [$(cat "$SLOW" 2>/dev/null)] of [$(cat "$ALL" 2>/dev/null)]"; fi
+printf '%s\n' "2026-12-31T04:24:00-0500	a.sh	15000	30	1.0" "2026-12-31T04:25:00-0500	a.sh	29800	30	1.0" > "$SLOW"
+report="$(slow_report)"
+if [ "$(has_line "2026-12-31	a.sh	2	1	29800	30")" = 1 ]; then pass; else fail "only a run that reached its own limit of 30 s should count as at its limit: $report"; fi
+mv "$S/settings.seven" "$S/settings.json"
 
 echo "hook-time: an empty slow record and one that cannot be read are two different lines (#6163)"
 none_said="The slow record holds no run"

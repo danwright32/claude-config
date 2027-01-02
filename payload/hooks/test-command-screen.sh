@@ -69,13 +69,6 @@ if wall_within 5; then pass=$((pass + 1)); else
   fail=$((fail + 1)); echo "FAIL: the 300 KB command $WALL_SAID to screen"; fi
 may "the same command with a commit at its end is a yes" yes "$big"$'\ngit commit -m x' "$PR" "$COMMIT"
 
-# cs_cut takes the command from a parsed payload, everything before the first unit separator, as
-# ${parsed%%$'\x1f'*} did (review of #3690). That expression is quadratic on bash 3.2 (15 s of
-# processor time for a 306 KB command in require-issue-fields.sh on 2026-11-27, past the hook's
-# limit), so the cut
-# is made from the end, or by read when the folder holds the byte too. Either way it must give the
-# old expression's text byte for byte: a byte lost or added is a command the screen reads
-# differently from the gate.
 # cut_same <description> <parsed> [<the command, where the row built it: the old expression is itself quadratic>]
 cut_same() {
   local want="${3-${2%%$'\x1f'*}}" rc=0

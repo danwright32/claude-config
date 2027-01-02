@@ -446,7 +446,10 @@ and settles its own surfaces in rounds of its own before it is built.
      It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
      than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
      since a catch cut in its turn would leave the retry standing.
-     None of these four catches has been cut in a live session: each is read in the test engine,
+     Scope modes' `classic.Elicitation` hook (#5968) has its catch (`confirmationCut`), though the
+     check below does not ask for one: in a session that is one of the night's workers it declines
+     the connected service's confirmation, and for any other session it answers nothing.
+     None of these five catches has been cut in a live session: each is read in the test engine,
      or by asking the catch on its registration directly.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
@@ -2387,6 +2390,11 @@ the ban list knowing that an action it does not name is approved.
   list, which are denied with the reason. The settings hooks and every mod's `tool.call` refusal
   run before this step, and a decision beneath is never overridden. Awake, a record that cannot be
   read, or a session that is not a worker: the prompt waits for Dan as always.
+- `classic.Elicitation` (#5968): while the record reads asleep and this session is one of its
+  `workers`, a connected service's own confirmation is declined and never accepted. A `confirmation`
+  note names the service, the connector calls open to it and the session, and never what the service
+  asked, and the call that asked is told to leave it for the morning. Awake, a record that cannot be
+  read, or a session that is not a worker: the confirmation waits for Dan as always.
 - `classic.PermissionDenied`: while asleep, a `failed` line naming the classifier's reason goes in
   `notes/<generation>.jsonl`, and `retry` is taken off whatever beneath answered. Since #3158 the
   line also carries the reason as given, `noVerdict` when the check gave none, the call's
@@ -2488,6 +2496,32 @@ the ban list knowing that an action it does not name is approved.
      Dan allowed live database changes in the same answer. The one exception is `supabase db reset`
      with `--linked` or `--db-url`, which empties a live database. Rerunning a check
      (`check-suites/N/rerequest`) is not a write to what green checks rest on.
+  Beside the four, `hooks/nightbans.ts` refuses what makes or wakes a paid database, since it can
+  add to the bill (#6074): the Supabase connector's `create_branch`, `create_project` and
+  `restore_project`, on any server whose name holds supabase (`connectorBan`), and their typed
+  twins `supabase projects create`, `supabase branches create`, `supabase branches unpause` and
+  `supabase bootstrap`, which makes a project (`serviceBan`). A flag may or may not take the word
+  after it, and the command line itself skips the value of a flag it does not know when it looks
+  for the subcommand, so `supabase projects --region us-east-1 create` runs as the create. So
+  `readEitherWay` reads the command both ways at each flag (`--workdir` alone always takes its
+  value, a flag joined by `=` takes none) and refuses where any reading opens with one of the
+  four. It keeps a reading only by the words it has matched, so forty flags cost no more than
+  one. The same reading finds `supabase db reset` behind a flag such as `--last 2`. It lives in
+  `hooks/nobuild.ts`, one copy, and that file's `supabaseDeploys` and `supabaseDatabaseChange`
+  read with it too, by day and by night, so `supabase functions --jobs 2 deploy hello` is a
+  deploy and `supabase db --jobs 2 push` a database change; `supabaseReadings`, which took a
+  value only for the flags in `SUPABASE_VALUED`, is gone, and that list now decides only which
+  `--dry-run` or `--help` is a flag's value. The delete and
+  pause verbs need none of it, being looked for among the first five words and not by place. Only
+  a request for help lets a typed one through, and only where no flag sits right before it, since
+  `--db-password --help` sets a password: `--local` and `--dry-run` mean nothing to them.
+  Those are every subcommand that makes or wakes one in Supabase's command line 2.75.0, read on
+  2027-01-01, and in its published reference that day. `supabase backups restore` rewinds a
+  database and adds nothing to the bill, so it is not among them (#6218). A function deploy
+  through that connector
+  (`deploy_edge_function`) is no ban: `connectorListRefusal` in `hooks/register.ts` holds it to
+  phase 7's lists as the typed `supabase functions deploy` is, by the repository of the folder it
+  was sent from, and refuses it where that repository cannot be told.
   Green checks stay a condition of every merge, so a merge through the GitHub API is refused
   (`gh pr merge` and the merge helper are the routes the checks gate reads), and so are writes to
   branch protection, rulesets, commit statuses and check runs. A merge whose repository cannot be
@@ -3206,10 +3240,10 @@ for one) is still asked once at bedtime and closed if unanswered.
 
 - Every route that can reach Dan is derived, never listed (L96): `tests/test-sleep-silence.sh`
   enumerates the settings hooks on turn end and waiting events, every mod's notifier, sound and
-  question, every classic Stop, Notification or PermissionRequest hook a mod registers, and
-  claude-sync's `notify`, and fails on one that neither reads the sleep predicate nor sits on its
-  exempt list with a reason (L129). A text match proves only that the predicate is named, so every
-  shell route is also run asleep and awake in the same fixture (L159).
+  question, every classic Stop, Notification, PermissionRequest or Elicitation hook a mod
+  registers, and claude-sync's `notify`, and fails on one that neither reads the sleep predicate
+  nor sits on its exempt list with a reason (L129). A text match proves only that the predicate is
+  named, so every shell route is also run asleep and awake in the same fixture (L159).
 - A route that consulted the predicate cannot vanish unnoticed (#3411): the suite also keeps a
   recorded list of the routes that consult it, `CONSULTING`, held both ways against the derivation.
   A route found consulting but not listed fails, and so does a listed one no longer found or no
@@ -3403,10 +3437,12 @@ filing itself and says which it left (#5715).
   "Only what I ticked" and "None of them", which settles it (#5794; `settleQuestion` in
   `mod-kit/morningpicker.ts`, which the bigger is better guard's batch asks from too). It names what each
   3.n row of the picker records ticked and unticked. None is told as the one option of the question that is
-  no row's, never by its first words. The dialog puts
-  a label holding a comma in double quotes. That is the only case seen in real answers (8 of 1,985 recorded
-  over 25 days to 2026-12-26); how it writes a double quote inside a label has not been seen, so the shared
-  reader takes that one escaped with a backslash, doubled or left as it is (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
+  no row's, never by its first words. A label holding
+  a comma comes back in double quotes or bare, and the shared reader takes both, in any place. In 466 tick
+  box answers over 30 days to 2027-01-01 the terminal's dialog quoted the 29 labels with a comma and a space
+  and left the one with `,...` bare, and a second route quoted none of its 13. An answer that reads as two
+  different sets of rows records nothing (#6043). A double quote inside a label is taken escaped with a
+  backslash, doubled or as it is (#5720). One he closed records nothing and is not asked again in the same breath: it comes back
   with his next message, as any picker still waiting at a turn end does. The tool called with nothing
   hands back the picker still to ask. A merge row says which control it changes and
   whether it also needs the work MacBook count. A 3.n row shows its two noted choices word for word:

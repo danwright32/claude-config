@@ -158,6 +158,42 @@ run --root "$WORK/unsure" --hook "$WORK/open-hook.sh"
 exits "#5333 a hook that passes what the judge cannot read is not a disagreement the replay can call" 0 "$rc" "$out"
 check "#5333 and the count of crude refusals says so" "refused 0 of those" "$out"
 
+S="$WORK/starts/-Users-someone-Apps-epsilon"
+mkdir -p "$S"
+python3 - "$S/sess5.jsonl" <<'PY'
+import datetime, json, sys
+recent = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+starts = [
+    "claude -p zebrawood",
+    "/opt/homebrew/bin/claude -p zebrawood",
+    "env FOO=1 claude -p zebrawood",
+    "FOO=1 claude -p zebrawood",
+    "nohup claude -p zebrawood &",
+    "script -q /dev/null claude -p zebrawood",
+    "tmux new-session -d -s t 'claude'",
+    "bash -c 'claude -p zebrawood'",
+    "cd /x && claude -p zebrawood",
+    '"claude" -p zebrawood',
+    "X=$(claude -p zebrawood)",
+]
+safe = ["CLAUDE_DETACHED_RUN=1 claude -p zebrawood", "claude --version"]
+never_handed = ["ls ~/.claude/hooks", "claude-sync pull", "cat /x/claude-config/notes.txt", "ls .claude/worktrees"]
+with open(sys.argv[1], "w") as f:
+    for n, command in enumerate(starts + safe + never_handed):
+        f.write(json.dumps({"type": "assistant", "timestamp": recent, "cwd": "/", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "s%d" % n, "name": "Bash", "input": {"command": command}}]}}) + "\n")
+PY
+out="$(env -u CLAUDE_DETACHED_RUN python3 "$TOOL" --root "$WORK/starts" --sample 1 2>&1)"; rc=$?
+exits "#6159 a replay holding starts of a session ends well" 0 "$rc" "$out"
+check "#6159 every spelling of a start the rule refuses reaches the judge" "hidden-session: 11 (main session 11, agents 0" "$out"
+check "#6159 and the hook refuses each one too" "the hook refused 11 of those 11" "$out"
+check "#6159 a path that only holds the word is never handed to the judge" "holding a word a rule is about: 13 " "$out"
+check "#6159 the starts that say they are a test, or only tell, pass the hook" "the hook passed 2 of the 2 commands sampled" "$out"
+out="$(CLAUDE_DETACHED_RUN=1 python3 "$TOOL" --root "$WORK/starts" --sample 1 2>&1)"; rc=$?
+exits "#6159 a replay run from a session that carries the mark ends well" 0 "$rc" "$out"
+check "#6159 and counts what a session without the mark would be refused" "hidden-session: 11 (main session 11, agents 0" "$out"
+check "#6159 with the hook agreeing" "the hook refused 11 of those 11" "$out"
+
 # Nothing to replay is not a clean result (L98).
 mkdir -p "$WORK/empty"
 run --root "$WORK/empty"

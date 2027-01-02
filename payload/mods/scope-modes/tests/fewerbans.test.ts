@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { overnightRefusal, type BranchPlace, type Look } from '../hooks/overnight.ts'
+import { overnightDeny, overnightRefusal, type BranchPlace, type Look } from '../hooks/overnight.ts'
 import { dirsOf, judgeNight, nightRepos, readRepoLists, type Place } from '../hooks/mergedeploy.ts'
-import { connectorBan, expandCommands } from '../hooks/nightbans.ts'
+import { connectorBan, connectorDeploy, expandCommands } from '../hooks/nightbans.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { readCommands } from './read.ts'
 import { MAYBE_ADDRESSES, NEVER_ADDRESSES, READ_DOCUMENT, SURE_ADDRESSES } from './graphql-address-cases.ts'
@@ -1657,5 +1657,157 @@ describe('forms the night rules did not read, each judged as what it is (#5481, 
       ['echo -D feature | xargs git branch', FED('branch')],
       ['echo feature | xargs git branch -f', FED('branch')],
     ])
+  })
+})
+
+describe("the Supabase connector's calls that spend or deploy overnight (#6074)", () => {
+  const SUPABASE = ['mcp__claude_ai_Supabase__', 'mcp__plugin_supabase_supabase__', 'mcp__supabase__']
+  const bill = (t: string) => `use ${t}, which makes or wakes a database that can add to the bill`
+  test('making a database branch, making a project and waking a paused project are refused on every Supabase server, in words that name the bill', async () => {
+    for (const server of SUPABASE)
+      for (const own of ['create_branch', 'create_project', 'restore_project']) expect({ t: server + own, r: await tool(server + own, { name: 'x' }) }).toEqual({ t: server + own, r: bill(server + own) })
+  })
+  test('the refusal the session reads says it can add to the bill and waits for the morning', () => {
+    expect(overnightDeny(bill('mcp__claude_ai_Supabase__create_project'))).toBe(
+      'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use mcp__claude_ai_Supabase__create_project, which makes or wakes a database that can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
+    )
+  })
+  test('a tool of the same name on another service is left alone, as is every Supabase tool that only reads', async () => {
+    for (const t of [
+      'mcp__github__create_branch',
+      'mcp__claude_ai_GitHub__create_branch',
+      'mcp__claude_ai_Linear__create_branch',
+      'mcp__linear__create_project',
+      'mcp__claude_ai_Linear__create_project',
+      'mcp__sentry__create_project',
+      'mcp__claude_ai_Supabase__list_branches',
+      'mcp__claude_ai_Supabase__list_projects',
+      'mcp__claude_ai_Supabase__get_project',
+      'mcp__claude_ai_Supabase__get_cost',
+      'mcp__claude_ai_Supabase__confirm_cost',
+      'mcp__claude_ai_Supabase__list_edge_functions',
+      'mcp__claude_ai_Supabase__get_edge_function',
+      'mcp__claude_ai_Supabase__generate_typescript_types',
+    ])
+      expect({ t, r: await tool(t, { name: 'x' }) }).toEqual({ t, r: undefined })
+  })
+  const TYPED_ADDS_TO_BILL = ['projects create', 'branches create', 'branches unpause', 'bootstrap']
+  const typedBill = (sub: string) => `make or wake a database with supabase ${sub}, which can add to the bill`
+  test('the typed commands that make or wake a paid database are refused as the connector calls are: typed plainly, through npx, and with a flag and its value in front', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [`supabase ${sub} x`, typedBill(sub)],
+        [`npx supabase ${sub} x`, typedBill(sub)],
+        [`npx -y supabase@latest ${sub} x`, typedBill(sub)],
+        [`supabase --workdir x ${sub} x`, typedBill(sub)],
+        [`supabase --workdir=x ${sub} x`, typedBill(sub)],
+        [`supabase --profile other ${sub} x`, typedBill(sub)],
+        [`supabase --dns-resolver https ${sub} x`, typedBill(sub)],
+        [`supabase -o json ${sub} x`, typedBill(sub)],
+        [`supabase --experimental ${sub} x --region us-east-1`, typedBill(sub)],
+        [`cd app && supabase ${sub} x`, typedBill(sub)],
+      ])
+  })
+  test('no flag but a request for help lets one through: --local and --dry-run mean nothing to these commands, and a word after a bare -- is no flag', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL) {
+      await refused([
+        [`supabase ${sub} x --local`, typedBill(sub)],
+        [`supabase ${sub} x --dry-run`, typedBill(sub)],
+        [`supabase ${sub} x -- --help`, typedBill(sub)],
+        [`supabase ${sub} x -- -h`, typedBill(sub)],
+      ])
+      await passes([`supabase ${sub} --help`, `supabase ${sub} x -h`, `supabase --workdir x ${sub} --help`, `npx supabase ${sub} --help`])
+    }
+  })
+  const MANY_FLAGS = Array.from({ length: 40 }, (_, i) => `--f${i} v${i}`).join(' ')
+  const flagBetween = (sub: string, flag: string) => `supabase ${sub.includes(' ') ? sub.replace(' ', ` ${flag} `) : `${flag} ${sub}`} x`
+  test('a flag the reader does not know hides no paid command, whether its value sits between the words or before them, is joined by = or is absent, and however many there are', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [flagBetween(sub, '--region us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '-r us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '--region=us-east-1'), typedBill(sub)],
+        [flagBetween(sub, '--persistent'), typedBill(sub)],
+        [flagBetween(sub, '--size small --region us-east-1'), typedBill(sub)],
+        [flagBetween(sub, MANY_FLAGS), typedBill(sub)],
+        [`supabase --org-id abc ${sub} x`, typedBill(sub)],
+        [`supabase -q abc ${sub} x`, typedBill(sub)],
+        [`supabase --org-id=abc ${sub} x`, typedBill(sub)],
+        [`supabase --yes --org-id abc ${sub} x`, typedBill(sub)],
+        [`supabase --org-id abc --experimental ${sub} x`, typedBill(sub)],
+        [`supabase ${MANY_FLAGS} ${sub} x`, typedBill(sub)],
+        [`npx supabase --org-id abc ${flagBetween(sub, '--region us-east-1').slice('supabase '.length)}`, typedBill(sub)],
+      ])
+  })
+  test('a read of projects or branches with a flag the reader does not know in front or between is left alone, as is a command that only carries one of the words', async () => {
+    await passes([
+      'supabase projects --output json list',
+      'supabase projects --region us-east-1 list',
+      'supabase --org-id abc projects list',
+      'supabase -q abc branches list',
+      'supabase branches --experimental list',
+      'supabase branches --region us-east-1 get x',
+      `supabase ${MANY_FLAGS} projects list`,
+      `supabase branches ${MANY_FLAGS} get x`,
+      'supabase --org-id abc migration new bootstrap',
+      'supabase functions --region us-east-1 new create',
+      'supabase --workdir bootstrap projects --region us-east-1 list',
+      'supabase projects --region us-east-1 create --help',
+    ])
+  })
+  test('emptying a live database with supabase db reset is hidden by no flag the reader does not know either, and a delete or a pause is found wherever its verb sits', async () => {
+    const empties = 'delete with supabase db reset, which empties the live database'
+    await refused([
+      ['supabase db --last 2 reset --linked', empties],
+      ['supabase --last 2 db reset --linked', empties],
+      ['supabase db --no-seed --last 2 reset --linked', empties],
+      [`supabase ${MANY_FLAGS} db ${MANY_FLAGS} reset --linked`, empties],
+      ['supabase db --last 2 reset --db-url postgresql://u:p@db.example.com:5432/app', empties],
+      ['supabase projects --region us-east-1 delete abc', /^delete with supabase projects/],
+      ['supabase --org-id abc branches --region us-east-1 delete x', /^delete with supabase/],
+      ['supabase branches --region us-east-1 pause x', /^pause with supabase branches/],
+    ])
+    await passes(['supabase db --last 2 reset', 'supabase db --last 2 reset --linked=false', 'supabase db --last 2 reset --linked --help'])
+  })
+  test('a help word right after a flag may be that flag\'s value and no request for help, so it lets no paid command through', async () => {
+    for (const sub of TYPED_ADDS_TO_BILL)
+      await refused([
+        [`supabase ${sub} x --db-password --help`, typedBill(sub)],
+        [`supabase ${sub} x --region -h`, typedBill(sub)],
+        [`supabase ${sub} --org-id --help x --region us-east-1`, typedBill(sub)],
+        [`supabase ${sub} x -p --help`, typedBill(sub)],
+      ])
+    await passes(['supabase projects create x --region us-east-1 --help', 'supabase projects create --region=us-east-1 --help', 'supabase branches create x -h', 'supabase bootstrap --help'])
+  })
+  test('the refusal of a typed one reads as the connector one does: it can add to the bill and waits for the morning', () => {
+    expect(overnightDeny(typedBill('projects create'))).toBe(
+      'Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with supabase projects create, which can add to the bill. Do not look for another way to do it; it waits for the morning. Carry on with work that does not need it, or skip this issue.',
+    )
+  })
+  test('a typed command that only reads projects or branches is left alone, as is one that only carries one of the words', async () => {
+    await passes([
+      'supabase projects list',
+      'supabase branches list',
+      'supabase branches get x',
+      'supabase projects api-keys --project-ref abc',
+      'supabase projects --help',
+      'supabase branches --help',
+      'supabase --workdir bootstrap projects list',
+      'supabase migration new bootstrap',
+      'supabase functions new create',
+      'supabase help projects create',
+      'echo "1 major (typed supabase projects create etc)"',
+      'git commit -m "refuse supabase branches create at night"',
+    ])
+  })
+  test("a function deploy is named for the night's lists on every Supabase server, and is no ban of its own", async () => {
+    for (const server of SUPABASE) {
+      expect({ server, what: connectorDeploy(`${server}deploy_edge_function`) }).toEqual({ server, what: 'deploy an edge function with deploy_edge_function' })
+      expect({ server, r: await tool(`${server}deploy_edge_function`, { name: 'hello', files: [] }) }).toEqual({ server, r: undefined })
+    }
+  })
+  test('no other tool is named a deploy: a read of functions, a deploy on another service, a command tool', () => {
+    for (const t of ['mcp__claude_ai_Supabase__list_edge_functions', 'mcp__claude_ai_Supabase__get_edge_function', 'mcp__claude_ai_Supabase__apply_migration', 'mcp__netlify__deploy_edge_function', 'mcp__claude_ai_Vercel__deploy_to_vercel', 'Bash', 'deploy_edge_function'])
+      expect({ t, what: connectorDeploy(t) }).toEqual({ t, what: undefined })
   })
 })

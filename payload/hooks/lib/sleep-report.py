@@ -184,7 +184,7 @@ ENDED = ("woke", "limit")
 TERMINAL = ("done", "parked", "failed")
 KNOWN = ("start", "claim", "released", "done", "parked", "failed", "question", "issue", "lesson", "finding",
          "heartbeat", "wait", "usage", "stopped", "save", "outward", "unmeasured", "checked", "progress", "redone",
-         "filed") + ENDED
+         "filed", "confirmation") + ENDED
 # How long an issue may be worked in a night before the overnight driver parks it: driver.ts
 # LIMITS.stuckMs, which test-sleep-report.sh reads beside this so the two cannot drift apart (#3276).
 STUCK_HOURS = 2
@@ -1071,6 +1071,27 @@ def save_said(n):
     return "%s, to %s" % (rule, files)
 
 
+CONFIRMATION_NAME_MAX = 80
+
+
+def confirmation_said(n, held):
+    def name(v):
+        return " ".join(v.split())[:CONFIRMATION_NAME_MAX] if isinstance(v, str) else ""
+
+    service = name(n.get("service"))
+    tools = [t for t in (name(t) for t in (n["tools"] if isinstance(n.get("tools"), list) else [])) if t]
+    at = et_time(n["at"]) if num(n.get("at")) else "an unknown time"
+    during = ", while %s %s being worked" % (issues_named(held), "was" if len(held) == 1 else "were") if held else ""
+    who = "(session %s%s)" % (short(n.get("by")), during)
+    asked = "%s asked for its own confirmation" % (service or "A connected service")
+    if len(tools) == 1:
+        return "%s of %s at %s, and sleep mode declined it. Nothing ran %s." % (asked, tools[0], at, who)
+    if tools:
+        return "%s at %s while %d calls to it were open (%s), and sleep mode declined it. Which call it was for is not known, and that one did not run %s." % (
+            asked, at, len(tools), and_list(tools), who)
+    return "%s at %s, and sleep mode declined it. No open call to it was found, so the call it was for is not known, and nothing ran %s." % (asked, at, who)
+
+
 def build(record, notes, bad, final, now, github, session=None, all_notes=None, needs=None, morning=None, deploys=None):
     every = notes if all_notes is None else all_notes
     since = record["since"]
@@ -1188,6 +1209,8 @@ def build(record, notes, bad, final, now, github, session=None, all_notes=None, 
     for n in notes:
         if n["kind"] == "save":
             session_looks("Save waiting for you: %s (%s at %s)." % (save_said(n), short(n.get("by")), et_time(n["at"]) if num(n.get("at")) else "an unknown time"), n.get("by"))
+        if n["kind"] == "confirmation":
+            session_looks(confirmation_said(n, held_at(every, n.get("by"), n["at"]) if num(n.get("at")) else []), n.get("by"))
     if bad:
         looks("%d line%s of the notes could not be read." % (bad, "" if bad == 1 else "s"))
     morning_row, morning_line = morning_said(morning)

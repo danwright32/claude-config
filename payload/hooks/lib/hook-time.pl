@@ -7,6 +7,8 @@ use Fcntl qw(:flock);
 my $CAP = 262144;
 my $SLOW_CAP = 16777216;
 my $SLOW_SHARE = 3;
+my $JUDGED_AS_SHORT_TO = 60;
+my $SHORT_JUDGED_AS = 10;
 my $AT_LIMIT_MARGIN_MS = 250;
 my $DEFAULT_LIMIT = 600;
 my $LINUX_TICKS = 100;
@@ -132,7 +134,9 @@ sub record {
 
 sub is_slow {
   my ($ms, $limit) = @_;
-  return $limit =~ /^\d+$/ && $ms > $limit * 1000 / $SLOW_SHARE;
+  return '' unless $limit =~ /^\d+$/;
+  my $judged = $limit > $SHORT_JUDGED_AS && $limit <= $JUDGED_AS_SHORT_TO ? $SHORT_JUDGED_AS : $limit;
+  return $ms > $judged * 1000 / $SLOW_SHARE;
 }
 
 sub append_row {
@@ -183,7 +187,7 @@ sub read_record {
 sub report_slow {
   my ($home, $expected, $no_limit) = @_;
   my $called = 'slow record';
-  print "\nSlow runs: every run past a third of its hook's limit, kept longer than the runs above and counted apart from them.\n";
+  print "\nSlow runs: every run past a third of its hook's limit, a limit of 10 to 60 seconds judged as 10, kept longer than the runs above and counted apart from them.\n";
   my (%day, $from, $to);
   my $faults = 0;
   for my $file ("$home/state/hook-times-slow.tsv.1", "$home/state/hook-times-slow.tsv") {
@@ -232,7 +236,7 @@ sub report {
       $slow{$line} = 1 if is_slow($ms, $limit);
     });
   }
-  print "hook\truns\tmedian_ms\tmax_ms\tlimit_s\tnear_limit\n";
+  print "hook\truns\tmedian_ms\tmax_ms\tlimit_s\tslow\n";
   my @rows;
   for my $name (keys %ms) {
     my @s = sort { $a <=> $b } @{ $ms{$name} };

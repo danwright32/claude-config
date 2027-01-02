@@ -17,6 +17,7 @@ rule	never stash, and never pop a stash this session did not push	git-stash	-
 rule	Always write `DISABLE_TELEMETRY=1` on the command itself	web-guidance-telemetry	-
 rule	Never a bare `open`	open-app-named	-
 rule	WITH the front window flag	bbedit-front-window	-
+rule	A Claude session started for a test says so or keeps the real settings out	hidden-session	-
 hook	never sent or scheduled	hooks/slack-drafts-only-gate.sh	-
 hook	saved as a draft the moment it is shown	mods/is-it-live	-
 hook	Ask Dan only what needs him	mods/picker-manners	-
@@ -43,7 +44,7 @@ prose	Escalate planning by feature size	-	it is about when to suggest a planning
 prose	Track big features as milestones	-	its NOT describes a feature that did not start from a plan, which is no rule a command can break
 prose	Keep the issue loop moving	-	it is about what a session does once its work is merged, which no command's words show
 prose	Scope a readiness check to each feature	-	it is about when a readiness check is run, not about any command
-prose	Never credit Claude as the author of anything	-	CI fails a pull request whose commits credit Claude (tools/ci-commit-credit.sh), after the commit is made; a refusal of the commit command itself would be a seventh rule of the table and is not built
+prose	Never credit Claude as the author of anything	-	CI fails a pull request whose commits credit Claude (tools/ci-commit-credit.sh), after the commit is made; a refusal of the commit command itself would be a further rule of the table and is not built
 prose	never delete or switch a branch this session did not create	-	whose branch it is, this session's or another's, does not show in the words of a checkout or a branch delete
 prose	judge git and gh by the state they leave, never by what they print	-	it is about how a command's output is read, not about what is run
 prose	@projects.local.txt	-	its never is a fact about the sync, which does not carry that file, and hooks/check-project-list.sh refuses a project written back into the list

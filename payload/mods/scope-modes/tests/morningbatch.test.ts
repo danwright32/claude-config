@@ -73,6 +73,8 @@ test('a tick is read for its own row, None leaves every row, and a picker unansw
   expect(read('Not yet')).toEqual({ open: 'typed', words: 'Not yet' })
   expect(read(['None of these: hold each one', '3.1 Merge #4501 (Recommended)'])).toEqual({ open: 'mixed', ticked: ['3.1'] })
   expect(read()).toEqual({ open: 'unanswered' })
+  const comma = first([{ ...held(1), says: 'Run the merge helper, then the count' }, held(2)])
+  expect(tickedIn(comma, { [comma.questions[0].question]: '4.1 Run the merge helper, then the count, 4.2 Run the merge helper for pull request 4602' })).toEqual({ ticked: ['4.1', '4.2'], left: [] })
 })
 
 test('a parked row whose tick would only pick it up now, while what it waits on has not happened, is left out and named, and only a parked row not yet put to Dan can be (#5123)', () => {

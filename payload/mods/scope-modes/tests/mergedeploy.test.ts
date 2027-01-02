@@ -926,6 +926,44 @@ describe('what a command does, by effect', () => {
     for (const c of ['supabase --profile x db push --dry-run', 'supabase --profile x db push --help', 'supabase --profile x db diff', 'supabase --profile db status']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
     for (const c of ['supabase --profile x functions deploy f', 'supabase --profile x secrets set A=b', 'supabase --profile x db reset', 'supabase -p functions deploy f']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
   })
+  const MANY_FLAGS = Array.from({ length: 40 }, (_, i) => `--f${i} v${i}`).join(' ')
+  test('a flag the reader does not know hides no deploy and no database change, whether its value sits between the words or in front of them, is joined by = or is absent (#6074)', () => {
+    for (const flag of ['--jobs 2', '-j 2', '--import-map x', '--jobs=2', '--no-verify-jwt', MANY_FLAGS]) {
+      for (const c of [`supabase functions ${flag} deploy hello`, `supabase ${flag} functions deploy hello`, `supabase secrets ${flag} set A=b`, `supabase ${flag} secrets set A=b`, `supabase db ${flag} reset`, `supabase ${flag} db reset`, `npx supabase functions ${flag} deploy hello`])
+        expect({ c, k: kinds(c) }).toEqual({ c, k: ['deploy'] })
+      for (const c of [`supabase db ${flag} push`, `supabase ${flag} db push`, `supabase migration ${flag} up`, `supabase ${flag} migration up`, `supabase migrations ${flag} up`, `supabase ${flag} migrations up`, `npx supabase db ${flag} push --linked`])
+        expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+    }
+    expect(acts('supabase migrations --jobs 2 up')).toEqual([{ kind: 'database', what: 'apply database changes with supabase migration up' }])
+    expect(acts('supabase --jobs 2 db -j 2 push')).toEqual([{ kind: 'database', what: 'apply database changes with supabase db push' }])
+    expect(kinds(`supabase ${MANY_FLAGS} functions ${MANY_FLAGS} deploy hello`)).toEqual(['deploy'])
+  })
+  test('with such a flag a dry run and a request for help are still neither, and a push whose dry run word follows a bare -- is still a push (#6074)', () => {
+    for (const c of ['supabase db --jobs 2 push --dry-run', 'supabase --jobs 2 db push --dry-run=true', 'supabase db --jobs 2 push --help', 'supabase migration --jobs 2 up -h', 'supabase -j 2 migrations up --help']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
+    for (const c of ['supabase db --jobs 2 push -- --dry-run', 'supabase db --jobs 2 push --dry-run=false', 'supabase migration --jobs 2 up --dry-run']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })
+  })
+  test('a read with a flag the reader does not know in front or between is neither, and so is a command that only carries one of the words (#6074)', () => {
+    for (const c of [
+      'supabase functions --jobs 2 list',
+      'supabase --jobs 2 functions list',
+      'supabase secrets --jobs 2 list',
+      'supabase -j 2 secrets list',
+      'supabase migration --jobs 2 list',
+      'supabase --import-map x migration list',
+      'supabase db --jobs 2 diff',
+      'supabase --jobs 2 db diff',
+      `supabase ${MANY_FLAGS} functions ${MANY_FLAGS} list`,
+      `supabase ${MANY_FLAGS} db ${MANY_FLAGS} diff`,
+      'supabase functions new deploy',
+      'supabase functions --jobs 2 new deploy',
+      'supabase migration new up',
+      'supabase migration new push',
+      'supabase secrets list set',
+      'supabase --workdir db status',
+      'supabase --workdir functions status',
+    ])
+      expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
+  })
   test('a push or migration up asked only for its help is no database change, and one whose help word follows a bare -- still is (#5964)', () => {
     for (const c of ['supabase db push --help', 'supabase db push -h', 'supabase migration up --help', 'npx supabase db push --help', 'supabase --help db push', 'supabase db push --linked -h -- x']) expect({ c, k: kinds(c) }).toEqual({ c, k: [] })
     for (const c of ['supabase db push -- --help', 'supabase db push -- -h', 'supabase migration up -- --help', 'supabase db push --helpful']) expect({ c, k: kinds(c) }).toEqual({ c, k: ['database'] })

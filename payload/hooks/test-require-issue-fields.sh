@@ -1304,7 +1304,7 @@ if [ -s "$SHIM3690/log" ] && [[ "$sw_out" != *'"deny"'* ]]; then pass=$((pass + 
 
 # The hook's own cost on a large command (review of #3690). The command was cut from the parsed
 # payload with ${parsed%%$'\x1f'*}, which is quadratic on bash 3.2 (macOS /bin/bash): on 2026-11-27, 15 s of
-# processor time for a 306 KB command, past this hook's 15 s limit, where main's copy, which made no
+# processor time for a 306 KB command, where main's copy, which made no
 # such cut, took 0.5 s. So the hook, under /bin/bash, on a 300 KB command naming neither issue nor pr,
 # must cost no more than three times what main's copy spends on it, its python3 half reading the
 # payload, measured in the same run (0.4 s here; the quadratic cut was over thirty times that).

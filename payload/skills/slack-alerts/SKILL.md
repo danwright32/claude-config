@@ -22,7 +22,7 @@ webhook and an HTTP 503 are, and they have never seen your code.
 | Slot | What goes in it |
 |---|---|
 | 1. First line | One bold sentence that says what happened and names the thing, with its numbers. On an urgent message a mention comes first, on the same line: `<!here>`, or the one person the project's CLAUDE.md names instead. |
-| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). |
+| 2. One sentence | The one fact that neither the first line nor the error block carries: a cause, or a next step that is specific. Empty on most alerts. Slots 1 and 2 together come to 200 characters at most, and a list line counts with them when it holds a sentence: it ends one with a full stop, a question mark or an exclamation mark, or runs 8 or more words with no comma or colon (counting only words with a lowercase letter, and a link as one). A line that is only a name the caller listed does not count ("Check it" below). |
 | 3. List | The affected things, one per line, up to 5 lines, then `and N more`. |
 | 4. Error block | What the other system answered, as it sent it, in one code block of up to 500 characters cut on a word boundary. |
 | 5. Link | The last line: a link straight to the failed thing, labeled with a verb and the thing it opens (`View run`, `Open sync page`). When the reader opens each listed thing's own page to fix it, each listed thing that has one links it on its list line instead (one link or several), or more closing lines do, each labeled with who and when (`Open Maya Ortiz's booking at 4:05 PM ET, Oct 19`). |
@@ -148,6 +148,30 @@ the bot that posts, which already tells the reader which app is speaking. Exit 0
 tell whether the first line is true, whether the link opens the failed thing, or whether the
 problem is urgent: read the rendered message once for those.
 
+**A long name on a list line.** Where a list shows names the code was handed (a step, a task, a
+file), a name of 8 or more words reads as a sentence and counts toward the 200 characters. So list
+the names, and the checker leaves out a list line that is only one of them, however long it is:
+
+    python3 ~/.claude/skills/slack-alerts/check_alert.py --kind alert --names names.json message.txt
+
+`names.json` is a JSON list, such as `["Reconcile each signature with its row and mark it"]`. Write
+it with the language's JSON writer, from the same values the message was built from. A Python test
+passes the list itself: `check_alert.check(text, "alert", names=[step.name for step in steps])`.
+Never put a name on the command line: somebody typed it, and a shell could run it.
+
+- Give each name as typed or as the message shows it: `&`, `<` and `>` match either way. A name the
+  code cuts short is listed cut short.
+- A line that holds the name and anything else, a label in front (`Step: ` and the name) included,
+  is judged like any other list line, so it counts whole when it reads as a sentence. A link, bold or
+  italics around the name does not change that the line is only the name.
+- A listed name that stands nowhere in the message is an error (exit 2, or `NamesError` in Python),
+  so a misspelled one is never passed over. For a message sent as text and blocks, judge each with
+  `--beside` (`beside=` in Python) naming the other, where a name may stand instead.
+- The first line and the sentence under it count as before, whatever names they hold, and every
+  other rule still reads the name.
+- Never list words the code wrote. The checker cannot tell them from a name, and a sentence listed
+  as one would go uncounted.
+
 ## The wording is yours to choose
 
 Dan, 2026-12-29 (claude-config#5957): "I thought we updated it so that if there's a
@@ -193,8 +217,8 @@ wording, and a builder that hands the drawing the payload the code sends. For su
 - **Run the checker first.** A message that fails `check_alert.py` is fixed before it is drawn, and
   the round tool refuses to draw one that does (claude-config#5091). Each tab says its `kind`, its
   `urgent` on an alert and on a reminder, and its `alert` key where the spec names the project's
-  record; the tool runs the checker on each tab's `message` and, where one fails, writes nothing and
-  names the tab and each rule it breaks. Fix the message in the code and build the round from what
+  record, and lists in `names` the names its list lines show; the tool runs the checker on each tab's
+  `message` and, where one fails, writes nothing and names the tab and each rule it breaks. Fix the message in the code and build the round from what
   the code then sends. A failing message is never offered to Dan to be drawn as it is. The tool
   judges the text and, where the message has them, the words of its blocks and attachments as Slack
   shows them, so a passing text beside failing blocks is refused; a message sent as blocks with no
@@ -287,7 +311,10 @@ Such a repository keeps two files:
 
   `key` names the message (a letter or digit first, then letters, digits, dot, colon, dash and
   underscore, 64 characters at most, each key once). `kind` and `urgent` are what the checker is
-  told. `payload` is exactly what Slack receives. `"waiting": true` marks a message that failed the
+  told. `payload` is exactly what Slack receives. `names`, left out where there are none, is the
+  list of names its list lines show, such as
+  `"names": ["Reconcile each signature with its row and mark it"]`, written by the print command
+  from the values it built the message from ("A long name on a list line" above). `"waiting": true` marks a message that failed the
   standard before the repository declared its messages and has not been reworded yet. The print
   command never writes that mark: it lives in the committed file only. So each time the file is
   written again from the print command, put the mark back on every message the last commit marks
@@ -295,7 +322,7 @@ Such a repository keeps two files:
 
 When a commit changes a listed file, the declaration, the printed file or a file that names a
 posting method, the guard prints again, compares the result with the printed file of the last
-commit, and runs `check_alert.py` on each message whose payload, kind or urgency differs: on its
+commit, and runs `check_alert.py` on each message whose payload, kind, urgency or names differ: on its
 text and on the words of its blocks and attachments, as Slack shows them. A message sent as blocks
 or attachments with no text is judged on those words. A message that did not change is never
 judged, waiting or not. A commit is judged on the working tree as it stands before its command
@@ -326,8 +353,8 @@ held:
 | `waiting-still-fails` | a waiting message changed and still fails, recorded with the conversion issue | bring a message you change up to the standard in the same change |
 | `waiting-mark-kept` | a waiting message changed and now passes, and still carries the mark | take `"waiting"` off it |
 | `waiting-mark-added` | a message carries the mark and the last commit's printed file did not hold it as waiting, with its words changed or not and whatever the checker says of it. The commit that first adds the printed file records nothing for a marked message | take the mark off and reword the message |
-| `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `part-unread` (its blocks or attachments hold a part the reading does not know, such as a table block, an attachment's `actions`, or a `plain_text` object holding markup, or are not the shape Slack takes, such as `blocks` or `attachments` that is not a list, or a block that is not an object, whatever words the rest holds), `blocks-no-words` (its text or attachments hold words and its blocks, which Slack shows in place of the text, hold none), `no-words` (no text, and no words in its blocks or attachments), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list; take `"mrkdwn": false` out; send `blocks` and `attachments` as lists of objects, and the part as a section, header, context, actions or rich text block, with markup as `mrkdwn`; put the words in the blocks or drop the blocks; or send words |
-| `words-changed-no-listed-file` | a message is new or its words differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
+| `cannot-be-judged` | a message that changed gives the checker nothing it can judge, recorded with why: `kind` (its kind is none of alert, recovery, reminder, digest, request), `mrkdwn-off` (its payload sets `"mrkdwn": false`), `part-unread` (its blocks or attachments hold a part the reading does not know, such as a table block, an attachment's `actions`, or a `plain_text` object holding markup, or are not the shape Slack takes, such as `blocks` or `attachments` that is not a list, or a block that is not an object, whatever words the rest holds), `blocks-no-words` (its text or attachments hold words and its blocks, which Slack shows in place of the text, hold none), `no-words` (no text, and no words in its blocks or attachments), `names-refused` (it lists a name it does not show, or one that is only marks such as asterisks), `other` (the reading refused it for a reason this list does not name; none is known today) | give it a kind from the list; take `"mrkdwn": false` out; send `blocks` and `attachments` as lists of objects, and the part as a section, header, context, actions or rich text block, with markup as `mrkdwn`; put the words in the blocks or drop the blocks; send words; or list each name as the message shows it |
+| `words-changed-no-listed-file` | a message is new or its words or names differ from the last commit's printed file, and no changed file is listed in `files`. Never the commit that first adds the printed file, and never a mark added with the words unchanged | add the file that words them to `files` |
 | `print-failed`, `print-timed-out`, `print-unreadable` | the print command ended with an error, ran past its 60 seconds, or printed something that is not the format above or more than 8 MB (it is stopped as it passes that) | fix the print command |
 | `sender-added-no-declaration` | a repository with no declaration gained a file that names a posting method (one git sees as moved is not a new one) | add the two files above |
 | `declaration-unreadable` | the commit changes the declaration and it cannot be read | fix the declaration |

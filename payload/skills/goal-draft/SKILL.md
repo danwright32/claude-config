@@ -48,7 +48,9 @@ Two checks can stop a step overnight, and words in a goal reach only one of them
 
 Sleep mode itself refuses the four things Dan bans while he sleeps (a message to a person, a force
 push or deleting unmerged work, changing a password or a key, deleting or switching off something
-in an outside service), a deploy command where the repository only merges, and a database change
+in an outside service), making or waking a paid database (a Supabase project or branch, by a typed
+command or through the Supabase connector, claude-config#6074), a deploy where the repository only
+merges (a function deploy through the Supabase connector included), and a database change
 that deletes data or that cannot be told to delete nothing (claude-config#5964). No words in a goal
 lift any of those: such a step waits for the morning, so plan around it and approve nothing for it.
 A database change that deletes nothing needs nothing from sleep mode: it lets `supabase db push`

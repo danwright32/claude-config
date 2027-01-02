@@ -250,7 +250,7 @@ for _fs_bin in shasum cut openssl python3 git; do
   } > "$FORKSHIM/$_fs_bin"
   chmod +x "$FORKSHIM/$_fs_bin"
 done
-: > "$FORKLOG"
+: > "$FORKLOG"; mkdir -p "$CLAUDE_ISSUE_SPOOL_DIR"
 PATH="$FORKSHIM:$PATH" FORKSHIM_LOG="$FORKLOG" \
   bash "$SPOOL_LIB" note "$REPO" "a finding whose cost is being counted" tester "$PARENT_TRANSCRIPT" >/dev/null 2>&1
 fork_total="$(grep -c . "$FORKLOG" 2>/dev/null || true)"

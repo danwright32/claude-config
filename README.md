@@ -9700,14 +9700,15 @@ Three gates close the three parts of that, all reading commands through one libr
   `.pth` file in a project's virtual environment first on PATH, which `-I` alone still ran.
   git's two reads of a folder (its config list, and where its repository is) run side by side, each
   in a process group of its own, under one stop: the limit `settings.hooks.json` gives this hook,
-  less 3 seconds kept back for the refusal, counted from the hook's start. A read still running at
+  less 10 seconds kept back for the refusal (`KEPT_BACK`, a setting, not measured), so 50 of its
+  60, counted from the hook's start. A read still running at
   that stop is killed by its group and the call is refused in the gate's own words (it "ran out of
   time", and "Send the same call again, unchanged"), where before Claude Code cut the hook off at
   its limit and refused with nothing said. Where the time was gone before git could be asked, the
   refusal says that and not that git was reading. A SIGTERM, SIGINT or SIGHUP that reaches the
   python3 while git reads stops each group first. Not covered: SIGKILL leaves git running, and a
   signal sent to the gate's bash alone does not reach the python3, which stops git at the gate's
-  own stop (11.9 s later when run on 2026-12-31, the limit at 15). Each read's own 5 second cut is
+  own stop (11.9 s later when run on 2026-12-31, the limit then at 15 with 3 kept back). Each read's own 5 second cut is
   gone: a read has until the stop to answer, and one that never does is refused there, where it
   used to be cut after 5 seconds and the call judged without it. No other answer changed for a
   Bash call or a file edit, the only calls the settings send this gate. Replayed on 2026-12-31
@@ -11466,6 +11467,17 @@ for and fails if one exits anything but 0, since such a gate would now block eve
 `handback-claims-gate.sh` went from a 30 to a 90 second timeout with it: it read a 309 MB agent
 transcript in 2.4 seconds at a load average of 7 on 2026-10-29, which leaves too little room at the
 load averages of 145 measured the day before, now that running out of time refuses the hand back.
+
+**The least time a blocking hook gets is 30 seconds (#5138).** Between 2026-12-18 and 2026-12-31
+Claude Code's own limit refused 280 of 106,824 Bash calls on the personal MacBook, in bursts of 5 to
+15 minutes across many hooks at once, hooks that do no work among them: the Mac was not giving them
+a turn. Of the 179 since 2026-12-28, 176 were at hooks with 10 or 15 seconds, while the seven that
+already had 30 and started on the same calls had none. So every hook that can refuse a command or a file write now has 30
+seconds or more, and `no-verify-gate.sh`, which does the most work on an ordinary agent call, has 60.
+Each still refuses when its time runs out; what a hook that truly hangs costs is a longer wait for
+that refusal. The same suite finds these hooks from the settings, whichever they are, and fails when
+one has less than 30 seconds or lets a call through when it is stopped. The blocking hooks on other
+tools (an agent start, a skill, a browser or a connector call) keep the limits they had.
 
 `linux-sections-before-push.sh` had no bound of its own on its Linux run, so with the field one
 slow section would have refused every push of that change. It now stops the run at a budget of 240
@@ -14078,8 +14090,8 @@ around the gate, was not reproduced by these and is replaced by them. Following 
 median of 10 at load average about 21): `npm run digest` in repo-digest 0.069 s against 0.063 s
 before; a plain push still takes the quick exit, whose code this did not change. Suite: `test-slack-drafts-only-gate.sh`.
 
-The gate stops itself after 11 seconds (`BUDGET_SECONDS`), inside the 15 its registration declares,
-and refuses saying it ran out of time and which file it was about to read or whose commands it was
+The gate stops itself after 11 seconds (`BUDGET_SECONDS`), inside the 30 its registration declares
+(15 until #5138, which left the gate's own stop where it was), and refuses saying it ran out of time and which file it was about to read or whose commands it was
 judging (#2432). Before, a call it could
 not finish was killed at the timeout, and Claude Code's `[command hook 42]: timed out; blocking
 because onFailure is "block"` said nothing of why, so it read the same as a send. That was every try
@@ -14783,17 +14795,18 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   run. Where it prints, it runs the repository's print
   command behind `hooks/slack-print-fence.sh`, compares what that prints with the
   `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
-  message whose payload, kind or urgency changed. It judges through the reading the round tool
-  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
+  message whose payload, kind, urgency or names changed. It judges through the reading the round
+  tool uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
   message sent as blocks or attachments with no text is judged on those words. One that gives the
   checker nothing it can judge is recorded as `cannot-be-judged`, which would have been held, with
   why: a kind it does not know, `"mrkdwn": false`, blocks or attachments that hold a part the
   reading does not know or are not the shape Slack takes (`part-unread`, whatever words the rest
-  holds), blocks that hold no words beside a text that does (`blocks-no-words`), or no words at
-  all (`no-words`). A message that did not change is never judged.
-  `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
-  the last commit's printed file, never for the commit that first adds that file or for a mark
-  added with the words unchanged. A message marked `"waiting"` in the printed file failed
+  holds), blocks that hold no words beside a text that does (`blocks-no-words`), no words at
+  all (`no-words`), or a listed name the message does not show or that is only marks
+  (`names-refused`, #5940). A message that did not change is never judged.
+  `words-changed-no-listed-file` is recorded only where a message is new or its words or names
+  differ from the last commit's printed file, never for the commit that first adds that file or
+  for a mark added with the words unchanged. A message marked `"waiting"` in the printed file failed
   before the repository declared its messages: one that changes and still fails is recorded with
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds
@@ -15157,15 +15170,18 @@ State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced
 and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
 `lock`. It is per Mac because each Mac re-tests against its own sessions.
 
-## Six hard rules are refused before a command breaks them
+## Seven hard rules are refused before a command breaks them
 
 The global rules hold sentences that say never or always about a command by name, and each held
 only while a session remembered it. Over the 441,558 Bash calls of 30 days on the work MacBook (to
 2026-12-18), rg's `-r` was written as grep's recursive flag six times, by the main session and by
-agents, with the rule line loaded each time. The other five rules below were not broken once in
+agents, with the rule line loaded each time. The next five rules below were not broken once in
 that month, and each does its harm quietly when it is: an account switch changes the account for
 every session on the Mac, and a stash pop can take another session's work (claude-config#5333). So
-a gate refuses them before they run.
+a gate refuses them before they run. The seventh, `hidden-session`, was added on 2027-01-01 and
+holds no line of the global rules: it is the gate's half of
+[a session started for a test settling nobody's held notes](#a-session-started-for-a-test-settles-nobody-elses-held-notes)
+(claude-config#6159).
 
 - **The gate**, `hooks/check-command-rules.sh`, on every Bash call, with its judge
   `hooks/command_rules_gate.py` on the shared reader `hooks/lib/shell-words.py`. Each rule is a row
@@ -15197,6 +15213,25 @@ a gate refuses them before they run.
     (`-R`) and an open in a text editor (`-e`, `-t`, `-f`) pass.
   - `bbedit-front-window`: BBEdit's `bbedit_tool` helper without `--front-window`. With `-F` the
     refusal says the helper does not accept it.
+  - `hidden-session`: a command that starts a Claude session (`claude`, `claude -p`, `claude
+    --resume`, `claude --bg`, by its name or a path to it) with the real settings and no word that
+    it is a test. It passes with any one of four forms, each judged by its value and never by
+    being there. `CLAUDE_DETACHED_RUN=1` (any value that is written out and not empty) on the
+    command, handed to it by `env`, exported earlier in the call, or already set in the session
+    that types it, says it is a test. A `HOME` of its own keeps the real settings out: `HOME=`
+    with nothing, `$HOME`, `~`, a path that leads to the real home through a link or `..`, and a
+    folder whose `.claude` is a link to the real one are the real home and are refused.
+    `--setting-sources` passes when no source it names is `user` (`local`, `project,local`, an
+    empty value), and with the flag written twice both must. Hooks are off with `--bare`,
+    `--safe-mode`, or a `--settings` whose JSON, inline or in a file that is there, holds
+    `"disableAllHooks": true`; `false`, the string `"true"`, a file that cannot be read and a
+    value only the shell knows are refused. `claude --version`, `--help`, `command -v claude` and
+    the subcommands that start no session pass as they are (`mcp`, `plugin`, `update`, `doctor`,
+    `auth`, `agents` and the others `claude --help` of 2.1.358 lists, but for `respawn`, which
+    restarts one). A start handed to tmux (`tmux new-session 'claude'`, and `new-window`,
+    `split-window`, `respawn-pane`, `respawn-window`) is read the same way, and there only a form
+    written inside the command tmux runs, or with tmux's own `-e`, counts: tmux gives the new
+    session its server's settings, never those of the line that called it.
 
   A rule is asked of each command the call runs, as the reader gives it: past `cd`, a chain, a
   subshell, a substitution, assignments and runners (`rtk`, `env`, `sudo`, `xargs`), with quoting
@@ -15211,20 +15246,43 @@ a gate refuses them before they run.
   (`hooks/lib/word-position-scan.py`), so for `gh-account` and `git-stash` a text that names the
   program and the rule's words is refused, whatever stands in front of the program
   (`sudo -u dan gh auth login`, `timeout 5 git stash pop`), and a mention with it
-  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other four it refuses a
+  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other five it refuses a
   command whose text plainly runs one at the start of a command or of a quoted string, which
   takes a quoted mention for a command and does not see one behind a runner it does not know
-  (`timeout 5 rg -rl foo .` passes with the reader gone). Neither kind knows the folder a search
+  (`timeout 5 rg -rl foo .` passes with the reader gone). For `hidden-session` that reading takes
+  `claude` alone, with a flag other than `--version` or `--help`, or with a quoted prompt for a
+  start, so a prompt with no quotes passes there, and it takes any of the four forms by its being
+  in the text (a `HOME=`, a `--setting-sources`), since it cannot read a value. Neither kind knows the folder a search
   runs in or always passes a help flag, and neither sees a word that only a pair of
   braces makes (`git sta{sh,sh} pop` passes with the reader gone). All of this was measured on
   2026-12-18. In the month replayed the judge read every command handed to it, so the crude
   reading decided none.
 - **What it does not refuse.** A `-r` given a word that is no path and names nothing in the
   folder (`rg -n foo -r X`), which the words cannot tell from a real replacement: 4 of the
-  month's 15 uses of the flag. A script file that runs one of the six, since the gate reads the
+  month's 15 uses of the flag. A script file that runs one of the seven, since the gate reads the
   call's text and never a file it names. A program that runs one of them itself (a python
   `subprocess`, an `osascript`). The active account changed some other way than gh's own three
-  commands. And `open` on a file of a kind not listed above.
+  commands. And `open` on a file of a kind not listed above. Of a session's start it also does
+  not see: keys typed into a terminal that is already open (`tmux send-keys`, `screen`,
+  `expect`); a program named by a variable (`"$CLAUDE_BIN" -p`) or run as a package (`npx
+  @anthropic-ai/claude-code`); a `HOME` given as a variable or a command's output, which passes
+  as a home of its own whatever it holds; and the mark taken away again by `env -u` or `env -i`
+  in a session that carries it. A variable set on a line of its own with no `export` reaches the
+  session only where the name is already exported, so it is counted for `HOME`, which always is,
+  and for a name the call or the session exported before it, and for no other. An `export`, a
+  variable set alone or an `unset` made in a subshell or a substitution ends where that shell
+  ends: it counts for a start inside it and for none after it. One made in a pipeline or sent to
+  the background takes the name out of the count from there on, since shells differ on whether a
+  pipeline's last command runs in the shell itself. Where the reader gives no shells for a text
+  (one fed to a shell through a heredoc or a pipe, or one only its crude cut can read) every
+  name set or unset in it is taken out the same way, so a start after it is refused. Still not
+  seen: an `export` in braces that are piped or sent to the background, one a condition skips
+  (`false && export ...`), and a mark or a home undone inside `eval` or a sourced file, which
+  changes nothing outside it for this gate. Nothing reads what Dan types
+  in a terminal of his own. A command he types with `!` inside a session was not measured: the 14
+  days of records read on 2027-01-01 hold 3 such commands and no hook's answer to any. If Claude
+  Code puts it through this gate he sees the `BLOCKED:` lines above, the command does not run,
+  and he types it again with one of the four forms; if it does not, it runs unread.
 - **The ledger**, `hooks/lib/command-rules-ledger.tsv`, which says for every line of the global
   `CLAUDE.md` holding a never word (never, always, do not, don't, must not, NOT) beside a
   backticked name what holds it: a rule of this gate, another hook or mod, or a written reason
@@ -15232,7 +15290,8 @@ a gate refuses them before they run.
   row naming a file that is not there or a hook nothing registers, on a rule row the judge's
   table does not hold and a rule of the table no row names, and on a prose row with no reason. So
   a rule written tomorrow gets a check, or a reason, on the day it is written. On 2026-12-18 it
-  held 36 rows: 6 rules, 11 hooks and mods, 19 prose.
+  held 36 rows: 6 rules, 11 hooks and mods, 19 prose. The row of `hidden-session`, added on
+  2027-01-01, is a rule row with no line of the global rules behind it, which the suite allows.
 - **The replay**, `tools/command-rules-replay.py`, run by hand on either Mac. It reads the Bash
   calls in this Mac's session transcripts of the last 30 days (`--days`), each once by its id,
   hands every command whose text holds a word a rule is about to the judge, and prints tallies
@@ -15245,7 +15304,69 @@ a gate refuses them before they run.
   `rg-replace`, and the hook refused the same 6 and passed all 148 sampled. Five of the six are recorded mistakes (one `-rn`, four `-r .`) and the sixth
   is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
   folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
-  hook asks while the folder exists. The personal MacBook's transcripts were not measured.
+  hook asks while the folder exists. The personal MacBook's transcripts were not measured then.
+  On the personal MacBook on 2027-01-01, over 14 days and with `hidden-session` in the table:
+  9,609 transcripts, 113,572 Bash calls, 26,088 handed to the judge, 7 refused (3 by
+  `rg-replace`, 4 by `hidden-session`), and the hook refused the same 7 and passed all 48
+  sampled. The four are one probe written four ways that day, a `claude -p` with the real
+  settings that counts the tokens and tools a session starts with. Every other start in those
+  records carried one of the four forms or started no session (`claude plugin` 1,120 times,
+  `--version` 35, `--help` 9, `command -v claude` 3, and 2 `claude -p` with an empty
+  `--setting-sources`). The replay takes `claude` for a rule's word only where it stands as a
+  command's word, so a path under `~/.claude` hands nothing to the judge, and it judges as a
+  session without the mark wherever it is run.
+
+## A session started for a test settles nobody else's held notes
+
+A Claude session started by a command, to test a mod or to measure something, loads the real
+settings unless its starter says otherwise, so its turn ends run the real end of turn hooks on
+the real records. On 2026-12-31 at about 3:35 PM ET one such session ran the issue review: it
+marked five notes another session was holding as filed, wrote shortened copies in their place
+and marked four other sessions' records as seen. The full notes were still in the spool's
+`.filed.jsonl`, so nothing was lost (claude-config#6159). Three things now stop it, and none of
+them guesses: a session is a test only where its starter set the mark `CLAUDE_DETACHED_RUN`, or
+a suite's own run id (`CLAUDE_SUITE_RUN_ID`) is set. The folder it runs in, whether it is
+headless and whether another session started it decide nothing, so a real session working in a
+temporary folder, or a headless job with no mark, is reviewed like any other.
+
+- **The findings spool keeps its hands off.** One function of `hooks/lib/issue-spool.sh`,
+  `issue_spool_hands_off`, answers for every command that changes the spool. Under a suite it
+  refuses each write to the real spool (`note`, `append`, `mark-ended`), as it did, and now each
+  command that settles notes too: `clear`, `file-errors`, `file-muted`, the weekly stamp
+  `muted-sent`, and the review's two commands for seen marks, `keep-ledgers`, which copies them
+  beside the spool, and `sweep-stamps`, which removes spent ones. In a session that carries the
+  mark it refuses only those six, so a headless job's `note` is still kept. Seen marks are what
+  the incident was about, so a marked session writes none and removes none; the next review of a
+  session that is no test keeps and sweeps them. A refusal exits 3, says why and that every note
+  is still pending, and leaves the spool, the filed copies and the seen marks as they were. The
+  spool judged is the folder the command would really write to, with links followed: a suite
+  whose `CLAUDE_ISSUE_SPOOL_DIR` is a folder of its own is never refused, and one pointed at the
+  real spool through a link is. Where that folder is not there yet and python3 cannot follow its
+  links, the command is refused and says it could not tell. Two more things under a suite go by that same reading
+  (`issue_spool_root_is_real`), and take "could not tell" as the real spool: a read writes no
+  cache of its keys into the real spool, and `hooks/lib/spool-end-marker.sh` gives the session
+  end hooks no marker to place or take there.
+- **The end of turn review does not read a refusal as filed.** `hooks/feature-issue-review.sh`
+  restarts the week of the held back count only when `file-muted` did not exit 3, and after a
+  refused `file-errors` the next review shows the same failures again. A refused `keep-ledgers`
+  or `sweep-stamps` is repeated neither in the review nor in the file it names. It still stands down for
+  the mark, and in a marked session at a prompt (`CLAUDE_CODE_ENTRYPOINT=cli`) it says so once,
+  in a line the person sees: the reviews are off here, notes can be added and none filed, and a
+  session somebody is working in got the mark from whatever started it, so quit it and start
+  Claude from a new terminal window. The line is recorded as said beside the session's other
+  review state, and where that cannot be written it says it will repeat at every turn end. A
+  marked headless job is told nothing. On 2027-01-01, 13 of 13 hook processes sampled in running
+  sessions carried `CLAUDE_CODE_ENTRYPOINT=cli`; all 13 were a hook that runs before a tool, and
+  a turn end hook was not sampled.
+- **The start is refused without one of four forms**, by the rule `hidden-session` of
+  [the command rules gate](#seven-hard-rules-are-refused-before-a-command-breaks-them), which
+  lists the forms, what it reads through and what it cannot see.
+
+`hooks/test-issue-spool-hands-off.sh`, `hooks/test-hidden-session-gate.sh` and the `#6159` rows
+of `hooks/test-feature-issue-review.sh` hold these, each in a throwaway home whose spool counts
+as the real one. Not covered: the other hooks that stand down for the mark write records of
+their own and were not changed, and a session that settles notes with no mark set and no suite
+running is a real session as far as anything here can tell.
 
 ## A rerun of a deploy run that a newer deploy superseded is refused
 
@@ -15973,8 +16094,8 @@ which only reads, is not.
   load, at a load average of 33 to 37). Left alone, the largest: python3 still starts for every call
   the screen sends on (22 ms with its imports, 34 with `lib/db-write-calls.py`), because a second
   reading in bash that left before it would pass calls the hook asks about today wherever python3
-  fails or that library does not load. None of this accounts for a time out: the limit is 10 s, the
-  slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
+  fails or that library does not load. None of this accounts for a time out: the limit was 10 s (it
+  is 30 since #5138), the slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
   hook recorded on that Mac by 2026-12-05 were on calls that leave at the screen.
 
 What it refuses (`deny`), the one thing, since #3472: a Bash command holding a line the shared
@@ -16263,7 +16384,7 @@ cannot read could reach another database without him being asked.
   one is given to that word's regular expression. Measured in the library on the work MacBook on
   2026-12-30, under a load of about 65: 16 MB holding none of the words was judged in 0.7 s, and the
   slowest of ten made up 16 MB shapes in 1.5 s at its best of three readings and 2.0 s at its worst,
-  against the hook's limit of 10. Measured the same way on 2026-12-31, under a load of 26 to 30, three
+  against the hook's limit, 10 then and 30 since #5138. Measured the same way on 2026-12-31, under a load of 26 to 30, three
   readings each: 400 small files named on the line in 0.21 to 0.26 s and 2,000 in 1.05 to 1.13 s; a word
   of 24 lists in braces in 0.03 to 0.07 s, where 20 lists gave no answer in 40 s before; and a 1 MB file
   of one line of psql commands in 0.05 to 0.11 s, where it gave none in 40 s before. A word
@@ -16340,8 +16461,9 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses only the connector calls in its four bans, and
-  answers an enrolled session's own permission prompt yes for every other one (#4583).
+  alone would not hold at night: sleep mode refuses the connector calls in its four bans and
+  the Supabase connector's three that can add to the bill (#6074), and answers an enrolled
+  session's own permission prompt yes for any other call to these three servers (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
   names one of the three connectors anywhere but in a tool name it holds whole, since a whole name
@@ -17051,7 +17173,11 @@ killed or not. The file is moved to `hook-times.tsv.1` before a line would take 
 the two hold the last few thousand runs, which on a busy Mac is minutes.
 
 A run past a third of its limit is written a second time, to `hook-times-slow.tsv` beside it, so a
-slow spell can still be read a week later (#6163). That file is moved to `hook-times-slow.tsv.1`
+slow spell can still be read a week later (#6163). A limit over 10 seconds and up to 60 is judged as
+10, so such a run is slow past 3.3 seconds: #5138 gave the hooks that had 10 or 15 seconds 30 or 60,
+and a third of those would have hidden runs that were kept before. Over the 5,629 runs on record from
+10:38 to 10:43 PM ET on 2027-01-01, at loads up to 113, this keeps 5 runs where a third of the old
+limits kept 4. That file is moved to `hook-times-slow.tsv.1`
 before a line would take it past 16 MB (16,777,216 bytes, `SLOW_CAP` in `hook-time.pl`), and the
 copy moved aside replaces the one before it. The cap was set from a reading taken on the personal
 MacBook at 4:23 AM ET on 2027-01-01, with the load near 70: about 12 slow runs a minute at about 60
@@ -17067,14 +17193,14 @@ repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for wha
 in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
 starts of itself (`_SC_SUPERVISED` or `PS_READING` set), whose first process is already timed. To
-see which checks come near their limit:
+see which checks ran slow by that rule:
 
 ```bash
 perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 ```
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
-longest run passed a third of its limit, and with `?` one that has no run whose limit could be read.
+longest run was slow by that rule, and with `?` one that has no run whose limit could be read.
 A run with no readable limit is never what earns a `yes`, and a line names the hooks that had one.
 The slow record follows as a part of its own, none of it added to those runs and medians: from when
 to when it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many
@@ -19809,7 +19935,10 @@ own Slack is the session's to choose without asking him (#5957).
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
 a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
 `"alert"` where the spec names the project's record in `"record"` with every alert the project posts
-in `"alertKeys"`) and carries the payload in `"message"`. Before either tool writes anything,
+in `"alertKeys"`), lists in `"names"` the names its list lines show (#5940: a list line that is only
+a listed name is left out of the wording's length) and carries the payload in `"message"`. A
+`"names"` that is no list of texts refuses the round, and so does a listed name the message does not
+show. Before either tool writes anything,
 `slack_wording` in `chrome_frame.py`, beside `slack_sender`, runs `check_alert.py` of the
 `slack-alerts` skill on each message, as the program a project's own tests run, with the app's
 name as the project records it: on its text, and on the words of its blocks and attachments as Slack
@@ -23144,7 +23273,8 @@ notes a save rather than asking); the turn end sound (`hooks/turn-end-sound.sh`)
 reflection and issue review, the PR quiz, the lesson fan out notice and claude-sync's desktop alert
 (written to its log instead) all stand down. `tests/test-sleep-silence.sh` derives every route that
 can reach Dan (settings hooks on turn end and waiting events, every mod's notifier, sound, question
-and classic Stop, Notification or PermissionRequest hook, claude-sync's `notify`) and fails on one
+and classic Stop, Notification, PermissionRequest or Elicitation hook, claude-sync's `notify`)
+and fails on one
 that neither reads the sleep record nor sits on its exempt list with a reason. It also keeps a
 recorded list of the routes that read it, held both ways, so one that is no longer found, or no
 longer reads it, fails by name until the list changes in the same pull request (#3411). It then
@@ -23237,7 +23367,9 @@ allowed, and everything else was refused; about 300 calls were refused in 30 day
 Since #4583 it is a list of what is banned, the same in every repository, and everything not on it
 goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
 message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
-change to a password or key, and a delete, archive, disable or pause in an outside service. A
+change to a password or key, and a delete, archive, disable or pause in an outside service. Beside
+them it refuses three calls of the Supabase connector by name, the ones that make or wake a paid
+database, and the typed commands that do the same (#6074, below). A
 connector's tool is judged by the words of its own name and a pause its input carries, and a
 service's command line tool by its verb. Each call's commands are expanded once
 (`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
@@ -26181,7 +26313,10 @@ once ("scope modes could not check whether this turn may end") and lets the next
 it cannot check that either, saying so. Its hook at a permission prompt, cut while Dan is asleep
 and the session is one of the night's workers, denies the prompt rather than leave it waiting
 until morning, leaves every other prompt as it was, and never approves one. Its hook at a refused
-permission, cut while asleep, still keeps the refused call from being run again. None of the four
+permission, cut while asleep, still keeps the refused call from being run again. Its hook at a
+connected service's own confirmation (`classic.Elicitation`, #5968), an event the check does not
+hold, has a catch through `neverThrows` all the same: cut while the session is one of the night's
+workers it declines the confirmation, and it answers nothing for any other session. None of the five
 has been cut in a live session: they are read in the test engine. The list of hooks owed a catch
 is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds no entry:
 `python3 -I tools/lib/ts_source.py owed-list` prints it, and the check's suite fails any entry put
@@ -26471,6 +26606,63 @@ only in the morning. `supabase db reset` aimed at a live database (`--linked`, h
 or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
 `--dry-run` or `--help` written there lifts no ban.
 
+**The Supabase connector's calls that deploy or can add to the bill** (#6074). Its
+`deploy_edge_function` is held to tonight's lists as a typed `supabase functions deploy` is, by
+the same reader (`policyOf` and `refusalOf` in `hooks/mergedeploy.ts`, the lists the sleep record
+carries from `mods/sleep-repos.local.json`), so there is one list and one rule. The repository is
+the one of the folder the session or the agent sending it is in, as for the connector's database
+changes: the deploy runs where that repository is listed `mayDeploy`, and is refused where it is
+listed `mergeOnly`, waits tonight, has no entry or cannot be told, in the words the typed deploy
+gets, then kept for the morning. Its `create_branch`, `create_project` and `restore_project` make
+or wake a database that is paid for, so each is refused at night in every session and every
+repository, at the call and at its permission prompt, in words that say it can add to the bill
+and waits for the morning. These are named by the server (any whose name holds `supabase`: the
+claude.ai connector, a plugin's, a project's own) and the tool's exact name (`connectorBan` and
+`connectorDeploy` in `hooks/nightbans.ts`), so GitHub's `create_branch`, Linear's `create_project`
+and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
+day none of the four is changed. A deploy or a paid create on another service's connector is not
+read: only these four names are. The typed commands that make or wake a paid database are refused
+in the same words (`serviceBan` in that file): `supabase projects create`,
+`supabase branches create`, `supabase branches unpause` and `supabase bootstrap`, which makes a
+project, whether typed plainly, through `npx`, or with flags in front of the words or between
+them. A flag may or may not take the word after it (`supabase projects --region us-east-1 create`
+runs as the create), so the command is read both ways for each flag and refused where any
+reading is one of the four; `--workdir` alone always takes its value. The same reading finds
+`supabase db reset` behind a flag such as `--last 2`. Only `--help`
+lets one through, since `--local` and `--dry-run` mean nothing to them, and only where no flag
+sits right before it: a flag may take it for its value, so `--db-password --help` sets a password
+and asks for no help. `supabase projects list`,
+`supabase branches list` and `supabase branches get` go ahead, and by day nothing changes.
+What counts as a deploy or a database change is read the same way, by day and by night
+(`readEitherWay` in `hooks/nobuild.ts`, one copy for both files): `supabase functions --jobs 2
+deploy hello`, `supabase secrets --env-file x set` and `supabase db --jobs 2 push` are the
+deploy and the database change they run as, where the value of a flag off the list used to be
+read as the subcommand. A dry run and a request for help are judged as before.
+
+**A connected service's own confirmation is declined while you sleep** (#5968). A connector can
+stop in the middle of a call and ask for a confirmation in a dialog of its own (Claude Code's
+`Elicitation` event), which is no permission prompt, so nothing above answered it and the session
+sat on it until morning. In a session working overnight, and only while the sleep record reads
+asleep, the mod's hook at `classic.Elicitation` declines it at once. It never accepts one. By
+day, in a session that is not one of the night's workers, and whenever the sleep record cannot be
+read, it answers nothing and the dialog appears as before. The event names the service and not
+the tool, so the hook matches it to the connector calls open at that moment: with one call open
+to that service it names the tool; with two or more it names each and says it is not known which;
+with none it names the service alone. It never picks one. The call that asked, a subagent's
+included, gets a line on its own result saying the confirmation was declined, that the call did
+not run, not to send it again tonight, not to do the same thing another way, and to go on with
+other work; with no call open to the service the line goes to every connector call that is open,
+or to the main conversation's next tool result. What the service asked (its message, the form it
+sent, its address) is never copied: not to that line, the note, the report or a log, since it can
+hold a statement or a person's data. The night's notes get a `confirmation` note holding the
+service, the tool names, the session, its folder and the time, and the report lists it under
+Needs a look. If the note cannot be written the confirmation is still declined and the session
+is told to say so in its last message. If the hook is cut or throws once the session is known to
+be a worker, its catch declines. A dialog already open when you go to sleep is not closed (the
+hook runs when a dialog is raised), and no real connector's confirmation has been declined at
+night yet: the proof is a stand in server in a scratch home, so the first real one is the last
+check.
+
 **A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
 replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
 up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
@@ -26503,11 +26695,11 @@ is refused too, naming the value and saying to `cd` to the folder and leave the 
 the same flag would be refused again. Only a push with something else in its command (another
 command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
 not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
-bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
-(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
-test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
-migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
-a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+bare `--` is no flag, so that push is a real one. The words of a command are read both ways at each
+flag, as above, so `supabase --profile x migration up` is counted as the database change it is. A
+`--dry-run` or `--help` that is the value of a flag known to take one (`--profile`, `--workdir`,
+`-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a test holds the guard's copy
+in `nobuild.ts` to) is neither a dry run nor a request for help. `supabase migrations up` is counted
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
@@ -26898,7 +27090,8 @@ and is rebuilt after every note, so it is there however the night ends. At wake 
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
 anything that could not be checked, any session or claim that went quiet without saying why, any
-limit that reached 100%, and any lasting save held for you),
+limit that reached 100%, any lasting save held for you, and any confirmation a connected service
+asked for on its own, which sleep mode declined, #5968),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the

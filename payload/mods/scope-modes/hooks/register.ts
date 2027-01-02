@@ -50,8 +50,10 @@ import {
   type GhSession,
   type NightAsk,
   nightRepos,
+  policyOf,
   QUESTION_MS,
   readRepoLists,
+  refusalOf,
   REPO_LIST_FILE,
   repoListPath,
   scriptsOf,
@@ -63,7 +65,8 @@ import { NEVER_ASKED, awakeMarkRefusal, modeCheckFailed, namesSleepState, overni
 import { SEND_AGAIN_RULE } from './sendagain.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
-import { expandCommands } from './nightbans.ts'
+import { connectorCallKept, connectorDeploy, connectorDeployDeny, expandCommands } from './nightbans.ts'
+import { callClosed, callOpened, confirmationNote, confirmations, DECLINED, declinedLine, declineFor, resetConfirmations, tell, type DeclineFor } from './confirmations.ts'
 import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, markOf, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
@@ -1708,9 +1711,14 @@ const senderFolder = async ($: EngineInterface, agentId: unknown): Promise<{ age
 }
 const connectorListRefusal = async ($: EngineInterface, night: unknown, tool: string, input: Record<string, unknown>, agentId: unknown): Promise<ReturnType<typeof judgeNightChange>> => {
   const change = connectorChange(tool, input)
-  if (change === undefined) return undefined
+  const deploy = connectorDeploy(tool)
+  if (change === undefined && deploy === undefined) return undefined
   const { cwd } = await senderFolder($, agentId)
-  return judgeNightChange(night, change, cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined)
+  const repo = cwd ? ((await folderRepo($, cwd)) ?? undefined) : undefined
+  if (change !== undefined) return judgeNightChange(night, change, repo)
+  if (deploy === undefined) return undefined
+  const why = refusalOf({ kind: 'deploy', what: deploy }, policyOf(night, repo))
+  return why === undefined ? undefined : { what: deploy, ...(repo ? { repo } : {}), why, deny: connectorDeployDeny(deploy, why) }
 }
 const expandedOf = async ($: EngineInterface, raw: string): Promise<Cmd[]> => expandCommands(await readCommands($, raw), text => readCommands($, text), await readWrites($, raw))
 const nightDatabaseRefusal = async ($: EngineInterface, tool: string, input: Record<string, unknown>, agentId: unknown, expanded?: Cmd[]): Promise<DatabaseRefusal | undefined> => {
@@ -3308,7 +3316,7 @@ const noLongerHeld = async ($: EngineInterface, stood: HeldItem, raw: string): P
     $.ui.log(`scope-modes: a held call that then ran could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
   }
 }
-const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
+const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || connectorCallKept(tool, toolArgs(input))
 const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
 type RefusedAs = { banned: true; database?: HeldDatabase } | { database: HeldDatabase }
 const keepRefused = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, how: RefusedAs): Promise<boolean> => {
@@ -4044,6 +4052,13 @@ const enrolledNow = async ($: EngineInterface, seen?: SessionReading): Promise<E
 
 // What this session's commands did while a turn ran, and the night start /sleep owes it (#3136).
 const mid = midTurn()
+
+const confirming = confirmations()
+const tellDeclined = (found: DeclineFor, noteFailed: string | null) => {
+  const line = declinedLine(found.service, found.tools, noteFailed)
+  if (found.calls.length) tell(confirming, found.calls, line)
+  else mid.notes.push(line)
+}
 
 // Starts this session on the night's work in a turn of its own, as the driver starts one after a wait:
 // for a start /sleep sent it from another session (#1242), and for the session /sleep ran in (#3136).
@@ -6468,6 +6483,13 @@ export const promptCut = async ($: EngineInterface, e: { tool_name?: unknown }, 
   return { decision: { behavior: 'deny', message: promptCutRefusal(tool, cutWhy(cut)) } }
 }
 
+const confirmationCut = async ($: EngineInterface, e: { mcp_server_name?: unknown }, cut: Cut): Promise<{ block: string } | undefined> => {
+  if (!(await enrolledNow($))) return undefined
+  tellDeclined(declineFor(confirming, e.mcp_server_name), `the hook that declined it was cut short: ${cutWhy(cut)}`)
+  await logged($, "scope-modes: a connected service's own confirmation was declined overnight by the hook's catch (the hook was cut or threw, #5968)", { to: 'debug' })
+  return { block: DECLINED }
+}
+
 /**
  * What the catch of the hook at a refused permission answers: what the hooks beneath answered,
  * without the retry while asleep, as the hook's own last lines do. A hook skipped there would leave
@@ -6561,6 +6583,7 @@ export const register: Register = on => {
     takenOffHere.clear()
     firstMetHere.clear()
     resetMidTurn(mid)
+    resetConfirmations(confirming)
     askedUpHere = undefined
     placeUnreadSaid = false
     // A switch made before this session started is not taken (#2099): it starts at home, as before.
@@ -7147,14 +7170,17 @@ export const register: Register = on => {
       const working = mayBeOwnWork(raw) ? await workFrom($, input.agentId) : null
       const stood = letThroughAsleep ? await heldStanding($, heldCall(tool, input, raw), input.agentId) : undefined
       let r: Awaited<ReturnType<typeof next>>
+      callOpened(confirming, toolUseId, tool)
       try {
         r = await next(e)
       } catch (err) {
         if (ownMorningPicker) ownMorningPicker.unanswered++
+        mid.notes.push(...callClosed(confirming, toolUseId))
         throw err
       } finally {
         if (mayMovePr) prMoves++
       }
+      const declined = callClosed(confirming, toolUseId)
       const answered = ownMorningPicker ? pickerAnswered(r) : undefined
       if (ownMorningPicker && answered !== undefined) ownMorningPicker[answered ? 'answered' : 'unanswered']++
       if (ownMorning && !ownMorningPicker && pickerAnswered(r) !== undefined) await noteMorningCount($, morningIo($), morningGeneration, 1)
@@ -7195,8 +7221,8 @@ export const register: Register = on => {
       // next tool result; a subagent's result is not the main conversation's, and a refusal carries none.
       const own = r.deny ? [] : picked
       const held = input.agentId !== undefined || r.deny || !mid.notes.length ? [] : takeNotes(mid)
-      if (!own.length && !held.length) return r
-      return { ...r, context: [...(r.context ?? []), ...own, ...held] } as typeof r
+      if (!own.length && !held.length && !declined.length) return r
+      return { ...r, context: [...(r.context ?? []), ...declined, ...own, ...held] } as typeof r
     }
 
     const scope = await scopeOf($)
@@ -7211,15 +7237,15 @@ export const register: Register = on => {
       try {
         closed = await connectorListRefusal($, sleeping.record.repos, tool, input, input.agentId)
       } catch (err) {
-        closed = { deny: `Blocked overnight: whether tonight's lists let this database change through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
+        closed = { deny: `Blocked overnight: whether tonight's lists let this ${connectorDeploy(tool) ? 'function deploy' : 'database change'} through could not be checked (${msg(err)}), so it did not run. Leave it for the morning and note it.`, what: 'run a call the check could not judge', why: msg(err) }
       }
       if (closed) {
         await noteFirstMet($, sleeping.record, closed)
         const database = await heldDatabase($, tool, input, input.agentId)
         try {
-          await keepForWake($, { label: closed.what, call: `${tool} ${JSON.stringify(toolArgs(input))}`, why: closed.why, ...(database ? { database } : {}) }, input.agentId)
+          await keepForWake($, { label: closed.what, call: heldCall(tool, input, ''), why: closed.why, ...(database ? { database } : {}) }, input.agentId)
         } catch (err) {
-          $.ui.log(`scope-modes: a database change held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
+          $.ui.log(`scope-modes: a ${connectorDeploy(tool) ? 'function deploy' : 'database change'} held overnight could not be written to this session's state (${msg(err)}); it is kept in memory for the morning`, { to: 'debug' })
         }
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${closed.what}: ${closed.why}.`, safeWay: 'Claude leaves it for the morning report.' })
         return { deny: closed.deny }
@@ -7459,6 +7485,26 @@ export const register: Register = on => {
     if (beneath.decision) return beneath
     return { ...beneath, decision: { behavior: 'allow' } }
   }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => promptCut($, e, next.error), () => undefined, undefined))
+
+  on('classic.Elicitation', async ($, e, next) => {
+    let worker = false
+    try {
+      const reading = await sleepNow($)
+      worker = reading.state === 'asleep' && (reading.record.workers?.includes(await $.session.id()) ?? false)
+    } catch (err) {
+      $.ui.log(`scope-modes: whether this session is an overnight worker could not be read (${msg(err)}), so a connected service's own confirmation was left for Dan`, { to: 'debug' })
+    }
+    if (!worker) return next(e)
+    const found = declineFor(confirming, e.mcp_server_name)
+    let noteFailed: string | null = null
+    try {
+      await sleepNote($, (await sleepPaths($)).current, confirmationNote(found, { at: await $.clock.now(), by: await $.session.id(), cwd: await $.session.cwd() }))
+    } catch (err) {
+      noteFailed = msg(err)
+    }
+    tellDeclined(found, noteFailed)
+    return { block: DECLINED }
+  }).catch(($, e, next) => next.called ? next(e) : neverThrows(() => confirmationCut($, e, next.error), () => undefined, undefined))
 
   // A refusal by the auto mode classifier while asleep (#834) gets a `failed` note naming the reason,
   // and this handler never runs it again, whatever beneath asked; the session's own resend: #3224.

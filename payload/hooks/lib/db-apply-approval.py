@@ -77,7 +77,7 @@ its limits or character classes is written here.
     of it at all, an answer that cannot be read), no picker is taken and the
     question says so. The write is then asked about, as one with no Apply is: never let through on
     a picker nobody judged, and never refused, since Dan's yes to the hook's own question still
-    runs it. That holds while the check's limit ends inside the hook's own (10 seconds in
+    runs it. That holds while the check's limit ends inside the hook's own (in
     settings.hooks.json): the default does, and a check given the shared deadline is held to what
     is left of it. A DB_APPLY_PICKER_CHECK_SECONDS past the hook's limit on a path with no shared
     deadline, the push's Apply among them, lets Claude Code end the hook first, and the hook's

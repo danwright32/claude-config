@@ -791,6 +791,52 @@ is "a message sent as blocks with no text is judged on the words of its blocks" 
 is "a message of no known kind, and one with no words, are recorded as ones that cannot be judged, each with why" "ferry-late cannot-be-judged no-words,tide-table cannot-be-judged kind" "$(got '.messages | map(select(.outcome == "cannot-be-judged") | .key + " " + .outcome + " " + .why) | join(",")')"
 is "a message that cannot be judged would have been held, under a reason of its own" "cannot-be-judged,fails-checker" "$(got '.reasons | join(",")')"
 
+echo "the names an entry lists reach the checker, and a list that is wrong is told"
+STEPS='["Reconcile each signature with its row & mark it","Compare every scanned page against the signed copy on file","Return the unsigned pages to whoever sent them last week"]'
+STEP_LEAD='*Order 4410 is waiting on 3 steps nobody has started*'
+STEP_LINK='<https://example.com/orders/4410|View order 4410>'
+STEP_LIST="$STEP_LEAD
+$(jq -r '.[] | gsub("&"; "&amp;") | "- " + .' <<< "$STEPS")
+$STEP_LINK"
+naming() {
+  jq -c --argjson names "$1" '. + {names: $names}'
+}
+outcomes() {
+  got '.messages | map(.key + " " + .outcome + (if .why then " " + .why else "" end) + (if (.rules | length) > 0 then " " + (.rules | join("+")) else "" end)) | join(",")'
+}
+repo names-listed
+beside="$(jq -c -n --arg t "$STEP_LEAD
+$STEP_LINK" --arg b "$STEP_LIST" '{key: "c-in-blocks", kind: "alert", urgent: false, payload: {text: $t, blocks: [{type: "section", text: {type: "mrkdwn", text: $b}}]}}')"
+set_of "$(msg heartbeat-missed alert false "$GOOD")" "$(msg queue-backlog alert false "$BAD")" \
+  "$(msg a-listed alert false "$STEP_LIST" | naming "$STEPS")" "$(msg b-unlisted alert false "$STEP_LIST")" \
+  "$(naming "$STEPS" <<< "$beside")" "$(msg d-absent alert false "$STEP_LIST" | naming '["Reconcile each signature twice"]')" \
+  "$(msg e-only-marks alert false "$STEP_LIST" | naming '["**"]')" > "$R/alerts/words.json"
+commit "$R"
+quiet "a commit whose messages list names"
+is "a message whose long names are listed passes, in its text or its blocks, and the same list with none listed fails as before" \
+  "a-listed passes,b-unlisted fails-checker wording-length,c-in-blocks passes" "$(outcomes | sed 's/,d-absent.*//')"
+is "a listed name the message does not show, or one that is only marks, is recorded as a message that cannot be judged, never as a checker that did not run" \
+  "d-absent cannot-be-judged names-refused,e-only-marks cannot-be-judged names-refused" "$(outcomes | sed 's/.*,d-absent/d-absent/')"
+for shape in '"Reconcile each signature"' '[4]' '[""]' '{"step": "Reconcile"}' null; do
+  set_of "$(msg heartbeat-missed alert false "$GOOD" | naming "$shape")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+  commit "$R"
+  is "names that are no list of texts make the print unreadable, and say it is the names: $shape" "print-unreadable names true" "$(got '.outcome + " " + .detail + " " + (.hold | tostring)')"
+done
+repo names-alone
+set_of "$(msg heartbeat-missed alert false "$STEP_LIST" | naming "$STEPS")" "$(msg queue-backlog alert false "$BAD" | marked)" > "$R/.claude/slack-messages.printed.json"
+set_of "$(msg heartbeat-missed alert false "$STEP_LIST" | naming "$STEPS")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+git -C "$R" commit -q -a -m "list the names"
+set_of "$(msg heartbeat-missed alert false "$STEP_LIST" | naming "$(jq -c '.[:2]' <<< "$STEPS")")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "a names list that alone changed is a change, and the printed file is stale" "heartbeat-missed passes true true" \
+  "$(got '(.messages | map(.key + " " + .outcome + " " + (.changed | tostring)) | join(",")) + " " + (.stale | tostring)')"
+set_of "$(msg heartbeat-missed alert false "$STEP_LIST")" "$(msg queue-backlog alert false "$BAD")" > "$R/alerts/words.json"
+commit "$R"
+is "and with the list taken away the same words fail" "heartbeat-missed fails-checker wording-length" "$(outcomes)"
+set_of "$(msg heartbeat-missed alert false "$STEP_LIST" | naming "$STEPS")" "$(msg queue-backlog alert false "$BAD" | naming '[]')" > "$R/alerts/words.json"
+commit "$R"
+is "an empty list is the same as none" "no-message-changed false" "$(got '.outcome + " " + (.stale | tostring)')"
+
 echo "a part the reader does not know is told apart from a message with no words"
 sent_as() {
   jq -c -n --arg k "$1" --arg t "$2" --argjson more "$3" '{key: $k, kind: "alert", urgent: false, payload: ((if $t == "" then {} else {text: $t} end) + $more)}'

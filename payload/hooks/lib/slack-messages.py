@@ -248,12 +248,15 @@ def read_messages(text):
         if (not isinstance(key, str) or not KEY.fullmatch(key) or key in messages or not isinstance(kind, str)
                 or not isinstance(urgent, bool) or not isinstance(sent, dict) or not isinstance(waiting, bool)):
             raise Unreadable("entry")
-        messages[key] = {"kind": kind, "urgent": urgent, "payload": sent, "waiting": waiting}
+        names = entry.get("names", [])
+        if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
+            raise Unreadable("names")
+        messages[key] = {"kind": kind, "urgent": urgent, "payload": sent, "waiting": waiting, "names": names}
     return messages
 
 
 def words(entry):
-    return json.dumps([entry["kind"], entry["urgent"], entry["payload"]], sort_keys=True)
+    return json.dumps([entry["kind"], entry["urgent"], entry["payload"], entry["names"]], sort_keys=True)
 
 
 def worded(messages):
@@ -594,10 +597,13 @@ def verdict(frame, key, entry, app, record, keys):
         return "cannot-be-judged", [], why_no_wording(frame, sent, worded)
     rules = set()
     try:
-        for _, wording, labels in wordings:
-            for failure in frame._slack_verdict(key, wording, labels, variant, app, record, keys):
+        for at, (_, wording, labels) in enumerate(wordings):
+            for failure in frame._slack_verdict(key, wording, labels, variant, app, record, keys, entry["names"],
+                                                frame._slack_beside(wordings, at)):
                 rule = failure.split(":", 1)[0].strip()
                 rules.add(rule if RULE.fullmatch(rule) else "unnamed")
+    except frame.SlackNamesRefused:
+        return "cannot-be-judged", [], "names-refused"
     except frame.ChromeError:
         return "checker-not-run", [], None
     return ("fails" if rules else "passes"), sorted(rules), None

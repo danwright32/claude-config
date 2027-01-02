@@ -31,6 +31,7 @@ So each tab says what its message is:
 | `urgent` | `true` or `false`, on an alert and on a reminder, whose mention depends on it |
 | `alert` | Which of the project's alerts it is, where the spec names the project's record |
 | `message` | The payload the code sends, one message to a tab |
+| `names` | Where a list line shows a name somebody typed (a step, a task, a file), list each such name in the tab's `names`, as the code was handed it. A list line that is only one of them is left out of the wording's length. Never list words the code wrote (claude-config#5940) |
 
 A project that keeps a record of what its alerts may do beyond the standard (the `slack-alerts` skill,
 "A project's record") names it in the spec as `"record"`, by its path from the project's root, with
@@ -39,9 +40,10 @@ with every rule its message breaks: a message that fails a rule, a tab with no `
 reminder with no `urgent`, a tab with no `message` or one sent as blocks with no text, a message
 sent with `"mrkdwn": false` (Slack shows its asterisks as typed, so no first line is bold), an `alert`
 that the spec's `alertKeys` do not hold or that is named with no `record`, a record that is missing,
-outside the project or that the checker cannot read, and a checker that is not there or that ends as
-neither a pass nor a fail. A pass is the checker's own `OK:` line with exit 0, so a checker file that
-was emptied, and exits 0 having read nothing, passes no message.
+outside the project or that the checker cannot read, a `names` that is not a list of texts or that
+holds an empty one, a listed name the message does not show on any one line, and a checker that is
+not there or that ends as neither a pass nor a fail. A pass is the checker's own `OK:` line with exit
+0, so a checker file that was emptied, and exits 0 having read nothing, passes no message.
 
 **Every wording Slack shows is judged.** The text alone is the message where nothing else is sent.
 Slack shows blocks in the channel in place of the text, and the text in a notification, so a message

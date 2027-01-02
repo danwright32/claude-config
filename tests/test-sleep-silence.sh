@@ -3,8 +3,8 @@
 #
 # The routes that can reach Dan are DERIVED here, never listed by hand (L96): every settings hook on
 # an event that fires when a turn or agent ends or Claude Code wants Dan, every place a mod sends a
-# notification, plays a sound or asks him a question, every classic Stop, Notification or
-# PermissionRequest hook a mod registers, and claude-sync's `notify`. Each must consult the one sleep
+# notification, plays a sound or asks him a question, every classic Stop, Notification,
+# PermissionRequest or Elicitation hook a mod registers, and claude-sync's `notify`. Each must consult the one sleep
 # predicate (lib/sleep.sh's sleep_active for the shell, readSleep through scope modes' sleepNow, isAsleep or
 # hold for a mod) or sit on the exempt list below with its reason (L129). A route found by neither
 # fails, and so does an exempt entry with no reason or one naming a route that no longer exists.
@@ -106,6 +106,7 @@ mod:scope-modes/hooks/register.ts:tool.call:ask
 mod:scope-modes/hooks/register.ts:classic.PermissionRequest
 mod:scope-modes/hooks/register.ts:classic.PermissionDenied
 mod:scope-modes/hooks/register.ts:classic.StopFailure
+mod:scope-modes/hooks/register.ts:classic.Elicitation
 sync:notify
 EOF
 
@@ -136,7 +137,7 @@ import json, os, re, sys
 settings, hooks, mods, sync = sys.argv[1:5]
 
 # Settings: every hook on an event that fires at a turn's or agent's end, or when Claude Code wants Dan.
-EVENTS = ("Stop", "SubagentStop", "StopFailure", "Notification", "PermissionRequest", "PermissionDenied", "TeammateIdle")
+EVENTS = ("Stop", "SubagentStop", "StopFailure", "Notification", "PermissionRequest", "PermissionDenied", "TeammateIdle", "Elicitation")
 d = json.load(open(settings))["hooks"]
 for ev in EVENTS:
     for group in d.get(ev) or []:
@@ -163,7 +164,7 @@ SENDS = [
     # Another mod's noun that pages Dan for it (#1245): the goal tracker's notifier, asked by name.
     ("noun", re.compile(r"\bgoalTracker\.waitingOnYou\(")),
 ]
-CLASSIC = re.compile(r"""\bon\(\s*['"](classic\.(?:Stop|SubagentStop|StopFailure|Notification|PermissionRequest|PermissionDenied|TeammateIdle))['"]""")
+CLASSIC = re.compile(r"""\bon\(\s*['"](classic\.(?:Stop|SubagentStop|StopFailure|Notification|PermissionRequest|PermissionDenied|TeammateIdle|Elicitation))['"]""")
 CONSULTS = re.compile(r"\bisAsleep\b|\bsleepNow\(|\.scopeModes\.hold\(")
 START = re.compile(r"^(?:export\s+)?(?:const|let|function|async\s+function)\s+(\w+)|^  on\(\s*['\"]([^'\"]+)['\"]")
 for name in sorted(os.listdir(mods)):

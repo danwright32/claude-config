@@ -7,6 +7,7 @@ the shapes the standard describes, one per kind of post. The skill's own example
 the checker too, because a rule is copied through its worked example (L562). Nothing here reaches
 Slack.
 """
+import json
 import keyword
 import os
 import re
@@ -355,6 +356,7 @@ class Coverage(unittest.TestCase):
                 seen = len(" ".join([LEAD.strip("*"), *EXPLAINED]))
                 self.assertIn(f"the wording is {seen} characters", said)
                 self.assertIn("bullet sentences count", said)
+                self.assertIn("a list line that is only a listed name", said)
 
     def test_a_bullet_sentence_is_held_to_the_limit_to_the_character(self):
         room = check_alert.WORDING_LIMIT - len(LEAD.strip("*")) - 1
@@ -417,6 +419,156 @@ class Coverage(unittest.TestCase):
             check_alert.check(LEAD, "banner")
 
 
+STEPS = (
+    "Reconcile each signature with its row and mark it",
+    "Compare every scanned page against the signed copy on file",
+    "Return the unsigned pages to whoever sent them last week",
+)
+ODD_NAMES = {
+    "a comma": "Check the seal, then sign the card and send it to the front desk by noon",
+    "a double quote": 'Write "received" on each of the pages that came back without one',
+    "a single quote": "Ask the clinic's front desk who signed for the parcel last week",
+    "an ampersand": "Count the signed pages & the unsigned ones before you close the box",
+    "angle brackets": "Put the <draft> mark on every page that nobody has signed yet",
+    "asterisks": "Find the *first* page that nobody signed and send it back today",
+    "backticks": "Run `reconcile` once for each of the boxes that came back unsigned",
+    "a newline": "Reconcile each signature with its row\nand mark it once it is done",
+    "letters outside ASCII": "V\u00e9rifier chaque signature avec sa ligne et la marquer comme re\u00e7ue",
+    "a script with no spaces": "\u7f72\u540d\u3092\u884c\u3068\u7167\u5408\u3057\u3066\u5370\u3092\u4ed8\u3051\u308b",
+    "a question": "Is each signature next to the row it belongs to?",
+    "an escape typed as such": "Replace every &amp; on the form with the word it stands for",
+}
+
+
+def on_a_list_line(name):
+    return " ".join(name.split()).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+class ListedNames(unittest.TestCase):
+    def rules(self, text, names, kind="alert"):
+        return [rule for rule, _ in check_alert.check(text, kind, names=names)]
+
+    def counted(self, line, names):
+        filler = "x" * (check_alert.WORDING_LIMIT + 1)
+        said = dict(check_alert.check(alert(f"*{filler}*", line), "alert", names=names))["wording-length"]
+        return not said.startswith(f"the wording is {len(filler)} characters")
+
+    def test_lines_that_are_only_listed_names_are_left_out_however_long(self):
+        for mark in (DOT, "- "):
+            with self.subTest(mark=mark):
+                text = alert(LEAD, *(mark + step for step in STEPS))
+                self.assertEqual(self.rules(text, ()), ["wording-length"])
+                self.assertEqual(self.rules(text, STEPS), [])
+
+    def test_only_the_listed_name_is_left_out(self):
+        self.assertFalse(self.counted(DOT + STEPS[0], STEPS[:1]))
+        said = dict(check_alert.check(alert(LEAD, *(DOT + step for step in STEPS), TOO_LONG), "alert", names=STEPS[:1]))
+        seen = len(" ".join([LEAD.strip("*"), *STEPS[1:], TOO_LONG]))
+        self.assertIn(f"the wording is {seen} characters", said.get("wording-length", ""))
+
+    def test_a_line_holding_a_name_and_anything_else_counts(self):
+        name = STEPS[0]
+        for line in (
+            f"{name}. Nobody has started it.",
+            f"Nobody has started {name}",
+            f"{name}, and nobody has started it yet",
+            f"Step: {name}",
+            f"Step 3: {name}",
+            f"{name}.",
+            f"{MENTION} {name}",
+            f"{name} {name}",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(self.counted(DOT + line, [name]))
+
+    def test_such_a_line_counts_whole(self):
+        line = f"Nobody has started {STEPS[0]} " + "and nobody has said why " * 6
+        said = dict(check_alert.check(alert(LEAD, DOT + line), "alert", names=STEPS[:1])).get("wording-length", "")
+        self.assertIn(f"the wording is {len(LEAD.strip('*') + ' ' + line.strip())} characters", said)
+
+    def test_markup_around_a_name_leaves_the_line_only_a_name(self):
+        name = STEPS[0]
+        for line in (f"<https://example.com/steps/3|{name}>", f"*{name}*", f"_{name}_", f"~{name}~", f"*_{name}_*", f"`{name}`"):
+            with self.subTest(line=line):
+                self.assertFalse(self.counted(DOT + line, [name]))
+
+    def test_a_linked_name_that_is_a_sentence_is_left_out_only_when_listed(self):
+        name = ODD_NAMES["a question"]
+        line = f"{DOT}<https://example.com/steps/3|{name}>"
+        self.assertTrue(self.counted(line, ()))
+        self.assertFalse(self.counted(line, [name]))
+
+    def test_a_name_holding_any_character_is_read_as_typed_and_as_slack_escapes_it(self):
+        for what, name in ODD_NAMES.items():
+            escaped, as_typed = on_a_list_line(name), " ".join(name.split())
+            for line, handed in ((escaped, name), (as_typed, name), (escaped, escaped)):
+                with self.subTest(what=what, line=line, handed=handed):
+                    if " " in name:
+                        self.assertTrue(self.counted(DOT + line, ()))
+                    self.assertFalse(self.counted(DOT + line, [handed]))
+
+    def test_a_name_the_message_does_not_hold_is_an_error_naming_it(self):
+        text = alert(LEAD, *(DOT + step for step in STEPS))
+        for name in ("Reconcile each signature with its rows and mark it", "econcile each signature", STEPS[0] + "s", STEPS[0].lower()):
+            with self.subTest(name=name):
+                with self.assertRaises(check_alert.NamesError) as raised:
+                    check_alert.check(text, "alert", names=[*STEPS, name])
+                self.assertIn(name, str(raised.exception))
+
+    def test_a_name_standing_only_where_the_wording_is_not_read_is_an_error(self):
+        for what, text in (
+            ("in the code block", alert(LEAD, FENCE + STEPS[0] + FENCE)),
+            ("in a link's address", alert(LEAD, link="<https://example.com/Reconcile|View run>")),
+            ("broken across two lines", alert(LEAD, DOT + STEPS[0].replace(" row ", " row\n"))),
+        ):
+            with self.subTest(what=what):
+                with self.assertRaises(check_alert.NamesError):
+                    check_alert.check(text, "alert", names=["Reconcile" if "address" in what else STEPS[0]])
+
+    def test_a_name_in_the_first_line_or_the_sentence_still_counts_there(self):
+        name = STEPS[0]
+        for text in (alert(f"*{name}*", TOO_LONG), alert(LEAD, name, DOT + "Queue row: 4817", TOO_LONG), alert("- " + name, TOO_LONG)):
+            with self.subTest(text=text):
+                with_names = check_alert.check(text, "alert", names=[name])
+                self.assertIn("wording-length", dict(with_names))
+                self.assertEqual(with_names, check_alert.check(text, "alert"))
+
+    def test_every_other_rule_still_reads_a_listed_name(self):
+        uuid = "8d41c7e2-5b9a-4f03-b6de-2c7a91e4f5b3"
+        for rule, name in (
+            ("dash", f"Reconcile each signature {LONG_DASH} then mark it"),
+            ("dash", "Reconcile each signature - then mark it"),
+            ("emoji", f"Reconcile each signature {SIREN}"),
+            ("filler", "Please note who signed"),
+            ("raw-id", f"Reconcile {uuid}"),
+            ("issue-ref", "Reconcile the row for #628"),
+            ("capitals", "Do NOT sign the row"),
+        ):
+            with self.subTest(rule=rule, name=name):
+                self.assertEqual(self.rules(alert(LEAD, DOT + name), [name]), [rule])
+        six = [f"{step}, part {part}" for step in STEPS for part in (1, 2)]
+        self.assertEqual(self.rules(alert(LEAD, *(DOT + name for name in six)), six), ["list-length"])
+
+    def test_names_that_are_not_a_list_of_texts_are_refused(self):
+        text = alert(LEAD, DOT + STEPS[0])
+        for names in (STEPS[0], [STEPS[0], 4], [[STEPS[0]]], [None], [""], ["  \n"], ["**"], {"name": STEPS[0]}, 7, None):
+            with self.subTest(names=names):
+                with self.assertRaises(check_alert.NamesError):
+                    check_alert.check(text, "alert", names=names)
+
+    def test_a_name_may_stand_in_what_slack_shows_beside_the_text(self):
+        blocks = alert(LEAD, *(DOT + step for step in STEPS))
+        self.assertEqual(check_alert.check(alert(LEAD), "alert", names=STEPS, beside=blocks), [])
+        with self.assertRaises(check_alert.NamesError):
+            check_alert.check(alert(LEAD), "alert", names=["Nobody typed this"], beside=blocks)
+
+    def test_no_names_changes_no_verdict_on_any_case_here(self):
+        cases = [(kind, urgent, (), text) for kind, urgent, text in GOOD.values()] + [case[1:5] for case in BAD]
+        for kind, urgent, apps, text in cases:
+            self.assertEqual(check_alert.check(text, kind, urgent=urgent, apps=apps, names=[]),
+                             check_alert.check(text, kind, urgent=urgent, apps=apps))
+
+
 def run(args, text):
     return subprocess.run([sys.executable, "-I", os.path.join(SKILL_DIR, "check_alert.py")] + args, input=text, capture_output=True, text=True)
 
@@ -450,6 +602,15 @@ class CommandLine(unittest.TestCase):
         done = run(["--kind", "alert", "--app", "Harbor"], alert("*Harbor deploy failed on main today*"))
         self.assertEqual(done.returncode, 1)
         self.assertIn("app-name", done.stdout)
+
+    def test_a_failure_holding_a_character_the_output_cannot_write_is_still_reported(self):
+        app = "Caf" + chr(0xE9)
+        done = subprocess.run([sys.executable, "-B", os.path.join(SKILL_DIR, "check_alert.py"), "--kind", "alert", "--app", app],
+                              input=f"*{app} deploy failed on main today*\n".encode(), capture_output=True,
+                              env={**os.environ, "PYTHONIOENCODING": "ascii"})
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(b'the app name "Caf?"', done.stdout)
+        self.assertEqual(done.stderr, b"")
 
     def test_takes_the_urgent_flag(self):
         done = run(["--kind", "reminder", "--urgent"], GOOD["a reminder"][2])
@@ -511,6 +672,67 @@ class CommandLine(unittest.TestCase):
             self.assertNotIn("unrecognized arguments", done.stderr)
             self.assertNotIn("Traceback", done.stderr)
         self.assertIn("not-posted", given[3].stderr)
+
+    def with_names(self, names_file, message, beside=None):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "names.json")
+            with open(path, "wb") as handle:
+                handle.write(names_file)
+            extra = []
+            if beside is not None:
+                extra = ["--beside", os.path.join(folder, "beside.txt")]
+                with open(extra[1], "w", encoding="utf-8", errors="strict") as handle:
+                    handle.write(beside)
+            return run(["--kind", "alert", "--names", path] + extra, message)
+
+    def test_takes_the_names_from_a_file_and_leaves_their_lines_out(self):
+        names = [*STEPS, *ODD_NAMES.values()]
+        for some in (names[at:at + 5] for at in range(0, len(names), 5)):
+            message = alert(LEAD, *(DOT + on_a_list_line(name) for name in some))
+            self.assertEqual(run(["--kind", "alert"], message).returncode, 1)
+            done = self.with_names(json.dumps(some).encode("ascii"), message)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(done.stdout.strip(), f"OK: wording {len(LEAD.strip('*'))} of 200 characters")
+
+    def test_a_listed_name_the_message_does_not_hold_exits_2_naming_it_on_one_line(self):
+        done = self.with_names(json.dumps([STEPS[0], "Reconcile each\nsignature twice"]).encode(), alert(LEAD, DOT + STEPS[0]))
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("Reconcile each\\nsignature twice", done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertEqual(len(done.stderr.strip().split("\n")), 1, done.stderr)
+
+    def test_a_refused_name_holding_any_line_break_is_still_quoted_on_one_line(self):
+        for code in (0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029):
+            with self.subTest(code=hex(code)):
+                name = f"Reconcile each{chr(code)}signature twice"
+                done = self.with_names(json.dumps([name]).encode(), alert(LEAD, DOT + STEPS[0]))
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertEqual(len(done.stderr.splitlines()), 1, ascii(done.stderr))
+                self.assertTrue(done.stderr.startswith("check_alert.py: names: "), ascii(done.stderr))
+
+    def test_a_names_file_that_is_not_a_list_of_texts_exits_2(self):
+        for written in (b"", b"Maya Ortiz, Sam Whitfield", b'"Maya Ortiz"', b'{"names": ["Maya Ortiz"]}', b'[["Maya Ortiz"]]',
+                        b"[4]", b"null", b'[""]', b'["Maya \xff"]', b"[" * 200000):
+            with self.subTest(written=written[:40]):
+                done = self.with_names(written, alert(LEAD, DOT + "Maya Ortiz"))
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertIn("names", done.stderr)
+                self.assertNotIn("Traceback", done.stderr)
+
+    def test_a_names_file_that_cannot_be_read_exits_2(self):
+        done = run(["--kind", "alert", "--names", os.path.join(HERE, "no-such-names.json")], alert(LEAD))
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("no-such-names.json", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_takes_the_rest_of_the_message_for_a_name_that_stands_only_there(self):
+        names = json.dumps(STEPS).encode()
+        self.assertEqual(self.with_names(names, alert(LEAD)).returncode, 2)
+        done = self.with_names(names, alert(LEAD), beside=alert(LEAD, *(DOT + step for step in STEPS)))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        alone = run(["--kind", "alert", "--beside", os.path.join(HERE, "fixture-plain-alert.txt")], alert(LEAD))
+        self.assertEqual(alone.returncode, 2, alone.stdout + alone.stderr)
+        self.assertIn("--names", alone.stderr)
 
     def test_a_byte_that_is_not_utf8_is_judged_and_quoted_back_not_raised(self):
         # A message can carry any byte. It is still judged on its rules, and the failure line that
@@ -994,6 +1216,12 @@ class TheSkill(unittest.TestCase):
         for words in ("a list line counts with them when it holds a sentence",
                       f"{check_alert.RUN_ON_WORDS} or more words with no comma or colon",
                       "counting only words with a lowercase letter"):
+            self.assertTrue(words in flat, f'the skill does not say "{words}"')
+
+    def test_it_says_how_a_caller_lists_names_and_keeps_them_off_the_command_line(self):
+        flat = " ".join(self.skill.split())
+        for words in ("--names names.json", "names=[", "--beside", "a JSON list", "Never put a name on the command line",
+                      "Never list words the code wrote", "a label in front"):
             self.assertTrue(words in flat, f'the skill does not say "{words}"')
 
     def test_it_holds_no_long_dash(self):

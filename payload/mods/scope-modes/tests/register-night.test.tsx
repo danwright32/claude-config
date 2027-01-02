@@ -764,6 +764,133 @@ test('asleep where the repository only merges, a function deploy, a secret and a
   expect(await call($ as never, bash('supabase secrets set A=b', 'k3'))).toMatch(/^Blocked overnight: this would deploy with supabase/)
 })
 
+const FUNCTION_DEPLOY = { tool: 'mcp__claude_ai_Supabase__deploy_edge_function', project_id: 'p', name: 'hello', files: [], tool_use_id: 'f1' }
+const TYPED_DEPLOY = 'supabase functions deploy hello'
+const ADDS_TO_BILL = ['create_branch', 'create_project', 'restore_project'].map(own => `mcp__claude_ai_Supabase__${own}`)
+
+test("asleep where the repository only merges, a function deploy through the Supabase connector is refused for the reason the typed deploy is, and kept for the morning (#6074)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, night(MERGE_ONLY_NIGHT))
+  await start($ as never, clock)
+  const why = 'o/r may merge overnight but never deploy'
+  expect(await call($ as never, bash(TYPED_DEPLOY, 't1'))).toMatch(asRegExp(`Blocked overnight: this would deploy with supabase, and ${why}.`))
+  expect(await call($ as never, FUNCTION_DEPLOY as never)).toBe(
+    `Blocked overnight: this would deploy an edge function with deploy_edge_function, and ${why}. Leave the function undeployed and write a note for the morning report saying what is waiting and why; carry on with other work.`,
+  )
+  expect(w.reached).not.toContain(FUNCTION_DEPLOY.tool)
+  expect(w.cards.at(-1)).toEqual({ toolUseId: 'f1', guard: 'Asleep', reason: `Asleep, so this would not deploy an edge function with deploy_edge_function: ${why}.`, safeWay: 'Claude leaves it for the morning report.' })
+  expect(((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { label: string; call: string; why?: string }[]).map(h => [h.label, h.call.split(' ')[0], h.why])).toContainEqual([
+    'deploy an edge function with deploy_edge_function',
+    FUNCTION_DEPLOY.tool,
+    why,
+  ])
+  expect(await call($ as never, { tool: 'mcp__claude_ai_Supabase__list_edge_functions', project_id: 'p', tool_use_id: 'f2' } as never)).toBe('ran')
+})
+
+test("asleep, a held function deploy is kept for the morning by its function's name and its files' names, never their source (#6074)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { clock } = world(on, night(MERGE_ONLY_NIGHT))
+  await start($ as never, clock)
+  const source = `const secretLooking = 1\n${'x'.repeat(50_000)}`
+  await call($ as never, { ...FUNCTION_DEPLOY, files: [{ name: 'index.ts', content: source }, { name: 'lib/a.ts', content: source }, { content: source }] } as never)
+  const kept = ((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { call: string }[]).map(h => h.call)
+  expect(kept).toEqual(['mcp__claude_ai_Supabase__deploy_edge_function {"project_id":"p","name":"hello","files":["index.ts","lib/a.ts","a file with no name"]}'])
+})
+
+test('asleep where the repository may deploy, a function deploy through the Supabase connector runs, as the typed deploy does (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night({ mayDeploy: ['o/r'], mergeOnly: [], closed: [] }), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(TYPED_DEPLOY, 't1'))).toBe('ran')
+  expect(await call($ as never, FUNCTION_DEPLOY as never)).toBe('ran')
+  expect(w.reached).toContain(FUNCTION_DEPLOY.tool)
+})
+
+test("asleep, a connector's function deploy is judged by the repository of the folder it is sent from, as a typed deploy is: on neither list, not told, and an agent's own (#6074)", withDeps, async ($, on) => {
+  const { clock } = world(on, {
+    ...night({ mayDeploy: ['o/open'], mergeOnly: [{ repo: 'o/r', mergeDeploys: false }], closed: [] }),
+    agents: [
+      { id: 'a1', status: 'running', cwd: '/elsewhere' },
+      { id: 'a2', status: 'running', cwd: '/nowhere' },
+      { id: 'a3', status: 'running', cwd: '/open' },
+    ],
+    origins: { '/elsewhere': 'git@github.com:o/unlisted.git', '/open': 'git@github.com:o/open.git' },
+  })
+  await start($ as never, clock)
+  const unlisted = 'o/unlisted is on neither list in mods/sleep-repos.local.json, so tonight it neither merges nor deploys'
+  expect(await call($ as never, { ...FUNCTION_DEPLOY, agentId: 'a1' } as never)).toMatch(asRegExp(`Blocked overnight: this would deploy an edge function with deploy_edge_function, and ${unlisted}. Leave the function undeployed`))
+  expect(await call($ as never, { tool: 'Bash', command: TYPED_DEPLOY, tool_use_id: 't1', agentId: 'a1' } as never)).toMatch(asRegExp(`Blocked overnight: this would deploy with supabase, and ${unlisted}.`))
+  expect(await call($ as never, { ...FUNCTION_DEPLOY, tool_use_id: 'f2', agentId: 'a2' } as never)).toMatch(/^Blocked overnight: this would deploy an edge function with deploy_edge_function, and which repository this reaches could not be told, so tonight it neither merges nor deploys\./)
+  expect(await call($ as never, { ...FUNCTION_DEPLOY, tool_use_id: 'f3', agentId: 'a3' } as never)).toBe('ran')
+  expect(await call($ as never, { ...FUNCTION_DEPLOY, tool_use_id: 'f4' } as never)).toMatch(/and o\/r may merge overnight but never deploy\./)
+})
+
+test("asleep, a connector's function deploy whose folder cannot be looked up is refused in words of its own, and a migration keeps its words (#6074)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, { ...night({ mayDeploy: ['o/r'], mergeOnly: [], closed: [] }), agents: { throws: 'the agent list broke' } })
+  await start($ as never, clock)
+  expect(await call($ as never, { ...FUNCTION_DEPLOY, agentId: 'a1' } as never)).toMatch(/^Blocked overnight: whether tonight's lists let this function deploy through could not be checked \(.+\), so it did not run\. Leave it for the morning and note it\.$/)
+  expect(await call($ as never, { ...MIGRATION, agentId: 'a1' } as never)).toMatch(/^Blocked overnight: whether tonight's lists let this database change through could not be checked \(.+\), so it did not run\./)
+  expect(w.reached).toEqual([])
+})
+
+test('asleep, the three Supabase calls that make or wake a paid database are refused at the call in every session and at a worker prompt, and the same names on another service run (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: { mayDeploy: ['o/r'], mergeOnly: [], closed: [] } }) } })
+  await start($ as never, clock)
+  const prompt = async (tool_name: string) => ((await ($ as never as $T).classic.PermissionRequest({ tool_name, tool_input: { name: 'x' } } as never)) as { decision?: { behavior: string; message?: string } }).decision
+  for (const [n, tool] of ADDS_TO_BILL.entries()) {
+    const said = asRegExp(`Refused: sleep mode is on and Dan bans this while he sleeps, so this did not use ${tool}, which makes or wakes a database that can add to the bill.`)
+    expect({ tool, said: await call($ as never, { tool, name: 'x', tool_use_id: `b${n}` } as never) }).toEqual({ tool, said: expect.stringMatching(said) })
+    expect({ tool, prompt: await prompt(tool) }).toEqual({ tool, prompt: { behavior: 'deny', message: expect.stringMatching(/can add to the bill\. Do not look for another way to do it; it waits for the morning\./) } })
+  }
+  expect(w.reached).toEqual([])
+  for (const [n, tool] of ['mcp__github__create_branch', 'mcp__claude_ai_Linear__create_project', 'mcp__claude_ai_Supabase__list_projects'].entries()) {
+    expect({ tool, said: await call($ as never, { tool, name: 'x', tool_use_id: `g${n}` } as never) }).toEqual({ tool, said: 'ran' })
+    expect({ tool, prompt: await prompt(tool) }).toEqual({ tool, prompt: { behavior: 'allow' } })
+  }
+})
+
+test("by day a connector's function deploy and its three calls that can add to the bill run where the night would refuse them, and run again once woken (#6074)", withDeps, async ($, on) => {
+  const { w, clock } = world(on)
+  await start($ as never, clock)
+  const all = [FUNCTION_DEPLOY.tool, ...ADDS_TO_BILL]
+  for (const [n, tool] of all.entries()) expect({ tool, said: await call($ as never, { tool, name: 'x', tool_use_id: `d${n}` } as never) }).toEqual({ tool, said: 'ran' })
+  w.files[CURRENT] = asleepRecord({ repos: MERGE_ONLY_NIGHT })
+  for (const [n, tool] of all.entries()) expect({ tool, held: /^(?:Blocked overnight|Refused: sleep mode is on)/.test(await call($ as never, { tool, name: 'x', tool_use_id: `n${n}` } as never)) }).toEqual({ tool, held: true })
+  delete w.files[CURRENT]
+  for (const [n, tool] of all.entries()) expect({ tool, said: await call($ as never, { tool, name: 'x', tool_use_id: `w${n}` } as never) }).toEqual({ tool, said: 'ran' })
+  expect(w.reached.filter(r => all.includes(r)).length).toBe(8)
+})
+
+const TYPED_ADDS_TO_BILL = ['supabase projects create', 'supabase branches create', 'supabase branches unpause', 'supabase bootstrap']
+
+test('asleep, the typed commands that make or wake a paid database are refused as the connector calls are, at the call and at a worker prompt, even where the repository may deploy (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: { mayDeploy: ['o/r'], mergeOnly: [], closed: [] } }) }, night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  for (const [n, typed] of TYPED_ADDS_TO_BILL.entries()) {
+    const said = asRegExp(`Refused: sleep mode is on and Dan bans this while he sleeps, so this did not make or wake a database with ${typed}, which can add to the bill.`)
+    for (const [m, command] of [`${typed} x`, `npx ${typed} x`, `${typed.replace('supabase ', 'supabase --workdir x ')} x`, `${typed.replace(/ (\w+)$/, ' --region us-east-1 $1')} x`].entries()) {
+      expect({ command, said: await call($ as never, bash(command, `t${n}${m}`)) }).toEqual({ command, said: expect.stringMatching(said) })
+      expect({ command, prompt: (await permission($ as never, 'Bash', { command })).decision }).toEqual({ command, prompt: { behavior: 'deny', message: expect.stringMatching(/can add to the bill\. Do not look for another way to do it; it waits for the morning\./) } })
+    }
+  }
+  expect(w.reached).toEqual([])
+  for (const [n, command] of ['supabase projects list', 'supabase branches list', 'supabase branches get x', 'supabase projects create --help'].entries()) {
+    expect({ command, said: await call($ as never, bash(command, `r${n}`)) }).toEqual({ command, said: 'ran' })
+    expect({ command, prompt: (await permission($ as never, 'Bash', { command })).decision }).toEqual({ command, prompt: { behavior: 'allow' } })
+  }
+})
+
+test('by day the typed commands that make or wake a paid database run where the night would refuse them, and run again once woken (#6074)', withDeps, async ($, on) => {
+  const { w, clock } = world(on, { night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  const all = TYPED_ADDS_TO_BILL.map(typed => `${typed} x`)
+  for (const [n, command] of all.entries()) expect({ command, said: await call($ as never, bash(command, `d${n}`)) }).toEqual({ command, said: 'ran' })
+  w.files[CURRENT] = asleepRecord({ repos: MERGE_ONLY_NIGHT })
+  for (const [n, command] of all.entries()) expect({ command, held: /^Refused: sleep mode is on and Dan bans this while he sleeps/.test(await call($ as never, bash(command, `n${n}`))) }).toEqual({ command, held: true })
+  delete w.files[CURRENT]
+  for (const [n, command] of all.entries()) expect({ command, said: await call($ as never, bash(command, `w${n}`)) }).toEqual({ command, said: 'ran' })
+  expect(w.reached.filter(r => all.includes(r)).length).toBe(8)
+})
+
 test('asleep, a database change that deletes data or cannot be told is refused and waits for Dan, at the call and at its permission prompt (#5964)', withDeps, async ($, on) => {
   const why = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note'
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', why, true) } })
@@ -2270,6 +2397,186 @@ test('a classifier refusal while asleep is noted as failed and never retried; aw
   delete w.files[CURRENT]
   const awake = (await $.classic.PermissionDenied({ tool_name: 'Bash', tool_input: {}, tool_use_id: 't2', reason: 'x' } as never)) as { retry?: boolean }
   expect(awake.retry).toBe(true)
+})
+
+const MADE_UP = 'SAMPLEVALUE-123'
+const CONFIRM = {
+  mcp_server_name: 'claude.ai Supabase',
+  message: `Confirm DROP of 2 functions. ${MADE_UP}`,
+  mode: 'form',
+  requested_schema: { type: 'object', properties: { confirm: { type: 'boolean', title: `Confirm ${MADE_UP}` } } },
+  agent_id: '',
+  agent_type: '',
+}
+const DROPS = { tool: 'mcp__claude_ai_Supabase__execute_sql', project_id: 'p', query: `drop function a(); -- ${MADE_UP}`, tool_use_id: 'x1' }
+const ADVISORS = { tool: 'mcp__claude_ai_Supabase__get_advisors', project_id: 'p', type: 'security', tool_use_id: 'x2' }
+const OPEN_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [], closed: [] }
+const confirming = (workers: string[] = ['s1']): Opts => ({ files: { [CURRENT]: asleepRecord({ workers, repos: OPEN_NIGHT }) }, night: { [DELETES_READER]: READER_PASSES } })
+const LEAVE_IT =
+  'Do not send it again tonight, and do not do the same thing another way: no other tool, command, script or agent. Write a note for the morning report saying what it would do, in words, with no data values. Then go on with other work.'
+const DECLINED_ONE = `Dan is asleep, so sleep mode declined claude.ai Supabase's own confirmation for execute_sql. It did not run. ${LEAVE_IT}`
+type Told = { text?: string; deny?: string; context?: string[] }
+type Answered = { block?: string }
+const confirmationNotes = (w: { appended: { file: string; line: string }[] }) => w.appended.filter(a => (JSON.parse(a.line) as { kind: string }).kind === 'confirmation').map(a => [a.file, JSON.parse(a.line)])
+const sent = async ($: $T, e: object) => (await $.tool.call(e as never)) as Told
+const confirmationAsked = async ($: $T) => (await $.classic.Elicitation(CONFIRM as never)) as Answered
+
+test("asleep, a connected service that asks a worker for its own confirmation is declined at once and noted, and the call's own result tells the session to leave it and go on (#5968)", withDeps, async ($, on) => {
+  let answered: Answered | undefined
+  const { w, clock } = world(on, {
+    ...confirming(),
+    duringCall: async e => {
+      if (e.tool_use_id === 'x1') answered = await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const told = await sent($ as never, DROPS)
+  expect(answered).toEqual({ block: 'Declined: Dan is asleep (sleep mode), so no confirmation a connected service asks for is answered tonight.' })
+  expect(told.text).toBe('ran')
+  expect(told.context).toEqual([DECLINED_ONE])
+  expect(confirmationNotes(w)).toEqual([[CURRENT, { kind: 'confirmation', at: T0, by: 's1', cwd: '/repo', service: 'claude.ai Supabase', tools: ['execute_sql'] }]])
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'x3' })).context).toBeUndefined()
+})
+
+test("asleep, nothing the service or the statement said reaches the note, the session's line, the answer, a log, a toast, a card or this session's state (#5968)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  let answered: Answered | undefined
+  const { w, clock } = world(on, {
+    ...confirming(),
+    duringCall: async e => {
+      if (e.tool_use_id === 'x1') answered = await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const told = await sent($ as never, DROPS)
+  expect(confirmationNotes(w).length).toBe(1)
+  expect(told.context?.length).toBe(1)
+  const everywhere = { appended: w.appended, context: told.context, answered, logs: w.logs, toasts: w.toasts, cards: w.cards, drawn: w.drawn, prompts: w.prompts, state: s.writes }
+  for (const [where, said] of Object.entries(everywhere)) expect({ where, holds: JSON.stringify(said ?? null).includes(MADE_UP) }).toEqual({ where, holds: false })
+  expect(JSON.stringify([CONFIRM, DROPS]).split(MADE_UP).length - 1).toBe(3)
+})
+
+test('asleep, with two calls open to the service both are named to both callers and in the note, and it says it is not known which (#5968)', withDeps, async ($, on) => {
+  let second: Told | undefined
+  const { w, clock } = world(on, {
+    ...confirming(),
+    duringCall: async e => {
+      if (e.tool_use_id === 'x1') second = await sent($ as never, ADVISORS)
+      if (e.tool_use_id === 'x2') await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const first = await sent($ as never, DROPS)
+  const both = `Dan is asleep, so sleep mode declined a confirmation claude.ai Supabase asked for on its own while 2 calls to it were open: execute_sql and get_advisors. It is not known which of them it was for. That one did not run, and this call's own result says whether it is the one. ${LEAVE_IT}`
+  expect(first.context).toEqual([both])
+  expect(second?.context).toEqual([both])
+  expect(confirmationNotes(w)).toEqual([[CURRENT, { kind: 'confirmation', at: T0, by: 's1', cwd: '/repo', service: 'claude.ai Supabase', tools: ['execute_sql', 'get_advisors'] }]])
+})
+
+const DECLINED_ALONE = `Dan is asleep, so sleep mode declined a confirmation claude.ai Supabase asked for on its own. No open call to claude.ai Supabase was found, so which call it was for is not known. That call did not run. ${LEAVE_IT}`
+
+test("asleep, a confirmation raised with no connector call open is declined and noted with the service alone, and the main conversation's next result carries the line, once (#5968)", withDeps, async ($, on) => {
+  const { w, clock } = world(on, confirming())
+  await start($ as never, clock)
+  expect((await confirmationAsked($ as never)).block).toMatch(/^Declined: Dan is asleep/)
+  expect(confirmationNotes(w)).toEqual([[CURRENT, { kind: 'confirmation', at: T0, by: 's1', cwd: '/repo', service: 'claude.ai Supabase', tools: [] }]])
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'n1', agentId: 'a1' })).context).toBeUndefined()
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'n2' })).context).toEqual([DECLINED_ALONE])
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'n3' })).context).toBeUndefined()
+})
+
+test("asleep, a call open to another service is never named: the service is named alone, and the open connector call's own result carries the line (#5968)", withDeps, async ($, on) => {
+  let answered: Answered | undefined
+  const { w, clock } = world(on, {
+    ...confirming(),
+    duringCall: async e => {
+      if (e.tool_use_id === 'k1') answered = await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const other = await sent($ as never, { tool: 'mcp__claude_ai_Slack__slack_search_channels', query: 'x', tool_use_id: 'k1', agentId: 'a1' })
+  expect(answered?.block).toMatch(/^Declined: Dan is asleep/)
+  expect(other.context).toEqual([DECLINED_ALONE])
+  expect(confirmationNotes(w)).toEqual([[CURRENT, { kind: 'confirmation', at: T0, by: 's1', cwd: '/repo', service: 'claude.ai Supabase', tools: [] }]])
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'k2' })).context).toBeUndefined()
+})
+
+test("asleep, a confirmation raised in a subagent's call is declined, and the line reaches the subagent's own result and no one else's (#5968)", withDeps, async ($, on) => {
+  let answered: Answered | undefined
+  const { clock } = world(on, {
+    ...confirming(),
+    agents: [{ id: 'a1', status: 'running', cwd: '/repo' }],
+    duringCall: async e => {
+      if (e.tool_use_id === 'x1') answered = await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const told = await sent($ as never, { ...DROPS, agentId: 'a1' })
+  expect(answered?.block).toMatch(/^Declined: Dan is asleep/)
+  expect(told.context).toEqual([DECLINED_ONE])
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'x3' })).context).toBeUndefined()
+})
+
+test("asleep, a call that fails after its confirmation was declined loses no line: the main conversation's next result carries it (#5968)", withDeps, async ($, on) => {
+  const { clock } = world(on, {
+    ...confirming(),
+    duringCall: async e => {
+      if (e.tool_use_id !== 'x1') return
+      await confirmationAsked($ as never)
+      throw new Error('the connection dropped')
+    },
+  })
+  await start($ as never, clock)
+  const failed = await sent($ as never, DROPS).catch((err: unknown) => ({ deny: String(err) }) as Told)
+  expect(failed.text).toBeUndefined()
+  expect(failed.context).toBeUndefined()
+  expect((await sent($ as never, { ...ADVISORS, tool_use_id: 'x3' })).context).toEqual([DECLINED_ONE])
+})
+
+test('asleep, a confirmation whose note cannot be written is still declined, and the session is told it was not noted (#5968)', withDeps, async ($, on) => {
+  let answered: Answered | undefined
+  const { w, clock } = world(on, {
+    ...confirming(),
+    noteFails: 'sh: notes: Permission denied',
+    duringCall: async e => {
+      if (e.tool_use_id === 'x1') answered = await confirmationAsked($ as never)
+    },
+  })
+  await start($ as never, clock)
+  const told = await sent($ as never, DROPS)
+  expect(answered?.block).toMatch(/^Declined: Dan is asleep/)
+  expect(told.context).toEqual([`${DECLINED_ONE} It could not be noted for the morning report (sh: notes: Permission denied), so say in your final message that it is waiting.`])
+  expect(confirmationNotes(w)).toEqual([])
+})
+
+test("by day, in a session not working overnight, with a sleep record that cannot be read or one past its end, a service's confirmation is left for Dan: no answer, no note, no added line; asleep it is declined, and once woken it is left again (#5968)", withDeps, async ($, on) => {
+  const answers: Answered[] = []
+  const { w, clock } = world(on, {
+    night: { [DELETES_READER]: READER_PASSES },
+    duringCall: async e => {
+      if (e.tool === DROPS.tool) answers.push(await confirmationAsked($ as never))
+    },
+  })
+  await start($ as never, clock)
+  const states: [string, string | null][] = [
+    ['by day', null],
+    ['asleep, another session works', asleepRecord({ workers: ['s9'], repos: OPEN_NIGHT })],
+    ['a record that cannot be read', '{"v":1'],
+    ['a record past its end', asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT, until: T0 - 1 })],
+  ]
+  for (const [state, record] of states) {
+    if (record === null) delete w.files[CURRENT]
+    else w.files[CURRENT] = record
+    const told = await sent($ as never, { ...DROPS, tool_use_id: `d-${state}` })
+    expect({ state, answer: answers.at(-1), text: told.text, context: told.context, notes: confirmationNotes(w).length }).toEqual({ state, answer: {}, text: 'ran', context: undefined, notes: 0 })
+  }
+  expect(answers.length).toBe(states.length)
+  w.files[CURRENT] = asleepRecord({ workers: ['s1'], repos: OPEN_NIGHT })
+  const asleep = await sent($ as never, { ...DROPS, tool_use_id: 'd-asleep' })
+  expect({ answer: answers.at(-1)?.block !== undefined, context: asleep.context, notes: confirmationNotes(w).length }).toEqual({ answer: true, context: [DECLINED_ONE], notes: 1 })
+  delete w.files[CURRENT]
+  const woken = await sent($ as never, { ...DROPS, tool_use_id: 'd-woken' })
+  expect({ answer: answers.at(-1), context: woken.context, notes: confirmationNotes(w).length }).toEqual({ answer: {}, context: undefined, notes: 1 })
 })
 
 // #3158: the morning report folds refusals the check gave no verdict on, and lists on its own each

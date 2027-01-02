@@ -37,7 +37,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/push-scope-notice.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
@@ -173,7 +173,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/require-issue-fields.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block",
             "statusMessage": "Checking the issue has a milestone, priority and category"
           },
@@ -205,55 +205,55 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/no-verify-gate.sh",
-            "timeout": 15,
+            "timeout": 60,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/amend-force-push-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-gh-watch-interval.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-gh-view-comments.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-rtk-init.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-zsh-builtins.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-command-rules.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-screenshot-window.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-wrapped-commands.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
@@ -292,13 +292,13 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/env-print-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/check-zsh-words.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
@@ -319,13 +319,13 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/no-verify-gate.sh",
-            "timeout": 15,
+            "timeout": 60,
             "onFailure": "block"
           },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/builder-project-rules-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
@@ -338,7 +338,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/lessons-merge-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           },
           {
@@ -354,7 +354,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/scratchpad-subagent-gate.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]
@@ -365,7 +365,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/temp-worktree-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]
@@ -480,7 +480,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/db-write-ask.sh",
-            "timeout": 10,
+            "timeout": 30,
             "onFailure": "block"
           }
         ]
@@ -502,7 +502,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/no-session-link-in-comments.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block",
             "statusMessage": "Checking the comment carries no Claude session link"
           }
@@ -526,7 +526,7 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/slack-drafts-only-gate.sh",
-            "timeout": 15,
+            "timeout": 30,
             "onFailure": "block",
             "statusMessage": "Checking this saves a Slack draft rather than sending"
           }

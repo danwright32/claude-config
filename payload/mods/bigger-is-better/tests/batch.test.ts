@@ -186,6 +186,7 @@ test('a job whose name holds a comma is read as the one row it is, ticked alone,
   expect(answered(b, QUOTED)).toEqual({ chose: { t1: 'bigger', t2: 'keep' } })
   expect(answered(b, `${QUOTED}, Making report 2 faster`)).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
   expect(answered(b, `Making report 2 faster, ${QUOTED}`)).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
+  expect(answered(b, 'Sorting names, dates and totals (Recommended), Making report 2 faster')).toEqual({ chose: { t1: 'bigger', t2: 'bigger' } })
   expect(answered(b, `${QUOTED}, "${NONE}"`)).toEqual({ none: 'mixed', ticked: ['t1'] })
 })
 
