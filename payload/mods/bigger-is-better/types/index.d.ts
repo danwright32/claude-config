@@ -83,6 +83,8 @@ export type BiggerIsBetterHandedUnreadTold = { session: string; told: string[] }
  */
 export type BiggerIsBetterFirstChange = { session: string; lines: string[] }
 export type BiggerIsBetterSettled = { session: string; looked: number; fullTold: boolean }
+export type BiggerIsBetterPassSubjects = Record<string, string>
+export type BiggerIsBetterClaiming = Record<string, { step: string; at: number }>
 
 declare module 'claude-code' {
   interface PluginState {
@@ -105,6 +107,8 @@ declare module 'claude-code' {
       handedUnreadTold: BiggerIsBetterHandedUnreadTold
       firstChange: BiggerIsBetterFirstChange
       settled: BiggerIsBetterSettled
+      passSubjects: BiggerIsBetterPassSubjects
+      claiming: BiggerIsBetterClaiming
     }
   }
 }

@@ -23,8 +23,8 @@
 #
 # Every entry carries the reason it was accepted (L233).
 
-# _sk and _src_*: private working variables in two readers that both answer on stdout. Missing a
-# `local`, so they leak outward; nothing reads them and no answer is lost.
+# _src_*: private working variables in one reader that answers on stdout. Missing a `local`, so they
+# leak outward; nothing reads them and no answer is lost.
 payload/hooks/run-all-tests.sh: 1
 
 # _sdn_*, _fd_* and n: the same shape again, in three suite helpers that all answer on stdout.

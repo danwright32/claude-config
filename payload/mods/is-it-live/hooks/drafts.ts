@@ -303,10 +303,6 @@ export function registerDrafts(on: On): void {
         await changeThreads($, ts => (ts.length ? ts : [{ ...t, from: 'read', at, step, ...mid }]))
         return done
       }
-      // #3667, the channel case: a draft to a channel with no thread, by anyone in the session, is
-      // judged as the draft of the announcement for agents that channel is owed (announcing.ts). It
-      // counts only when Slack's answer holds a draft_id and the draft is the approved wording, which
-      // draftSaved below does not ask: it reads any answer naming no error as saved.
       if (typeof input.channel_id === 'string' && (input.thread_ts === undefined || input.thread_ts === null || input.thread_ts === '')) {
         return await announcementDrafted($, { channel: input.channel_id, message: input.message }, done)
       }

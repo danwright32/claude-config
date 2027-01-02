@@ -167,6 +167,19 @@ peaks line 2000 0 1500 0 2000 400 feedbeef01
 out="$(say s23)"
 check "another command is past the threshold now: it is named" has "$out" "400 live copies of one command line (git merge, line id feedbeef01)"
 check "another command is past the threshold now: the earlier one's peak is said" has "$out" "Another command line (git merge, line id 0a1b2c3d4e) reached 1500 live copies, and has 0 now."
+past(){ printf 'line\t%s\tgit\tmerge\t%s\t1796276700\t20001\n' "$1" "$2" >> "$COUNT/warning"; }
+peaks line 2000 0 1500 350 2000 400 feedbeef01
+past 350 0a1b2c3d4e
+out="$(say s25)"
+check "two commands past the threshold, the second with the highest peak: the second is described" has "$out" "Another command line (git merge, line id 0a1b2c3d4e) reached 1500 live copies, and has 350 now."
+check "two commands past the threshold, the second with the highest peak: it is not counted as a third" lacks "$out" "other line(s)"
+past 320 cafecafe02
+out="$(say s26)"
+check "three commands past the threshold, one of them described: only the third is counted" has "$out" "1 other line(s) are past the threshold too."
+peaks line 2000 0 1500 0 2000 400 feedbeef01
+past 320 cafecafe02
+out="$(say s27)"
+check "the command with the highest peak is no longer past the threshold: the other one past it is still counted" has "$out" "1 other line(s) are past the threshold too."
 
 # ==== 7. a payload with no session still says a standing warning ====
 warning 1796277000 line
