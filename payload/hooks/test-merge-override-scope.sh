@@ -278,7 +278,7 @@ brm_run() {  # $1 = plain or tool, or above for the folder that holds both, $2 =
 
 # require-changelog-tag.sh: a checkout of a repository its registry gates and that announces, and
 # a gh that answers with the pull request a case hands it and says that it closes no issue, unless
-# the case hands it the issues too. The record of approved wording is this fixture's own folder,
+# the case hands it the issues too. The record of announcements is this fixture's own folder,
 # never this Mac's.
 mkdir -p "$WORK/rct/bin" "$WORK/rct/approvals"
 # Started from a git hook the suite inherits git's own variables, and a GIT_DIR there outranks

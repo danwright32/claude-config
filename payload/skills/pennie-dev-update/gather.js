@@ -1090,7 +1090,7 @@ function removeDraftFile(file, n) {
 }
 
 // Whether an announcement may be drafted from here now: `said` is why not, each cause in its own
-// words (L11). A record of approvals that could not be read is said as that, never as an approval.
+// words (L11). A record of merged wording that could not be read is said as that, never as wording that merged.
 function draftableNow(repo, ann) {
   const no = function (said) { return { draftable: false, said: said }; };
   const tag = '#' + ann.number;
@@ -1099,11 +1099,12 @@ function draftableNow(repo, ann) {
   if (ann.state !== 'owed' || !ann.channel || !ann.text) {
     return no(tag + ' cannot be drafted from this Mac: ' + (ann.why || 'its channel or its wording was not read') + '.');
   }
+  const settle = '. Tell Dan that, and show him the wording its description holds now: he settles it with one of the picker\'s three answers.';
   let claim;
   try { claim = require(COMPARE_PATH).claimedNow(repo.repo, ann.number, ann.text); }
-  catch (e) { return no('Whether ' + tag + '\'s announcement is the wording Dan approved could not be checked (' + e.message + '), so it is not drafted: he must be asked again.'); }
-  if (claim.state === 'changed') return no(tag + '\'s announcement was changed in its pull request after Dan approved it, so it is not drafted: he must be asked again.');
-  if (claim.state !== 'approved') return no('Dan\'s approval of ' + tag + '\'s announcement could not be read (' + claim.why + '), so it is not drafted: he must be asked again.');
+  catch (e) { return no('Whether ' + tag + '\'s announcement is the wording its pull request merged on could not be checked (' + e.message + '), so it is not drafted' + settle); }
+  if (claim.state === 'changed') return no(tag + '\'s announcement was changed in its pull request after it merged, so it is not drafted' + settle);
+  if (claim.state !== 'approved') return no('The wording ' + tag + '\'s announcement merged on could not be read (' + claim.why + '), so it is not drafted' + settle);
   return { draftable: true, said: '' };
 }
 
@@ -1137,7 +1138,7 @@ function cmdDraftable(args) {
   return 0;
 }
 
-// After the draft call: did it leave a draft of the approved wording? `state` is `saved` (and only
+// After the draft call: did it leave a draft of the recorded wording? `state` is `saved` (and only
 // then is `outcome` drafted), `differs`, `not-kept` or `error` as judgeDraft tells them apart, or
 // `not-draftable` when the wording may not be drafted at all. Used by `drafted`, which says it, and
 // by commit-state, which records drafted-now on nothing less than `saved`. The call is judged as one
