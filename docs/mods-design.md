@@ -10122,6 +10122,16 @@ looks at what the run did.
     A redirect, a copy, an edit or a print that names
     the file makes the line no plain run. The syntax check is only placed, not excused: a
     `bash -n` of the test file is judged as it was before this change (#5709).
+    Which characters of a line stand bare, in quotes or behind a backslash is told by
+    `shellMarks` in mod-kit's `hooks/shellquotes.ts`, copied byte for byte into the guard at
+    `hooks/mod-kit/shellquotes.ts` as `quoted.ts` is, and the guard keeps no quote reading of
+    its own (tools/check-mod-shared-parts.sh). `$.modkit.commands` could not tell it without
+    changing what its other readers get: its quote scan stops for good at a substitution it
+    cannot follow and says nothing inside one it steps over, which left 787 of this Mac's
+    55,749 recorded lines that hold a quote or a backslash and that the guard reads surely
+    without an answer for each character (8:15 pm ET on 2027-01-01, the 104,254 calls of the
+    14 days to 7:34 pm ET on 2026-12-30). Moving the walk changed no answer on those calls or
+    on the 5,777 lines the guard's suites hand it.
   - **A plain loop** uses its word only to run it or to print it. It stands alone: nothing
     after its `done` but the line's end, `;`, a new line, `&&`, `||` or a lone `&`, no open
     bracket before it, and no `if`, `while`, `until`, `select`, `for` or `{` group before it

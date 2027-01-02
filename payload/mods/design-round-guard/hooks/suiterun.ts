@@ -1,6 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import type { DesignRoundPending, DesignRoundSubject } from '../types/index.d.ts'
 import { CONTRACT, NOT_LOOK, SETTLED_QUESTION, SETTLED_SOURCE, SETTLED_YES, SKIP_QUESTION, SKIP_SOURCE, SKIP_YES, isSwiftUI, listed, lookKindIn, mentionsStore, notLookWhy, quotedWord, type RunCommand } from './rules.ts'
+import { shellMarks } from './mod-kit/shellquotes.ts'
 import { errorText } from './mod-kit/skew.ts'
 
 const SUITE_FILE = /^test-[^/]*\.sh$/
@@ -125,21 +126,11 @@ const bracesExpand = (text: string): boolean => {
 const CONTINUES = '\\\n'
 const linesJoined = (typed: string): string => {
   if (!typed.includes(CONTINUES)) return typed
+  const { marks } = shellMarks(typed)
   let out = ''
-  let quote = ''
   for (let at = 0; at < typed.length; at++) {
-    const ch = typed[at] as string
-    if (quote === "'") {
-      if (ch === "'") quote = ''
-      out += ch
-    } else if (ch === '\\' && at + 1 < typed.length) {
-      if (typed[at + 1] !== '\n') out += ch + typed[at + 1]
-      at++
-    } else {
-      if (ch === quote) quote = ''
-      else if (quote === '' && (ch === '"' || ch === "'")) quote = ch
-      out += ch
-    }
+    if (marks[at] === 'escapes' && typed[at + 1] === '\n') at++
+    else out += typed[at]
   }
   return out
 }
@@ -148,7 +139,6 @@ const unquoted = (line: string): { bare: string; flat: string; words: string; su
   let bare = ''
   let flat = ''
   let words = ''
-  let quote = ''
   let sure = !line.includes('<<') && !(line.includes('`') && line.includes('\\'))
   const inWord = (ch: string): string => (ENDS_A_WORD.test(ch) ? MASK : ch)
   const notReadAsText = (at: number): boolean => {
@@ -164,40 +154,26 @@ const unquoted = (line: string): { bare: string; flat: string; words: string; su
     }
     return true
   }
+  const { marks, closed } = shellMarks(line)
   for (let at = 0; at < line.length; at++) {
     const ch = line[at] as string
-    if (quote === "'") {
-      if (ch === "'") quote = ''
-      else {
-        flat += ch
-        words += inWord(ch)
-      }
-      bare += MASK
-    } else if (ch === '\\' && at + 1 < line.length) {
-      flat += line[at + 1]
-      words += inWord(line[at + 1] as string)
-      bare += MASK + MASK
-      at++
-    } else if (quote === '"') {
-      if (ch === '"') quote = ''
-      else {
-        if (ch === '`' || (ch === '$' && notReadAsText(at))) sure = false
-        flat += ch
-        words += inWord(ch)
-      }
-      bare += MASK
-    } else if (ch === '"' || ch === "'") {
-      if (bare.endsWith('$')) sure = false
-      quote = ch
-      bare += MASK
-    } else {
+    const mark = marks[at]
+    if (mark === 'bare') {
       if (ch === '#' && (bare === '' || COMMENT_MAY_START.test(bare[bare.length - 1] as string))) sure = false
       bare += ch
       flat += ch
       words += ch
+      continue
     }
+    if (mark === 'opens' && bare.endsWith('$')) sure = false
+    if (mark === 'double' && (ch === '`' || (ch === '$' && notReadAsText(at)))) sure = false
+    if (mark === 'single' || mark === 'double' || mark === 'escaped') {
+      flat += ch
+      words += inWord(ch)
+    }
+    bare += MASK
   }
-  return { bare, flat, words, sure: sure && quote === '' }
+  return { bare, flat, words, sure: sure && closed }
 }
 
 const withoutArrays = (bare: string): string => {
