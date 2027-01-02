@@ -507,7 +507,7 @@ const PROPOSED_OPENING = 'Proposed issues:'
 const HELD_BY_LISTS = 'merges, deploys, workflow starts, reruns and database changes'
 const HELD_UNCHECKED = 'Nothing has checked whether each is still needed, so check that yourself before doing one.'
 const HELD_CHECKED =
-  'Sleep mode checked first whether each is still needed where a fact could say so (the pull request or issue it names has closed or merged), and one a fact settled is listed under 11.n and not here. No fact says whether a workflow start or a rerun is still needed, so it checked none of those: before doing one, read the recent runs of its repository (gh run list) and leave the row undone where it already ran.'
+  'Sleep mode checked first whether each is still needed where a fact could say so (the pull request or issue it names has closed or merged), and one a fact settled is listed under 11.n and not here. No fact says whether a deploy, a database change, a workflow start or a rerun is still needed, so it checked none of those, and one sent again later in a chain, in the background or from another folder is listed though it ran: before doing one, read its target (the last deploy, whether the database already holds the change, the recent runs of its repository with gh run list) and leave the row undone where it already ran.'
 const HELD_DATABASE = 'held as a database change that deletes data or could not be told to delete nothing'
 const refusedIntro = (heldDatabases: readonly string[], rows: number, unchecked: boolean): string => {
   const rowOf = "numbered 9.n in the block below: each is a row of this morning's pickers (below)"

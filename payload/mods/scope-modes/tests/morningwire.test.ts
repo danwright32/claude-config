@@ -338,6 +338,17 @@ test('a merged pull request settles a held call whose other commands leave nothi
     expect({ call, settled: await heldMerge(call) }).toEqual({ call, settled: '#12 is closed or merged' })
 })
 
+test('a plain read of the pull request a held call merges leaves nothing undone, so the merge still settles the call; a read of another one, a read with no merge beside it and a change to it do not (#6133)', async () => {
+  for (const call of [`${MERGE_12} && gh pr view 12`, `${MERGE_12} && gh pr view 12 --json state`, `${HELPER_12} && gh pr view 12 --json state`, `${MERGE_12} && gh pr checks 12`, `gh pr view 12 && ${MERGE_12}`, `${MERGE_12} && gh pr close 12`])
+    expect({ call, settled: await heldMerge(call) }).toEqual({ call, settled: '#12 is closed or merged' })
+  const bothClosed = { reads: true as const, states: { 'o/r#12': 'closed' as const, 'o/r#13': 'closed' as const } }
+  for (const call of [`${MERGE_12} && gh pr view 13`, 'gh pr view 12', 'gh pr view 12 --json state && echo ok', `${MERGE_12} && gh pr comment 12 --body done`, `${MERGE_12} && gh pr edit 12 --add-label shipped`])
+    expect({ call, settled: await settledBy(bothClosed, 'merge a PR', call) }).toEqual({ call, settled: null })
+  const closed = { reads: true as const, states: { 'o/r#31': 'closed' as const } }
+  for (const call of ['gh pr ready 31 && gh pr view 31 && ./notify.sh', 'gh pr view 31 && ./notify.sh'])
+    expect({ call, settled: await settledBy(closed, UNCERTAIN, call) }).toEqual({ call, settled: null })
+})
+
 test('a call the reader could not tell is settled as before by its pull request or its worktree, except where it plainly holds a database change, a deploy or a workflow start (#6133)', async () => {
   const green = { reads: true as const, states: { 'o/r#31': 'open' as const }, pr: { 31: GREEN } }
   const closed = { reads: true as const, states: { 'o/r#31': 'closed' as const } }

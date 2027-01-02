@@ -1394,6 +1394,34 @@ test('asleep, a held call whose program hands the work on and returns is still k
   expect(keptCalls(s)).toEqual(HANDS_ON)
 })
 
+const OTHER_PUSH = 'git -C /other push'
+test('asleep, a push that names the folder it acts in, held while that folder is on the default branch, stays once the same words have run with that folder on another branch (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, branch: 'fix-1', branches: { '/other': 'main' } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(OTHER_PUSH, 'p1'))).toMatch(/^Blocked overnight: this would push main straight to GitHub/)
+  expect(keptCalls(s)).toEqual([OTHER_PUSH])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  expect(keptBranches(s)).toEqual(['fix-1'])
+  w.o.branches = { '/other': 'fix-2' }
+  expect(await call($ as never, bash(OTHER_PUSH, 'p2'))).toBe('ran')
+  expect(keptCalls(s)).toEqual([OTHER_PUSH])
+})
+
+const NAMES_A_FOLDER = ['supabase --workdir /repo db push', 'supabase db push --workdir=/repo']
+
+test('asleep, a held database change that names the folder it acts in is still kept once it has run, while the same change naming none comes off (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'] })
+  await start($ as never, clock)
+  const sent = [...NAMES_A_FOLDER, DB_PUSH]
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `h${k}`)) }).toEqual({ words, said: expect.stringMatching(/^Blocked overnight: this would apply database changes with supabase db push/) })
+  expect(keptCalls(s)).toEqual(sent)
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `n${k}`)) }).toEqual({ words, said: 'ran' })
+  expect(keptCalls(s)).toEqual(NAMES_A_FOLDER)
+})
+
 test('a held call let through asleep that is still running when sleep mode ends keeps its row, and the morning asks Dan about it (#6133)', withDeps, async ($, on) => {
   const { s, w, clock } = await heldByLists($, on, 'where the reader wanted a dry run first')
   w.o.whileRunning = said => {

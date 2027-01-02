@@ -1,3 +1,4 @@
+import { gitEnvNamed, gitSpellsNaming, type GitRead, type ReadCmd } from './gitplace.ts'
 import { MODE_DEF } from './modes.ts'
 import { PRIVATE_PAGE } from './mod-kit/deliver.ts'
 import { overnightData } from './overnightdata.ts'
@@ -146,6 +147,23 @@ export const oneCommandAlone = (raw: string, commands: readonly { words: string[
   if ([...behind, only.words[0]].some(word => HANDS_THE_WORK_ON.has(programName(word)))) return false
   return raw.trim().split(/\s+/).join(' ') === [...behind, ...only.words].join(' ')
 }
+
+const FOLDER_OPTION: ReadonlyMap<string, RegExp> = new Map([
+  ['supabase', /^--workdir(?:=|$)/],
+  ['npm', /^(?:-C|--prefix(?:=|$))/],
+  ['pnpm', /^(?:-C|--dir(?:=|$))/],
+  ['yarn', /^--cwd(?:=|$)/],
+  ['make', /^(?:-C|--directory(?:=|$))/],
+  ['wrangler', /^--cwd(?:=|$)/],
+])
+
+export const namesItsFolder = (raw: string, commands: readonly (ReadCmd & { git?: GitRead })[]): boolean =>
+  gitEnvNamed(raw, commands) ||
+  commands.some(c => {
+    if (c.git) return c.git.dir !== undefined || gitSpellsNaming(c.words, c.git)
+    const option = FOLDER_OPTION.get(programName(c.words[0]))
+    return option !== undefined && c.words.some(word => option.test(word))
+  })
 
 export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined
 

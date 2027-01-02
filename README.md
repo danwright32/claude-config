@@ -26498,12 +26498,15 @@ folder and branch it was held on, as one command alone, in the foreground, its r
 was not interrupted, and with the same words not held again while it ran. So the row stays for
 the morning where another guard refused the call, it failed, it went to the background or to a
 program that returns at once (`tmux`, `open`), it ran in a pipe or a chain or on another branch,
-or it was still running when sleep mode ended. Two kinds never come off this way: an action you
-ban while you sleep, and a database change the reader judged, since the same words can push
-other migrations later. The morning drops a row whose pull request GitHub shows merged only
-where the call's other commands leave nothing undone (`cd`, a print, `git pull`, a GitHub read),
-and never checks a workflow start or rerun, which the session is told to look up first. The
-detail is in `docs/mods-design.md`.
+it names the folder it acts in (`git -C`, `supabase --workdir`, `npm --prefix`), or it was still
+running when sleep mode ended. Two kinds never come off this way: an action you ban while you
+sleep, and a database change the reader judged, since the same words can push other migrations
+later. The morning drops a row whose pull request GitHub shows merged only where the call's
+other commands leave nothing undone (`cd`, a print, `git pull`, a read of that pull request or
+of runs). A call the reader could not tell is the exception: its pull request or its worktree
+settles it unless it holds a database change, a deploy, a workflow start or a rerun. No deploy,
+database change, workflow start or rerun is ever checked, so the session is told to read the
+target first. The detail is in `docs/mods-design.md`.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:

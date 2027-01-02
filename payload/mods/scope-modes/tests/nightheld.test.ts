@@ -1,7 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, neverJudged, oneCommandAlone, outweighs, ranToItsEnd, wentToBackground, comesOffOnceRun, branchOfReading, type HeldDatabase } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, neverJudged, oneCommandAlone, outweighs, ranToItsEnd, wentToBackground, comesOffOnceRun, branchOfReading, namesItsFolder, type HeldDatabase } from '../hooks/nightheld.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
+import { readCommands } from './read.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -304,5 +305,65 @@ describe('a database change held overnight keeps why it was held (#6116)', () =>
     expect(oneCommandAlone('tmux true', [{ words: ['true'], behind: ['tmux'] }])).toBe(false)
     expect(oneCommandAlone('gh pr merge 12', [])).toBe(false)
     expect(oneCommandAlone('gh pr merge 12', [{ words: ['gh', 'pr', 'merge', '12'] }, { words: ['true'] }])).toBe(false)
+  })
+  test('a call that names the folder it acts in says nothing of the folder it was sent from, by an option of git, supabase, npm, pnpm, yarn, make or wrangler or by a git setting in front (#6133)', () => {
+    const names = (raw: string) => namesItsFolder(raw, readCommands(raw))
+    for (const raw of [
+      'git -C /other push',
+      'git -C ../other push',
+      'git -C /a -C b push',
+      'git --git-dir=/other/.git push',
+      'git --git-dir /other/.git push',
+      'git --work-tree=/other push',
+      'git --work-tree /other push',
+      'git -c --work-tree=/other push',
+      'git --git-dir push',
+      'GIT_DIR=/other/.git git push',
+      'GIT_WORK_TREE=/other git push',
+      'export GIT_DIR=/other/.git; git push',
+      'rtk git -C /other push',
+      'supabase --workdir /other db push',
+      'supabase db push --workdir=/other',
+      '/opt/homebrew/bin/supabase --workdir /other db push',
+      'npm --prefix /other run migrate',
+      'npm --prefix=/other run migrate',
+      'npm -C /other run migrate',
+      'pnpm -C /other run migrate',
+      'pnpm --dir /other run migrate',
+      'pnpm --dir=/other run migrate',
+      'yarn --cwd /other migrate',
+      'yarn --cwd=/other migrate',
+      'make -C /other deploy',
+      'make -C/other deploy',
+      'make --directory=/other deploy',
+      'make --directory /other deploy',
+      'wrangler deploy --cwd /other',
+      'wrangler --cwd=/other deploy',
+    ])
+      expect({ raw, names: names(raw) }).toEqual({ raw, names: true })
+    for (const raw of [
+      'git push',
+      'git push origin fix-1',
+      'git commit -C HEAD',
+      'git log -C --stat',
+      'gh pr merge 12 --repo o/r --squash',
+      'gh pr merge 12 -R o/r --squash',
+      'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/r --squash --delete-branch',
+      'bash /opt/claude/hooks/lib/merge-when-ready.sh 12 --squash',
+      'gh workflow run deploy.yml --repo o/r',
+      'supabase db push',
+      'supabase db push --linked',
+      'supabase db push -C /other',
+      'npm run migrate',
+      'yarn migrate',
+      'yarn -C /other migrate',
+      'wrangler deploy',
+      'wrangler deploy -C /other',
+      'curl -C - -O https://example.com/f',
+      'grep -C 3 push notes.txt',
+      'echo --workdir /other',
+      'cat --prefix',
+    ])
+      expect({ raw, names: names(raw) }).toEqual({ raw, names: false })
   })
 })

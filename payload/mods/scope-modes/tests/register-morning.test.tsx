@@ -633,6 +633,21 @@ test("a database change the night's lists held with the mark is a 9.n row that k
   expect((await morningTool6116($, { rows: [{ ...push, needs: 'cannot-be-undone' }, up] }, 't3')).deny).toBeUndefined()
 })
 
+test('no fact settles a row held with the mark, even one whose every command a closed pull request answers for, banned or held by the lists (#6116, #6133)', withDeps, async ($, on) => {
+  const listed = 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change'
+  const m = await morningAfter6116($, on, [
+    { label: 'close a marked pull request', call: 'gh pr close 44 --delete-branch', banned: true, database: { deletes: true, why: DROPS_6116 } },
+    { label: 'close a listed pull request', call: 'gh pr close 44', why: listed, database: { deletes: false, why: 'no dry run of /repo was found in this session' } },
+    { label: 'close a plain pull request', call: 'gh pr close 44 --repo o/r', banned: true },
+  ])
+  expect(m).toContain(`9.1 close a marked pull request. Held because it deletes data: ${DROPS_6116}. The call refused: gh pr close 44 --delete-branch`)
+  expect(m).toContain(`9.2 close a listed pull request (${listed}). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: gh pr close 44`)
+  expect(m).toContain('close a plain pull request: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('close a marked pull request: not asked')
+  expect(m).not.toContain('close a listed pull request: not asked')
+  expect(m).not.toContain('9.3 ')
+})
+
 const kept6116 = (mustAsk?: unknown) => ({ required: [['9.1', null]], put: [], facts: [], ...(mustAsk === undefined ? {} : { mustAsk }), key: null, keys: [], his: [], unsettled: [], ticked: [], numbered: [] })
 const push6116 = { n: '9.1', kind: 'do', says: 'Apply the pending migration, which drops a column and its data', recommend: true }
 

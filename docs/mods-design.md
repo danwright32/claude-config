@@ -2854,6 +2854,18 @@ for one) is still asked once at bedtime and closed if unanswered.
   (`HANDS_THE_WORK_ON`, by the program's name: `tmux`, `screen`, `coproc`, `launchctl`, `at`,
   `open`, `osascript`). That list is names, so a program of the kind that is not on it is read
   as having run.
+  The folder named: a row's folder and branch are those its call was sent from, so they say
+  nothing of a command that names the folder it acts in. `git -C /other push` held while `/other`
+  is on main would come off once the same words ran with `/other` on another branch. Such a call
+  keeps its row (`namesItsFolder`): git's `-C` as mod-kit's git reader hands it on, `--git-dir`
+  or `--work-tree` spelled before the subcommand (`gitSpellsNaming`), GIT_DIR or GIT_WORK_TREE
+  set anywhere in the call (`gitEnvNamed`), and by the program's name
+  `supabase --workdir`, `npm --prefix` and `-C`, `pnpm --dir` and `-C`, `yarn --cwd`,
+  `make --directory` and `-C`, and `wrangler --cwd`, each with its value joined by `=` too. `-C`
+  is read only for those programs and only before git's subcommand. The named folder is not
+  resolved and its branch not compared: keeping the row costs one question and loses nothing. A
+  merge names its pull request and `--repo`, which is no folder, so it still comes off, through
+  `merge-when-ready.sh` too.
   The mark: a row kept as banned never comes off this way, whatever else it carries, and `banned`
   means one thing: Dan bans the action (`overnightWhy`). The reader's own refusal of a database
   change is kept with its mark and without `banned` (`keepRefused`), and every reader of a held
@@ -2878,20 +2890,30 @@ for one) is still asked once at bedtime and closed if unanswered.
   `merge-when-ready.sh` included, and that is how a merge sent to the background leaves the list.
   A merged pull request settles only the merge. The call is asked where any other command of it
   is not known to leave nothing undone (`leavesNothingUndone`): a `cd` or `pushd`, a program that
-  only reads or prints (`commandReads`), `sleep`, `wait`, a git command of `GIT_IN_WORKTREE`, a
-  gh read of `GH_READS`, and none of them writing a file. It is decided by what is known to be
-  harmless and never by a list of dangerous commands, so `gh pr merge 12 && supabase db push` is
-  asked, and so is a merge beside `git fetch`, a `gh api` read, a program behind `time` or one
-  nobody listed: each costs one question. A call the reader could not tell (`UNCERTAIN_CALL`) is
+  only reads or prints (`commandReads`), `sleep`, `wait`, the brackets of a group, a git command
+  of `GIT_IN_WORKTREE`, a gh read of `GH_READS` outside `gh pr` and `gh issue`, and none of them
+  writing a file. It is decided by what is known to be harmless and never by a list of dangerous
+  commands, so `gh pr merge 12 && supabase db push` is asked, and so is a merge beside
+  `git fetch`, a `gh api` read, a program behind `time` or one nobody listed: each costs one
+  question. A `gh pr` or `gh issue` command is read for its number, never by that list, and one
+  that names none keeps the row. One that is moot once the item is closed (a merge, a close)
+  lets the closed item settle the call. A plain read (`gh pr view 12`, `gh pr checks 12`) does
+  too where the same call also merges or closes that item, which is how a session confirms its
+  merge. A read of another item, a read with nothing beside it that the closing answers, and any
+  change to the item (a comment, an edit) keep the row. A call the reader could not tell
+  (`UNCERTAIN_CALL`) is
   one whose commands cannot be listed that way, so a fact about its pull request or its worktree
   settles it as before, except where it plainly holds a database change, a deploy, a workflow
   start or a rerun that this mod's own readers name (`plainlyOutlasts`:
   `databaseRefusal` and `actsOf`). What that leaves: such a call whose other step neither of those
-  readers names, a script that deploys say, is still settled by its pull request.
-  No fact settles a workflow start or a rerun, so one that went to the background is offered
-  again as a 4.n row, to run where Dan ticks it or Claude recommends it, though it may have run.
-  The morning prompt says so (`HELD_CHECKED` in `hooks/wake.ts`): nothing checked those, so the
-  session reads the repository's recent runs first and leaves the row undone where it already
+  readers names, a script that deploys say, is still settled by its pull request, and a read of
+  its pull request never stands in for a merge there.
+  No fact settles a deploy, a database change, a workflow start or a rerun, so one that ran in a
+  chain, in the background or from another folder is offered again as a 4.n row, to run where
+  Dan ticks it or Claude recommends it, though it may have run. The morning prompt says so once
+  for all four (`HELD_CHECKED` in `hooks/wake.ts`): nothing checked those, so the session reads
+  the target first (the last deploy, whether the database holds the change, the repository's
+  recent runs) and leaves the row undone where it already
   ran. A 9.n database change may have run too, since a judged mark never comes off and a chain
   keeps its row, and its opening words tell the session to read whether the database already
   holds the change, and never to run a file of statements a second time.

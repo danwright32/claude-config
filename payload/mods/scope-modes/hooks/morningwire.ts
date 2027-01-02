@@ -369,6 +369,8 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
   }
   const moved = movesFolder(judged)
+  const mootWhenClosed = new Set<string>()
+  const onlyRead = new Set<string>()
   const actsWhenClosed = new Set<string>()
   for (const c of judged) {
     const reading = readingOf(c)
@@ -377,8 +379,12 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     const repo = run?.repo ?? own
     if (!run || !repo) return null
     named.push({ repo, number: run.number })
-    if (c.mergeHelper === undefined && !MOOT_WHEN_CLOSED[reading.sub]?.has(reading.act)) actsWhenClosed.add(`${repo}#${run.number}`)
+    const key = `${repo}#${run.number}`
+    if (c.mergeHelper !== undefined || MOOT_WHEN_CLOSED[reading.sub]?.has(reading.act)) mootWhenClosed.add(key)
+    else if (!uncertain && c.gh && ghOnlyReads(c.gh)) onlyRead.add(key)
+    else actsWhenClosed.add(key)
   }
+  for (const key of onlyRead) if (!mootWhenClosed.has(key)) actsWhenClosed.add(key)
   const said: string[] = []
   const seen = new Set<string>()
   for (const item of named) {

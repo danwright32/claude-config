@@ -210,7 +210,7 @@ import {
   type Run,
   type Unread,
 } from './branchasked.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, branchOfReading, comesOffOnceRun, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, oneCommandAlone, outweighs, ranToItsEnd, type HeldBranch, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, branchOfReading, comesOffOnceRun, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, namesItsFolder, oneCommandAlone, outweighs, ranToItsEnd, type HeldBranch, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -3299,7 +3299,8 @@ const heldStanding = async ($: EngineInterface, call: string, agentId: unknown):
 }
 const noLongerHeld = async ($: EngineInterface, stood: HeldItem, raw: string): Promise<void> => {
   try {
-    if (raw && !oneCommandAlone(raw, await $.modkit.pipeline({ command: raw }))) return
+    const commands = raw ? await readCommands($, raw) : []
+    if (raw && (!oneCommandAlone(raw, commands) || namesItsFolder(raw, commands))) return
     if (!(await heldList($)).includes(stood)) return
     if ((await sleepNow($)).state !== 'asleep') return
     await changeHeld($, list => list.filter(h => h !== stood))
