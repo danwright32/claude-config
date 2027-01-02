@@ -338,7 +338,7 @@ export const morningPrompt = (o: {
     data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
-    out.push(`The ${HELD_BY_LISTS} the night's lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ` + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
+    out.push(`The ${HELD_BY_LISTS} the night's lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ` + (o.uncheckedHeld ? HELD_UNCHECKED : HELD_CHECKED))
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   if (o.needsUnread !== undefined)
@@ -506,6 +506,8 @@ const READ_REPORT = (path: string) => `read the whole night's report at ${path} 
 const PROPOSED_OPENING = 'Proposed issues:'
 const HELD_BY_LISTS = 'merges, deploys, workflow starts, reruns and database changes'
 const HELD_UNCHECKED = 'Nothing has checked whether each is still needed, so check that yourself before doing one.'
+const HELD_CHECKED =
+  'Sleep mode checked first whether each is still needed where a fact could say so (the pull request or issue it names has closed or merged), and one a fact settled is listed under 11.n and not here. No fact says whether a workflow start or a rerun is still needed, so it checked none of those: before doing one, read the recent runs of its repository (gh run list) and leave the row undone where it already ran.'
 const HELD_DATABASE = 'held as a database change that deletes data or could not be told to delete nothing'
 const refusedIntro = (heldDatabases: readonly string[], rows: number, unchecked: boolean): string => {
   const rowOf = "numbered 9.n in the block below: each is a row of this morning's pickers (below)"
@@ -521,7 +523,7 @@ const databaseAsked = (rows: readonly string[]): string => {
   const one = rows.length === 1
   const named = listOf(rows)
   const [it, each] = one ? ['it', 'it'] : ['one', 'each']
-  return `${named} ${one ? 'is a database change' : 'are database changes'} sleep mode held because ${one ? 'it' : 'each'} deletes data, or could not be told to delete nothing, as its line in the block says: ${each} is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether ${it} is still needed, and no fact settles ${it}. Give ${each} "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses ${it} given any other way.`
+  return `${named} ${one ? 'is a database change' : 'are database changes'} sleep mode held because ${one ? 'it' : 'each'} deletes data, or could not be told to delete nothing, as its line in the block says: ${each} is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether ${it} is still needed, or whether ${it} has run since: a held call sent again later as one step of a longer command, in the background or from another folder stays in this list though it ran. No fact settles ${it}, so before running ${it} read whether the database already holds its change and say what you found in its "says", and never run a file of statements a second time. Give ${each} "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses ${it} given any other way.`
 }
 const JUDGE_OPENING = "Dan does not read the night's report, so this session judges it for him"
 

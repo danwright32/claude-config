@@ -210,7 +210,7 @@ import {
   type Run,
   type Unread,
 } from './branchasked.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, comesOffOnceRun, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, oneCommandAlone, outweighs, ranToItsEnd, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, branchOfReading, comesOffOnceRun, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, oneCommandAlone, outweighs, ranToItsEnd, type HeldBranch, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -2264,7 +2264,7 @@ const endedNight = (record: SleepRecord | null, self: string): Night => ({
   offers: true,
   ...(typeof record?.generation === 'string' ? {} : { unread: 'the sleep record names no generation' }),
 })
-type HeldItem = HeldDelivery & { why?: string; banned?: true; database?: HeldDatabase; folder?: string }
+type HeldItem = HeldDelivery & { why?: string; banned?: true; database?: HeldDatabase; folder?: string; branch?: HeldBranch }
 
 // What the morning picker (#4561) needs of this mod, bound to the session.
 const morningIo = ($: EngineInterface): MorningIo => ({
@@ -3254,6 +3254,7 @@ const heldTwice = (was: HeldItem | undefined, h: HeldItem): HeldItem => {
   const said = was !== undefined && (database === undefined || (h.why === undefined && (was.why !== undefined || heavier))) ? was : h
   const mark = database === undefined ? was?.database : heavier ? kept : database
   const folder = was === undefined || was.folder === h.folder ? h.folder : undefined
+  const branch = was === undefined || was.branch === h.branch ? h.branch : undefined
   return {
     label: said.label,
     call: h.call,
@@ -3261,6 +3262,7 @@ const heldTwice = (was: HeldItem | undefined, h: HeldItem): HeldItem => {
     ...(h.banned || was?.banned ? { banned: true as const } : {}),
     ...(mark !== undefined ? { database: mark } : {}),
     ...(folder ? { folder } : {}),
+    ...(branch !== undefined ? { branch } : {}),
   }
 }
 const sentFrom = async ($: EngineInterface, agentId: unknown): Promise<string> => {
@@ -3271,17 +3273,29 @@ const sentFrom = async ($: EngineInterface, agentId: unknown): Promise<string> =
     return ''
   }
 }
+const branchIn = async ($: EngineInterface, folder: string): Promise<HeldBranch | undefined> => {
+  if (!folder) return undefined
+  try {
+    return branchOfReading(await $.modkit.branch({ path: folder }))
+  } catch (err) {
+    $.ui.log(`scope-modes: the branch checked out where a held call was sent from could not be read (${msg(err)}), so what this session held of it stays for the morning`, { to: 'debug' })
+    return undefined
+  }
+}
 const keepForWake = async ($: EngineInterface, h: HeldItem, agentId: unknown): Promise<void> => {
   const folder = await sentFrom($, agentId)
+  const branch = await branchIn($, folder)
   await changeHeld($, held => {
     const was = held.find(x => x.call === h.call)
-    const row = heldTwice(was, { ...h, ...(folder ? { folder } : {}) })
+    const row = heldTwice(was, { ...h, ...(folder ? { folder } : {}), ...(branch !== undefined ? { branch } : {}) })
     return was ? held.map(x => (x === was ? row : x)) : [...held, row]
   })
 }
 const heldStanding = async ($: EngineInterface, call: string, agentId: unknown): Promise<HeldItem | undefined> => {
   const row = (await heldList($)).find(h => h.call === call)
-  return row !== undefined && comesOffOnceRun(row, await sentFrom($, agentId)) ? row : undefined
+  if (row === undefined) return undefined
+  const folder = await sentFrom($, agentId)
+  return comesOffOnceRun(row, { folder, branch: await branchIn($, folder) }) ? row : undefined
 }
 const noLongerHeld = async ($: EngineInterface, stood: HeldItem, raw: string): Promise<void> => {
   try {

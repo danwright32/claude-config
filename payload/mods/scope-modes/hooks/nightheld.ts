@@ -99,24 +99,52 @@ const weight = (mark: HeldDatabase): number => (mark.deletes ? 3 : mark.why === 
 
 export const outweighs = (kept: HeldDatabase, newer: HeldDatabase): boolean => weight(kept) > weight(newer)
 
-export const comesOffOnceRun = (row: { banned?: unknown; database?: unknown; folder?: unknown }, sentFrom: string): boolean =>
-  !row.banned && (row.database === undefined || neverJudged(row.database)) && typeof row.folder === 'string' && row.folder !== '' && row.folder === sentFrom
+export type HeldBranch = string | null
+
+const branchKept = (stored: unknown): HeldBranch | undefined => (stored === null || (typeof stored === 'string' && stored !== '') ? stored : undefined)
+
+export const branchOfReading = (reading: unknown): HeldBranch | undefined =>
+  reading === null ? null : typeof reading === 'object' ? branchKept((reading as { branch?: unknown }).branch ?? undefined) : undefined
+
+export const comesOffOnceRun = (row: { banned?: unknown; database?: unknown; folder?: unknown; branch?: unknown }, sentFrom: { folder: string; branch: HeldBranch | undefined }): boolean => {
+  const heldOn = branchKept(row.branch)
+  return (
+    !row.banned &&
+    (row.database === undefined || neverJudged(row.database)) &&
+    typeof row.folder === 'string' &&
+    row.folder !== '' &&
+    row.folder === sentFrom.folder &&
+    heldOn !== undefined &&
+    heldOn === sentFrom.branch
+  )
+}
 
 type Returned = { deny?: unknown; isError?: unknown; result?: unknown; text?: unknown }
 
 const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
 
-const resultOf = (r: Returned): { backgroundTaskId?: unknown; interrupted?: unknown } => (typeof r.result === 'object' && r.result !== null ? r.result : {})
+const resultOf = (r: Returned): { backgroundTaskId?: unknown; interrupted?: unknown; stdout?: unknown } => (typeof r.result === 'object' && r.result !== null ? r.result : {})
 
 export const wentToBackground = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
   tool === 'Monitor' || input.run_in_background === true || typeof resultOf(r).backgroundTaskId === 'string' || MOVED_TO_BACKGROUND.test(String(r.text ?? '').trimStart())
 
+const endedUninterrupted = (tool: string, r: Returned): boolean => {
+  const result = resultOf(r)
+  return tool === 'Bash' ? result.interrupted === false && typeof result.stdout === 'string' : result.interrupted !== true
+}
+
 export const ranToItsEnd = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
-  !r.deny && !r.isError && resultOf(r).interrupted !== true && !wentToBackground(tool, input, r)
+  !r.deny && !r.isError && endedUninterrupted(tool, r) && !wentToBackground(tool, input, r)
+
+const HANDS_THE_WORK_ON: ReadonlySet<string> = new Set(['tmux', 'screen', 'coproc', 'launchctl', 'at', 'open', 'osascript'])
+const programName = (word: string | undefined): string => (word ?? '').split('/').pop() ?? ''
 
 export const oneCommandAlone = (raw: string, commands: readonly { words: string[]; behind?: string[] }[]): boolean => {
   const [only, ...more] = commands
-  return only !== undefined && more.length === 0 && raw.trim().split(/\s+/).join(' ') === [...(only.behind ?? []), ...only.words].join(' ')
+  if (only === undefined || more.length > 0) return false
+  const behind = only.behind ?? []
+  if ([...behind, only.words[0]].some(word => HANDS_THE_WORK_ON.has(programName(word)))) return false
+  return raw.trim().split(/\s+/).join(' ') === [...behind, ...only.words].join(' ')
 }
 
 export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined

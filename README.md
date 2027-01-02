@@ -26109,18 +26109,21 @@ the session would recommend, where an unmarked one says only if it needs you. On
 (`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
 read that failed. A newer hold with no mark keeps the stored label, reason and mark, and adds its
 ban where it is an action you ban. One that carries a mark gives the row its own label and reason
-where it brings a reason or the stored row had none. Of two marks the heavier stays, and the newer
+where it brings a reason or the stored row had none, except that one bringing no reason keeps the
+stored label where the stored mark is the heavier. Of two marks the heavier stays, and the newer
 of two alike: deleting data, then a mark that cannot be read, then a change the reader judged,
 then one it never judged.
 A held row comes off the list only once its own call has run to its end (#6133): sent from the
-folder it was held in, as one command alone, in the foreground, not interrupted, and with the
-same words not held again while it ran. So in the morning you are still asked about a held call
-another guard refused, one that failed, one sent to the background, one in a pipe or a chain
-(`cd x && ...` too), and one still running when sleep mode ended. Two kinds never come off this
-way: an action you ban while you sleep, and a database change the reader judged (it deletes data,
-or holds something the reader cannot read), since the same words can push other migrations later.
-The morning itself drops a merge GitHub shows merged; a workflow start sent to the background is
-offered again. The detail is in `docs/mods-design.md`.
+folder and branch it was held on, as one command alone, in the foreground, its result saying it
+was not interrupted, and with the same words not held again while it ran. So the row stays for
+the morning where another guard refused the call, it failed, it went to the background or to a
+program that returns at once (`tmux`, `open`), it ran in a pipe or a chain or on another branch,
+or it was still running when sleep mode ended. Two kinds never come off this way: an action you
+ban while you sleep, and a database change the reader judged, since the same words can push
+other migrations later. The morning drops a row whose pull request GitHub shows merged only
+where the call's other commands leave nothing undone (`cd`, a print, `git pull`, a GitHub read),
+and never checks a workflow start or rerun, which the session is told to look up first. The
+detail is in `docs/mods-design.md`.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:

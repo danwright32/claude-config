@@ -2816,15 +2816,24 @@ for one) is still asked once at bedtime and closed if unanswered.
   same words are refused again while the call runs, the row that stood is gone from the list and
   nothing comes off.
   The place: a row records the folder its call was sent from (`folder`, from `senderFolder`, so a
-  subagent's own folder for its call) and comes off only for a call sent from that folder
-  (`comesOffOnceRun` in `hooks/nightheld.ts`), a merge and a workflow start included. A folder
-  that cannot be read on either side keeps the row, and so does a row stored with none, as every
-  row an earlier version stored is. The same words held from two folders are one row whose folder
-  `heldTwice` drops, so it never comes off and the morning asks once. Two rows would lose nothing
-  more and ask the same words twice, since rows were always one to a call and the morning prints
-  no folder.
+  subagent's own folder for its call) and the branch checked out there (`branch`, from mod-kit's
+  branch reader through `branchIn`), and comes off only for a call sent from that folder on that
+  branch (`comesOffOnceRun` in `hooks/nightheld.ts`), a merge and a workflow start included. So
+  `git push` held on main stays when the same words later push another branch from that folder.
+  The branch is read once as a call is held, and once more where a call sleep mode lets through
+  matches a row, never on any other call. A folder or a branch that cannot be read on either
+  side keeps the row, a detached head among them, and so does a row stored without either, as
+  every row an earlier version stored is. A folder in no repository has no branch to differ, so
+  its row records that (`branch` is null) and the folder alone decides. The same words held from
+  two folders, or on two branches of one, are one row whose folder or branch `heldTwice` drops,
+  so it never comes off and the morning asks once. Two rows would lose nothing more and ask the
+  same words twice, since rows were always one to a call and the morning prints no folder.
   The run (`ranToItsEnd`): not refused by a hook beneath, not thrown, no errored result, not
-  `interrupted`, and not in the background. A refusal at Claude Code's permission prompt or by
+  interrupted, and not in the background. For a Bash call the result itself must say so:
+  `interrupted` is false and `stdout` is text, the two fields Claude Code's type file gives every
+  Bash result and the design round guard's `suiteEnded` asks for, so a result in a form this hook
+  cannot read keeps the row. Another tool's call must only not say it was interrupted, since a
+  connector's result has neither field. A refusal at Claude Code's permission prompt or by
   auto mode's check reaches this hook as an errored result with no deny, as a command that ran
   and failed does (#3811), so it keeps the row too. In the background (`wentToBackground`) means
   `run_in_background`, a result naming a `backgroundTaskId`, a result whose text opens with the
@@ -2840,7 +2849,11 @@ for one) is still asked once at bedtime and closed if unanswered.
   or `time`). A pipe, `;`, a new line, `||`, `&`, `!`, a group, a substitution, a quoted word, a
   variable set in front and `&&` all keep the row. `&&` alone would be safe, but the shared
   reader hands over the commands without the operator between them (#724) and no second shell
-  reader is written for it, so `cd x && supabase db push` keeps its row.
+  reader is written for it, so `cd x && supabase db push` keeps its row. So does one command
+  whose program hands the work on and returns, since its exit says only that the work started
+  (`HANDS_THE_WORK_ON`, by the program's name: `tmux`, `screen`, `coproc`, `launchctl`, `at`,
+  `open`, `osascript`). That list is names, so a program of the kind that is not on it is read
+  as having run.
   The mark: a row kept as banned never comes off this way, whatever else it carries, and `banned`
   means one thing: Dan bans the action (`overnightWhy`). The reader's own refusal of a database
   change is kept with its mark and without `banned` (`keepRefused`), and every reader of a held
@@ -2863,8 +2876,25 @@ for one) is still asked once at bedtime and closed if unanswered.
   The morning: a kept row costs one question, and a merge not that. `stillNeeded` drops a held
   merge GitHub shows merged or closed (`heldSettled` in `hooks/morningwire.ts`), one sent through
   `merge-when-ready.sh` included, and that is how a merge sent to the background leaves the list.
+  A merged pull request settles only the merge. The call is asked where any other command of it
+  is not known to leave nothing undone (`leavesNothingUndone`): a `cd` or `pushd`, a program that
+  only reads or prints (`commandReads`), `sleep`, `wait`, a git command of `GIT_IN_WORKTREE`, a
+  gh read of `GH_READS`, and none of them writing a file. It is decided by what is known to be
+  harmless and never by a list of dangerous commands, so `gh pr merge 12 && supabase db push` is
+  asked, and so is a merge beside `git fetch`, a `gh api` read, a program behind `time` or one
+  nobody listed: each costs one question. A call the reader could not tell (`UNCERTAIN_CALL`) is
+  one whose commands cannot be listed that way, so a fact about its pull request or its worktree
+  settles it as before, except where it plainly holds a database change, a deploy, a workflow
+  start or a rerun that this mod's own readers name (`plainlyOutlasts`:
+  `databaseRefusal` and `actsOf`). What that leaves: such a call whose other step neither of those
+  readers names, a script that deploys say, is still settled by its pull request.
   No fact settles a workflow start or a rerun, so one that went to the background is offered
   again as a 4.n row, to run where Dan ticks it or Claude recommends it, though it may have run.
+  The morning prompt says so (`HELD_CHECKED` in `hooks/wake.ts`): nothing checked those, so the
+  session reads the repository's recent runs first and leaves the row undone where it already
+  ran. A 9.n database change may have run too, since a judged mark never comes off and a chain
+  keeps its row, and its opening words tell the session to read whether the database already
+  holds the change, and never to run a file of statements a second time.
   Sleep mode is read again once the call is back, and a call that ended after sleep mode did
   leaves its row, so the morning still names it. Taking a row off never changes the call's
   result, and a list that cannot be written is logged.
