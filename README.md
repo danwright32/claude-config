@@ -14828,15 +14828,18 @@ State is in `~/.claude/state/dated-corrections/` on each Mac and is never synced
 and `runs/<model>` (one time each), `last-learned`, `installed`, `last-offered` and the re-test's
 `lock`. It is per Mac because each Mac re-tests against its own sessions.
 
-## Six hard rules are refused before a command breaks them
+## Seven hard rules are refused before a command breaks them
 
 The global rules hold sentences that say never or always about a command by name, and each held
 only while a session remembered it. Over the 441,558 Bash calls of 30 days on the work MacBook (to
 2026-12-18), rg's `-r` was written as grep's recursive flag six times, by the main session and by
-agents, with the rule line loaded each time. The other five rules below were not broken once in
+agents, with the rule line loaded each time. The next five rules below were not broken once in
 that month, and each does its harm quietly when it is: an account switch changes the account for
 every session on the Mac, and a stash pop can take another session's work (claude-config#5333). So
-a gate refuses them before they run.
+a gate refuses them before they run. The seventh, `hidden-session`, was added on 2027-01-01 and
+holds no line of the global rules: it is the gate's half of
+[a session started for a test settling nobody's held notes](#a-session-started-for-a-test-settles-nobody-elses-held-notes)
+(claude-config#6159).
 
 - **The gate**, `hooks/check-command-rules.sh`, on every Bash call, with its judge
   `hooks/command_rules_gate.py` on the shared reader `hooks/lib/shell-words.py`. Each rule is a row
@@ -14868,6 +14871,25 @@ a gate refuses them before they run.
     (`-R`) and an open in a text editor (`-e`, `-t`, `-f`) pass.
   - `bbedit-front-window`: BBEdit's `bbedit_tool` helper without `--front-window`. With `-F` the
     refusal says the helper does not accept it.
+  - `hidden-session`: a command that starts a Claude session (`claude`, `claude -p`, `claude
+    --resume`, `claude --bg`, by its name or a path to it) with the real settings and no word that
+    it is a test. It passes with any one of four forms, each judged by its value and never by
+    being there. `CLAUDE_DETACHED_RUN=1` (any value that is written out and not empty) on the
+    command, handed to it by `env`, exported earlier in the call, or already set in the session
+    that types it, says it is a test. A `HOME` of its own keeps the real settings out: `HOME=`
+    with nothing, `$HOME`, `~`, a path that leads to the real home through a link or `..`, and a
+    folder whose `.claude` is a link to the real one are the real home and are refused.
+    `--setting-sources` passes when no source it names is `user` (`local`, `project,local`, an
+    empty value), and with the flag written twice both must. Hooks are off with `--bare`,
+    `--safe-mode`, or a `--settings` whose JSON, inline or in a file that is there, holds
+    `"disableAllHooks": true`; `false`, the string `"true"`, a file that cannot be read and a
+    value only the shell knows are refused. `claude --version`, `--help`, `command -v claude` and
+    the subcommands that start no session pass as they are (`mcp`, `plugin`, `update`, `doctor`,
+    `auth`, `agents` and the others `claude --help` of 2.1.358 lists, but for `respawn`, which
+    restarts one). A start handed to tmux (`tmux new-session 'claude'`, and `new-window`,
+    `split-window`, `respawn-pane`, `respawn-window`) is read the same way, and there only a form
+    written inside the command tmux runs, or with tmux's own `-e`, counts: tmux gives the new
+    session its server's settings, never those of the line that called it.
 
   A rule is asked of each command the call runs, as the reader gives it: past `cd`, a chain, a
   subshell, a substitution, assignments and runners (`rtk`, `env`, `sudo`, `xargs`), with quoting
@@ -14882,20 +14904,43 @@ a gate refuses them before they run.
   (`hooks/lib/word-position-scan.py`), so for `gh-account` and `git-stash` a text that names the
   program and the rule's words is refused, whatever stands in front of the program
   (`sudo -u dan gh auth login`, `timeout 5 git stash pop`), and a mention with it
-  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other four it refuses a
+  (`echo "gh auth switch is refused"`, `git log --grep stash`). For the other five it refuses a
   command whose text plainly runs one at the start of a command or of a quoted string, which
   takes a quoted mention for a command and does not see one behind a runner it does not know
-  (`timeout 5 rg -rl foo .` passes with the reader gone). Neither kind knows the folder a search
+  (`timeout 5 rg -rl foo .` passes with the reader gone). For `hidden-session` that reading takes
+  `claude` alone, with a flag other than `--version` or `--help`, or with a quoted prompt for a
+  start, so a prompt with no quotes passes there, and it takes any of the four forms by its being
+  in the text (a `HOME=`, a `--setting-sources`), since it cannot read a value. Neither kind knows the folder a search
   runs in or always passes a help flag, and neither sees a word that only a pair of
   braces makes (`git sta{sh,sh} pop` passes with the reader gone). All of this was measured on
   2026-12-18. In the month replayed the judge read every command handed to it, so the crude
   reading decided none.
 - **What it does not refuse.** A `-r` given a word that is no path and names nothing in the
   folder (`rg -n foo -r X`), which the words cannot tell from a real replacement: 4 of the
-  month's 15 uses of the flag. A script file that runs one of the six, since the gate reads the
+  month's 15 uses of the flag. A script file that runs one of the seven, since the gate reads the
   call's text and never a file it names. A program that runs one of them itself (a python
   `subprocess`, an `osascript`). The active account changed some other way than gh's own three
-  commands. And `open` on a file of a kind not listed above.
+  commands. And `open` on a file of a kind not listed above. Of a session's start it also does
+  not see: keys typed into a terminal that is already open (`tmux send-keys`, `screen`,
+  `expect`); a program named by a variable (`"$CLAUDE_BIN" -p`) or run as a package (`npx
+  @anthropic-ai/claude-code`); a `HOME` given as a variable or a command's output, which passes
+  as a home of its own whatever it holds; and the mark taken away again by `env -u` or `env -i`
+  in a session that carries it. A variable set on a line of its own with no `export` reaches the
+  session only where the name is already exported, so it is counted for `HOME`, which always is,
+  and for a name the call or the session exported before it, and for no other. An `export`, a
+  variable set alone or an `unset` made in a subshell or a substitution ends where that shell
+  ends: it counts for a start inside it and for none after it. One made in a pipeline or sent to
+  the background takes the name out of the count from there on, since shells differ on whether a
+  pipeline's last command runs in the shell itself. Where the reader gives no shells for a text
+  (one fed to a shell through a heredoc or a pipe, or one only its crude cut can read) every
+  name set or unset in it is taken out the same way, so a start after it is refused. Still not
+  seen: an `export` in braces that are piped or sent to the background, one a condition skips
+  (`false && export ...`), and a mark or a home undone inside `eval` or a sourced file, which
+  changes nothing outside it for this gate. Nothing reads what Dan types
+  in a terminal of his own. A command he types with `!` inside a session was not measured: the 14
+  days of records read on 2027-01-01 hold 3 such commands and no hook's answer to any. If Claude
+  Code puts it through this gate he sees the `BLOCKED:` lines above, the command does not run,
+  and he types it again with one of the four forms; if it does not, it runs unread.
 - **The ledger**, `hooks/lib/command-rules-ledger.tsv`, which says for every line of the global
   `CLAUDE.md` holding a never word (never, always, do not, don't, must not, NOT) beside a
   backticked name what holds it: a rule of this gate, another hook or mod, or a written reason
@@ -14903,7 +14948,8 @@ a gate refuses them before they run.
   row naming a file that is not there or a hook nothing registers, on a rule row the judge's
   table does not hold and a rule of the table no row names, and on a prose row with no reason. So
   a rule written tomorrow gets a check, or a reason, on the day it is written. On 2026-12-18 it
-  held 36 rows: 6 rules, 11 hooks and mods, 19 prose.
+  held 36 rows: 6 rules, 11 hooks and mods, 19 prose. The row of `hidden-session`, added on
+  2027-01-01, is a rule row with no line of the global rules behind it, which the suite allows.
 - **The replay**, `tools/command-rules-replay.py`, run by hand on either Mac. It reads the Bash
   calls in this Mac's session transcripts of the last 30 days (`--days`), each once by its id,
   hands every command whose text holds a word a rule is about to the judge, and prints tallies
@@ -14916,7 +14962,69 @@ a gate refuses them before they run.
   `rg-replace`, and the hook refused the same 6 and passed all 148 sampled. Five of the six are recorded mistakes (one `-rn`, four `-r .`) and the sixth
   is a probe this issue's own work ran. A sixth recorded mistake, `-r scripts`, ran in a worktree
   folder that has since been removed, so the replay cannot ask whether `scripts` was there; the
-  hook asks while the folder exists. The personal MacBook's transcripts were not measured.
+  hook asks while the folder exists. The personal MacBook's transcripts were not measured then.
+  On the personal MacBook on 2027-01-01, over 14 days and with `hidden-session` in the table:
+  9,609 transcripts, 113,572 Bash calls, 26,088 handed to the judge, 7 refused (3 by
+  `rg-replace`, 4 by `hidden-session`), and the hook refused the same 7 and passed all 48
+  sampled. The four are one probe written four ways that day, a `claude -p` with the real
+  settings that counts the tokens and tools a session starts with. Every other start in those
+  records carried one of the four forms or started no session (`claude plugin` 1,120 times,
+  `--version` 35, `--help` 9, `command -v claude` 3, and 2 `claude -p` with an empty
+  `--setting-sources`). The replay takes `claude` for a rule's word only where it stands as a
+  command's word, so a path under `~/.claude` hands nothing to the judge, and it judges as a
+  session without the mark wherever it is run.
+
+## A session started for a test settles nobody else's held notes
+
+A Claude session started by a command, to test a mod or to measure something, loads the real
+settings unless its starter says otherwise, so its turn ends run the real end of turn hooks on
+the real records. On 2026-12-31 at about 3:35 PM ET one such session ran the issue review: it
+marked five notes another session was holding as filed, wrote shortened copies in their place
+and marked four other sessions' records as seen. The full notes were still in the spool's
+`.filed.jsonl`, so nothing was lost (claude-config#6159). Three things now stop it, and none of
+them guesses: a session is a test only where its starter set the mark `CLAUDE_DETACHED_RUN`, or
+a suite's own run id (`CLAUDE_SUITE_RUN_ID`) is set. The folder it runs in, whether it is
+headless and whether another session started it decide nothing, so a real session working in a
+temporary folder, or a headless job with no mark, is reviewed like any other.
+
+- **The findings spool keeps its hands off.** One function of `hooks/lib/issue-spool.sh`,
+  `issue_spool_hands_off`, answers for every command that changes the spool. Under a suite it
+  refuses each write to the real spool (`note`, `append`, `mark-ended`), as it did, and now each
+  command that settles notes too: `clear`, `file-errors`, `file-muted`, the weekly stamp
+  `muted-sent`, and the review's two commands for seen marks, `keep-ledgers`, which copies them
+  beside the spool, and `sweep-stamps`, which removes spent ones. In a session that carries the
+  mark it refuses only those six, so a headless job's `note` is still kept. Seen marks are what
+  the incident was about, so a marked session writes none and removes none; the next review of a
+  session that is no test keeps and sweeps them. A refusal exits 3, says why and that every note
+  is still pending, and leaves the spool, the filed copies and the seen marks as they were. The
+  spool judged is the folder the command would really write to, with links followed: a suite
+  whose `CLAUDE_ISSUE_SPOOL_DIR` is a folder of its own is never refused, and one pointed at the
+  real spool through a link is. Where python3 cannot follow the links the command is refused and
+  says it could not tell. Two more things under a suite go by that same reading
+  (`issue_spool_root_is_real`), and take "could not tell" as the real spool: a read writes no
+  cache of its keys into the real spool, and `hooks/lib/spool-end-marker.sh` gives the session
+  end hooks no marker to place or take there.
+- **The end of turn review does not read a refusal as filed.** `hooks/feature-issue-review.sh`
+  restarts the week of the held back count only when `file-muted` did not exit 3, and after a
+  refused `file-errors` the next review shows the same failures again. A refused `keep-ledgers`
+  or `sweep-stamps` is repeated neither in the review nor in the file it names. It still stands down for
+  the mark, and in a marked session at a prompt (`CLAUDE_CODE_ENTRYPOINT=cli`) it says so once,
+  in a line the person sees: the reviews are off here, notes can be added and none filed, and a
+  session somebody is working in got the mark from whatever started it, so quit it and start
+  Claude from a new terminal window. The line is recorded as said beside the session's other
+  review state, and where that cannot be written it says it will repeat at every turn end. A
+  marked headless job is told nothing. On 2027-01-01, 13 of 13 hook processes sampled in running
+  sessions carried `CLAUDE_CODE_ENTRYPOINT=cli`; all 13 were a hook that runs before a tool, and
+  a turn end hook was not sampled.
+- **The start is refused without one of four forms**, by the rule `hidden-session` of
+  [the command rules gate](#seven-hard-rules-are-refused-before-a-command-breaks-them), which
+  lists the forms, what it reads through and what it cannot see.
+
+`hooks/test-issue-spool-hands-off.sh`, `hooks/test-hidden-session-gate.sh` and the `#6159` rows
+of `hooks/test-feature-issue-review.sh` hold these, each in a throwaway home whose spool counts
+as the real one. Not covered: the other hooks that stand down for the mark write records of
+their own and were not changed, and a session that settles notes with no mark set and no suite
+running is a real session as far as anything here can tell.
 
 ## A rerun of a deploy run that a newer deploy superseded is refused
 

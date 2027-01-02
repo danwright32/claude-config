@@ -88,6 +88,42 @@ set -uo pipefail
 # caller would have left the trap armed for the next, so it is fixed here (L30).
 issue_spool_root() { printf '%s' "${CLAUDE_ISSUE_SPOOL_DIR:-$HOME/.claude-issue-spool}"; }
 
+ISSUE_SPOOL_HANDS_OFF_RC=3
+
+issue_spool_root_is_real() {
+  local root real told
+  root="$(issue_spool_root)"
+  real="${HOME%/}/.claude-issue-spool"
+  [ "$root" = "$real" ] && return 0
+  told="$(python3 -c 'import os, sys; print("same" if os.path.realpath(sys.argv[1]) == os.path.realpath(sys.argv[2]) else "apart")' "$root" "$real" 2>/dev/null)" || return 2
+  case "$told" in
+    same) return 0 ;;
+    apart) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+issue_spool_hands_off() {
+  local kind="$1" what="$2" why real left=""
+  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ]; then
+    why="this is running under a test suite (CLAUDE_SUITE_RUN_ID=$CLAUDE_SUITE_RUN_ID). Set CLAUDE_ISSUE_SPOOL_DIR to that suite's own throwaway directory first."
+  elif [ "$kind" = settle ] && [ -n "${CLAUDE_DETACHED_RUN:-}" ]; then
+    why="this session carries CLAUDE_DETACHED_RUN, which marks a session started for a test or for a job nobody reads, and such a session may add a note but settles none (claude-config#6159)."
+  else
+    return 0
+  fi
+  real=0
+  issue_spool_root_is_real || real=$?
+  [ "$real" -eq 1 ] && return 0
+  [ "$kind" = settle ] && left=" Nothing there was filed, marked as seen or stamped: every note is still pending, for the next review in a session that is not a test."
+  if [ "$real" -eq 0 ]; then
+    echo "issue-spool: refusing to $what the real spool at $(issue_spool_root): $why$left" >&2
+  else
+    echo "issue-spool: refusing to $what the spool at $(issue_spool_root): whether that is the real spool could not be told, because python3 did not follow its links, and $why$left" >&2
+  fi
+  return "$ISSUE_SPOOL_HANDS_OFF_RC"
+}
+
 # How many records the archive keeps. It is only history, and nothing reads it
 # automatically, but left uncapped it grows for as long as the machine lives.
 ARCHIVE_MAX_RECORDS="${CLAUDE_ISSUE_SPOOL_ARCHIVE_MAX:-5000}"
@@ -561,6 +597,7 @@ issue_spool_keep_ledgers() { # keep-ledgers <dir> <prefix>
     echo "issue-spool: keep-ledgers needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
+  issue_spool_hands_off settle "keep seen marks beside" || return
   CLAUDE_SPOOL_LEDGER_HEADER="$ISSUE_SPOOL_LEDGER_HEADER" python3 - "$1" "$2" "$(issue_spool_root)/seen" <<'PY'
 import os, stat, sys, tempfile
 
@@ -645,6 +682,7 @@ issue_spool_sweep_stamps() { # sweep-stamps <dir> <prefix>
     echo "issue-spool: sweep-stamps needs the review's temp directory and its file name prefix" >&2
     return 2
   fi
+  issue_spool_hands_off settle "remove spent seen marks from" || return
   CLAUDE_SPOOL_SEEN_PY="$ISSUE_SPOOL_SEEN_PY" python3 - "$1" "$2" "$(issue_spool_root)/seen" \
     "$(issue_spool_issue_list_dir_in "$1")" "$(issue_spool_root)" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import os, stat, sys, time
@@ -837,8 +875,11 @@ KEYS_FROM_CWDS
 # CLAUDE_ISSUE_SPOOL_KEYS_TRACE names a file that gets one line a read: how many files were parsed.
 ISSUE_SPOOL_KEYS_CACHE_NAME="read-keys-cache.json"
 issue_spool_scan_files() { # scan-files <root> <mine>
-  local guard=""
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$1" = "${HOME%/}/.claude-issue-spool" ]; then guard=1; fi
+  local guard="" real=0
+  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ]; then
+    issue_spool_root_is_real || real=$?
+    [ "$real" -eq 1 ] || guard=1
+  fi
   CLAUDE_SPOOL_CACHE_READONLY="$guard" python3 - "$1" "$2" "$ISSUE_SPOOL_KEYS_CACHE_NAME" <<'PY'
 import errno, json, os, re, sys
 
@@ -983,25 +1024,7 @@ PY
 # here means the caller can fall back to somewhere the record still survives.
 issue_spool_append() { # append <dir> <json-record>
   local file record count
-  # A TEST RUN may not write into the real store (claude-config#278, L2). The bracket in
-  # run-all-tests.sh is a DETECTION: it says afterwards that a record landed in Dan's live spool,
-  # by which time it has. Two were sitting there when this was written, agent `suite-fixture`, from
-  # a scratch copy of the suite assembled by hand, which carried no CLAUDE_ISSUE_SPOOL_DIR and so
-  # wrote where the library defaults to. Asking every suite to remember the seam leaves the ones
-  # that forget writing into live data, and those are the ones nobody is looking at.
-  #
-  # So it is refused here, in the one function every writer goes through, which is the one place it
-  # can be applied and the one place it can be forgotten from (L30). claude-sync's
-  # apply_payload_to_local made the same decision one layer along in claude-config#277 and this is
-  # deliberately the same shape.
-  #
-  # Judged on the ROOT that was actually resolved rather than on whether the override was set, so a
-  # suite that sets it and points it at the live store is refused too: the override is not the
-  # question, the destination is.
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$(issue_spool_root)" = "${HOME%/}/.claude-issue-spool" ]; then
-    echo "issue-spool: refusing to write into the real spool at $(issue_spool_root): this is running under a test suite (CLAUDE_SUITE_RUN_ID=$CLAUDE_SUITE_RUN_ID). Set CLAUDE_ISSUE_SPOOL_DIR to that suite's own throwaway directory before writing." >&2
-    return 3
-  fi
+  issue_spool_hands_off write "write into" || return
   file="$(issue_spool_path "$1" "${3:-}")" || return; record="${2:-}"
   [ -n "$record" ] || return 2
   case "$record" in *$'\n'*) return 2 ;; esac
@@ -1236,11 +1259,7 @@ issue_spool_mark_ended() { # mark-ended <session id>
     echo "issue-spool: mark-ended was given a session id longer than 128 characters. Nothing was marked." >&2
     return 2
   fi
-  # A test run never writes into the real spool, the rule issue_spool_append enforces (claude-config#278).
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$(issue_spool_root)" = "${HOME%/}/.claude-issue-spool" ]; then
-    echo "issue-spool: refusing to mark a session ended in the real spool at $(issue_spool_root): this is running under a test suite (CLAUDE_SUITE_RUN_ID=$CLAUDE_SUITE_RUN_ID)." >&2
-    return 3
-  fi
+  issue_spool_hands_off write "mark a session ended in" || return
   dir="$(issue_spool_root)/ended"
   if ! mkdir -p "$dir" 2>/dev/null || ! touch "$dir/$sid" 2>/dev/null; then
     echo "issue-spool: could not write $dir/$sid, so session $sid is not marked ended; its findings are released once its transcript has been idle for a few hours instead." >&2
@@ -1758,6 +1777,7 @@ PY_MUTED
 
 issue_spool_clear() { # clear <dir> [session-transcript] [stamp] -> file the pending records
   local key rc=0 total=0 left_total=0 later_total=0 unshown_total=0 n nleft nlater nunshown pair keys="" keys_sp=" " stamp="${3:-}" ledger="" failed=0 taken=0 unreached="" read_keys unopened=""
+  issue_spool_hands_off settle "file anything from" || return
   issue_spool_forget_issue_lists "$stamp" || true
   # Read before the loop, so a key that could not be made stops the clear with its own words rather
   # than reading as no keys, which said "nothing was pending" (claude-config#2639).
@@ -2188,10 +2208,7 @@ issue_spool_muted_stamp() { # muted-stamp <dir> -> where the review records when
 # Says why on failure; the review then finds no record next time and says so in the count's line.
 issue_spool_muted_sent() { # muted-sent <dir>
   local stamp tmp
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$(issue_spool_root)" = "${HOME%/}/.claude-issue-spool" ]; then
-    echo "issue-spool: refusing to write the held-back count's stamp into the real spool at $(issue_spool_root): this is running under a test suite (CLAUDE_SUITE_RUN_ID=$CLAUDE_SUITE_RUN_ID)." >&2
-    return 3
-  fi
+  issue_spool_hands_off settle "write the held-back count's stamp into" || return
   stamp="$(issue_spool_muted_stamp "${1:-$PWD}")" || return
   if ! mkdir -p "${stamp%/*}" 2>/dev/null; then
     echo "issue-spool: could not make ${stamp%/*} for the held-back count's stamp." >&2
@@ -2207,6 +2224,7 @@ issue_spool_muted_sent() { # muted-sent <dir>
 
 issue_spool_file_subset() { # file-subset <dir> <errors|muted> [session-transcript]
   local key rc=0 read_keys
+  issue_spool_hands_off settle "file harvest failures from" || return
   read_keys="$(issue_spool_read_keys "${1:-$PWD}" "${3:-}")" || return
   while IFS= read -r key; do
     [ -n "$key" ] || continue

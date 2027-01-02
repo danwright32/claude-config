@@ -19,10 +19,8 @@ sys.path.insert(0, os.path.join(HOOKS, "lib"))
 import transcript_records  # noqa: E402
 from conversation_records import conversation_records  # noqa: E402
 
-# A command is handed to the judge only when its text can hold a word a rule is about. Wider than
-# the hook's own first test (a word inside a longer one counts here), so it leaves out nothing the
-# hook reads but a word cut by quoting.
-SCREEN = re.compile(r"auth|rg|stash|open|bbedit|web-guidance")
+SCREEN = re.compile(r"auth|rg|stash|open|bbedit|web-guidance|(?<![A-Za-z0-9_.~-])claude(?![A-Za-z0-9_./~-])")
+SESSION_MARK = "CLAUDE_DETACHED_RUN"
 # One in this many of the commands the judge passed is put to the hook, unless --sample says.
 SAMPLE = 500
 HOOK_SECONDS = 30
@@ -125,6 +123,7 @@ def main(argv):
     parser.add_argument("--examples", type=int, default=0,
                         help="show up to N recorded commands for each rule: for reading on this Mac, never for posting")
     args = parser.parse_args(argv)
+    os.environ.pop(SESSION_MARK, None)
 
     now = time.time()
     cutoff_at = now - args.days * 86400

@@ -25,12 +25,17 @@
 # the rule that library keeps for every write into the real spool (claude-config#278).
 
 sem_paths() { # set SEM_SPOOL_FILE and SEM_TMP_FILE for the environment as it is now
-  local root key
+  local root key told
   root="${CLAUDE_ISSUE_SPOOL_DIR:-$HOME/.claude-issue-spool}"
-  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ] && [ "$root" = "${HOME%/}/.claude-issue-spool" ]; then
-    SEM_SPOOL_FILE=""
-    SEM_TMP_FILE=""
-    return 0
+  if [ -n "${CLAUDE_SUITE_RUN_ID:-}" ]; then
+    told="real"
+    [ "$root" = "${HOME%/}/.claude-issue-spool" ] \
+      || told="$(. "${BASH_SOURCE[0]%/*}/issue-spool.sh" 2>/dev/null && { issue_spool_root_is_real; printf 'told %s' "$?"; })"
+    if [ "$told" != "told 1" ]; then
+      SEM_SPOOL_FILE=""
+      SEM_TMP_FILE=""
+      return 0
+    fi
   fi
   SEM_SPOOL_FILE="${root%/}/session-end-failed"
   key="${root//[^A-Za-z0-9_-]/_}"
