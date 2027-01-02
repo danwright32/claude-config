@@ -3557,7 +3557,10 @@ too, and #6068 holds every read that is left:
   behind the record of passed pushes (`pc__passed_start`, `pc_passed_record`) are among them, and
   are made with replace refs switched off (`GIT_NO_REPLACE_OBJECTS=1`): a replace ref on a new
   commit once answered for it with the tree and parents of a commit an earlier push passed, and
-  the new commit went out judged by nobody.
+  the new commit went out judged by nobody. The look up of a stacked base in the ledger
+  (`pc_base_judged`) reads the base's head tree and its own commits the same way: a replace ref on
+  the base's head once answered for it with a judged commit's tree, and one on a commit under it
+  hid that commit's override, so the branch on top was judged from a base nobody judged.
 - `require-tests-before-push.sh`: `git ls-tree` and `git grep` on the tree the push carries, for
   its check that a mod's copy of a mod-kit file is tested where the file itself is.
 - `simplify-before-push.sh`: `git show HEAD:<file>`.

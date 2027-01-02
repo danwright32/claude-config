@@ -257,6 +257,7 @@ pc__stacked_start() {
 PC_BASE_JUDGED_MAX=500   # the most commits a base's own range may hold and still be looked up
 pc_base_judged() {   # $1 = the base's head  $2 = where the base's own range starts
   local file commits tiptree rc
+  local -x GIT_NO_REPLACE_OBJECTS=1
   PC_BASE_JUDGED_WHY=""
   file="$(pc_ledger_path)"
   # No ledger yet is no record of any push; one that exists and cannot be read is a failed read.

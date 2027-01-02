@@ -484,6 +484,54 @@ check_eq "T7 the base's push was an override, never judged: judged from main, re
 check "T7 and the refusal names that cause" "was let through unjudged" "$TG_ERR"
 check_not "T7 and no cause it did not find" "has no record that this gate judged" "$TG_ERR"
 
+mk_stack t7b pushed
+pr_json base/one OPEN "$BASE_TIP"
+G checkout -q main; G checkout -q -b judged/side
+mkdir -p "$REPO/tests"
+printf 'export function side() { return 5; }\n' > "$REPO/lib/side.js"
+printf 'test("side", () => { expect(side()).toBe(5); });\n' > "$REPO/tests/side.test.js"
+G add lib/side.js tests/side.test.js; G commit -q -m "a change the gate judged"
+SIDE_TIP="$(G rev-parse HEAD)"
+JUDGE_MODE=pass run_tests_gate "git push origin judged/side"
+G checkout -q child/two
+check "T7b fixture: the ledger holds a judged pass of a commit that is not the base's" $'\ttests\tpass\t' "$(cat "$PUSH_GATE_LEDGER_DIR/push-gates.tsv" 2>/dev/null)"
+G replace "$BASE_TIP" "$SIDE_TIP"
+check_eq "T7b fixture: in the checkout the base's head now reads as the judged commit" "$(G rev-parse "$SIDE_TIP^{tree}")" "$(G rev-parse "$BASE_TIP^{tree}")"
+run_tests_gate "git push -u origin child/two"
+check_eq "#3925 T7b a replace ref that answers for the base's unjudged head with a judged commit: judged from main, refused" "2" "$TG_RC"
+check "#3925 T7b and the refusal says the base's push was never judged" "has no record that this gate judged the push that put it at" "$TG_ERR"
+check "#3925 T7b and the judge was shown the base's change" "BASE_ONLY_MARKER" "$(cat "$JUDGE_LOG")"
+
+mk_stack t7c pushed
+G checkout -q base/one
+SKIP_TEST_CHECK=1 run_tests_gate "SKIP_TEST_CHECK=1 git push origin base/one"
+printf 'export function more() { return 6; }\n' > "$REPO/lib/more.js"
+printf 'test("more", () => { expect(more()).toBe(6); });\n' > "$REPO/tests/more.test.js"
+G add lib/more.js tests/more.test.js; G commit -q -m "a second base change"
+BASE_HEAD="$(G rev-parse HEAD)"
+JUDGE_MODE=pass run_tests_gate "git push origin base/one"
+G push -q origin base/one 2>/dev/null
+G checkout -q -b child/three
+printf 'export function third() { return 7; }\n' > "$REPO/lib/third.js"
+printf 'test("third", () => { expect(third()).toBe(7); });\n' > "$REPO/tests/third.test.js"
+G add lib/third.js tests/third.test.js; G commit -q -m "the third change"
+G checkout -q main; G checkout -q -b unrelated/side
+printf 'export function unrelated() { return 8; }\n' > "$REPO/lib/unrelated.js"
+G add lib/unrelated.js; G commit -q -m "a commit no push carried"
+UNRELATED_TIP="$(G rev-parse HEAD)"
+G checkout -q child/three
+pr_json base/one OPEN "$BASE_HEAD"
+check "T7c fixture: the base's first commit went out by an override" $'\ttests\toverride\t' "$(cat "$PUSH_GATE_LEDGER_DIR/push-gates.tsv" 2>/dev/null)"
+check "T7c fixture: and its head was judged" $'\ttests\tpass\t' "$(cat "$PUSH_GATE_LEDGER_DIR/push-gates.tsv" 2>/dev/null)"
+run_tests_gate "git push -u origin child/three"
+check_eq "T7c (control) a base holding a commit that went out by an override: judged from main, refused" "2" "$TG_RC"
+check "T7c (control) and the refusal names that cause" "was let through unjudged" "$TG_ERR"
+G replace "$BASE_TIP" "$UNRELATED_TIP"
+run_tests_gate "git push -u origin child/three"
+check_eq "#3925 T7c a replace ref on the commit under the base's head that went out by an override: still judged from main, refused" "2" "$TG_RC"
+check "#3925 T7c and the refusal still names the override" "was let through unjudged" "$TG_ERR"
+check "#3925 T7c and the judge was shown the base's change" "BASE_ONLY_MARKER" "$(cat "$JUDGE_LOG")"
+
 # Named by what the pusher alone controls: a setting on the push, the setting gh pr create records,
 # the branch's own pull request naming the base, and a remote ref moved by hand.
 mk_stack t8
