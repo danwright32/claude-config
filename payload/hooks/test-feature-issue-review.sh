@@ -1255,7 +1255,7 @@ else
   rf_clear_ends "#4948 a clear that could not open a file never says nothing was pending, and ends by naming it" "$rf_out" "$RF_CLEAR_LAST"
   rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" "$rf_stamp" 2>&1)" || true
   rf_clear_ends "#4948 a clear given a stamp for a file it could not open blames the file, not the folder it was given" "$rf_out" "$RF_CLEAR_LAST"
-  printf '%s\n' '{"ts":"2026-12-30T00:00:00Z","status":"found","agent":"x","session":"rf-another-session","findings":["rf a finding of another session"]}' > "$RF_FILE"
+  printf '{"ts":"%s","status":"found","agent":"x","session":"rf-another-session","findings":["rf a finding of another session"]}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RF_FILE"
   rf_out="$(rf_lib clear "$RF_PROJ" "$TRANSCRIPT" 2>&1)" || true
   rf_clear_ends "#4948 and with only other sessions' records in the files it could open it claims nothing of the one it could not" "$rf_out" "$RF_CLEAR_LAST"
   rf_rc=0; rf_out="$(rf_lib raw "$RF_PROJ" "$TRANSCRIPT" 2>/dev/null)" || rf_rc=$?
