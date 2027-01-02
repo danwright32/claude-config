@@ -294,16 +294,39 @@ export const draftOutcomeOf = (a: IsItLiveAnnouncement, j: Judged, never: string
   }
 }
 
+export const draftUncomparableOf = (a: IsItLiveAnnouncement, c: Unapproved, never: string): Told => {
+  const it = `could not be compared with the recorded wording of the announcement for agents for ${nameOf(a)}: ${unapprovedOf(c)}`
+  return {
+    context: `The draft just made in Slack channel ${a.channel} ${it}. It does not hold the wording kept here either, so it is not counted as its draft, and the announcement is still owed. Tell Dan that, with the reason, and that the draft's words are his to check before he sends it. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
+    toast: `A Slack draft in channel ${a.channel} ${it}. It is still owed.`,
+  }
+}
+
 const NAMED_AT_MOST = 3
+const namedOf = (all: IsItLiveAnnouncement[]): string => {
+  const names = all.slice(0, NAMED_AT_MOST).map(nameOf)
+  const rest = all.length - names.length
+  return and(rest ? [...names, `${rest} more`] : names)
+}
+
+export const draftUncheckedAgainstOf = (compared: IsItLiveAnnouncement[], channel: string, why: string): Told => {
+  const [one, ...others] = compared
+  const them = one && !others.length ? `the announcement for agents for ${nameOf(one)}, already marked sent or drafted` : `the ${compared.length} announcements for agents there already marked sent or drafted (${namedOf(compared)})`
+  const kept = `Nothing kept about ${others.length ? 'them' : 'it'} changed.`
+  return {
+    context: `The draft just made in Slack channel ${channel} could not be checked against ${them} (${why}). ${kept} One marked sent is not listed again because of this draft, even if this draft is its wording. Tell Dan that, with the reason.`,
+    toast: `A Slack draft in channel ${channel} could not be checked against ${them} (${why}). ${kept}`,
+  }
+}
 
 export const draftUnmatchedOf = (owed: IsItLiveAnnouncement[], channel: string, j: Exclude<Judged, { state: 'saved' }>, never: string): Told => {
-  const names = owed.slice(0, NAMED_AT_MOST).map(nameOf)
-  const rest = owed.length - names.length
-  const them = `the ${owed.length} announcements for agents owed there (${and(rest ? [...names, `${rest} more`] : names)})`
+  const them = `the ${owed.length} announcements for agents owed there (${namedOf(owed)})`
   const still = 'Each is still owed, and /live lists them.'
+  const unknown = owed.filter(a => a.why !== undefined)
+  const uncompared = unknown.length ? ` For ${unknown.length} of them (${namedOf(unknown)}) the wording kept here is not known to be the wording recorded at its merge, so the draft could not be compared with that.` : ''
   if (j.state === 'differs')
     return {
-      context: `The draft just made in Slack channel ${channel} is not counted as the draft of any of ${them}: ${j.why}. ${still} Tell Dan that. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
+      context: `The draft just made in Slack channel ${channel} is not counted as the draft of any of ${them}: ${j.why}.${uncompared} ${still} Tell Dan that. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
       toast: `The draft in Slack channel ${channel} is not counted as the draft of any of ${them}. ${still}`,
     }
   if (j.state === 'not-kept')

@@ -4181,23 +4181,30 @@ Dan marks it sent or says it is not being announced:
   its channel could not be read, is replaced once it can be. A read that failed is said with the
   repository and why, at that moment, at each session start until one works, and in `/live`; so are
   changes left for the next read, and a day in which no read finished.
-- Each announcement is listed with how long ago its change merged, as GitHub gives it. One kept
-  with no merge time, as every one was before #6205, says how long ago it was first seen instead.
+- Until a card finds its change live, an announcement is listed with how long ago the change merged,
+  as GitHub gives it, or, kept with no merge time as every one was before #6205, how long ago it was
+  first seen. From then on it is listed with how long ago it was found live.
 - A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
   loads the same copy), which reads the draft against every announcement of that channel in one
   run. A draft that differs, an answer with no `draft_id`, each error Slack names, and a judgement
   that could not be made each have a sentence of their own and leave it owed, said once for the
-  channel however many are owed there: at most the three oldest are named, then a count. Once
-  drafted it is never asked for again, and it stays listed: a saved draft is where the draft is, and
-  never that it was sent. Until #6205 a saved draft settled it.
+  channel however many are owed there: at most the three oldest are named, then a count. Where the
+  wording kept for one owed is itself not known to be the recorded wording, a draft of other words is
+  said to be one that could not be compared with the recorded wording, and why, never one that
+  differs from it. With none left to draft in that channel, a draft that is none of those already
+  marked sent or drafted passes in silence, and one that could not be judged against them is said
+  once, with why, naming at most three. Once drafted it is never asked for again, and it stays
+  listed: a saved draft is where the draft is, and never that it was sent. Until #6205 a saved draft
+  settled it.
 - Marking one sent before any draft of it existed does not hide a draft saved after that: the draft
   lists it again, saying it was marked sent first. This is how one went unsent for over three weeks
   from 2026-12-08: its card could not check the wording, Mark sent was pressed, the draft was saved
   by hand minutes later, and nothing looked at a draft of a settled announcement.
 - A draft that is not counted is not refused either: nothing here can stop Slack keeping it
   (#3670). A draft whose words differ is created in Slack and then not counted, and where one
-  announcement is owed in that channel the sentence says where the two first differ. Slack keeps one draft per channel, so a second draft saved
+  announcement is owed in that channel, on wording known to be the recorded wording, the sentence
+  says where the two first differ. Slack keeps one draft per channel, so a second draft saved
   while one waits is answered "Draft created" with no `draft_id` and nothing is kept. The wrong
   draft therefore blocks the right one until Dan sends or deletes it by hand, and the announcement
   stays owed until the right one is counted or he settles it in the row.
@@ -4207,8 +4214,9 @@ Dan marks it sent or says it is not being announced:
   gate keeps, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
   writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
   within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
-  asks it before a card asks for a draft, before a draft is counted and before Copy hands the
-  wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
+  asks it before a card asks for a draft, before a draft is counted, before Copy hands the wording
+  over, and before a draft is said to differ from the one wording owed there, where that wording had
+  failed the check. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
   a listing that fails says so, and names the record. Nothing is drafted for it until Dan has been
   shown the wording and decided. A pull request that
   went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
@@ -4229,8 +4237,8 @@ Dan marks it sent or says it is not being announced:
   is that session's own state, never the store, decided by the clock and not by a timer, and a
   session start forgets it. The row stays up once a draft is saved, saying where the draft waits,
   and comes down when he settles it. One merged over a day ago that no card has found live has its
-  row too, so it can be settled. `/live` lists every one, oldest first, with how long ago its change
-  was found live and where its draft is, in any folder. Every session Dan starts, whatever folder it
+  row too, so it can be settled. `/live` lists every one, oldest first, with its age and where its
+  draft is, in any folder. Every session Dan starts, whatever folder it
   starts in, says the same in one line, to him and with the session's first prompt; a session nobody
   is at the prompt of says nothing and reads nothing. And the turn end of the session whose card
   found it live is refused once per chain of turn ends until a draft is saved.
@@ -4240,7 +4248,10 @@ Dan marks it sent or says it is not being announced:
 - The dev update skill's picker for an unsettled announcement gains a fourth answer, "Draft it now"
   (Dan, 2026-11-25, by picker), offered only where `gather.js draftable` says the announcement may
   be drafted, which asks the same claimed check. `gather.js drafted` reads Slack's answer, and the
-  state commit judges the draft again before it records the announcement drafted.
+  state commit judges the draft again before it records the announcement drafted. What the dev
+  update records, `Sent` and `Not announcing` included, settles it in the dev update's own state
+  file only: it stays in this list until Dan presses Mark sent or Not announcing on its row, and the
+  skill puts that press on the steps card.
 
 What none of this sees: whether and when Dan sends a draft, unless he marks it; the wording a merge
 made in GitHub's own page was made on, which has no line in the record, so it is listed and never

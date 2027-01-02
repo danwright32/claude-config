@@ -193,7 +193,7 @@ function judgeDraftAmong(input) {
   if (differs.length === 0) throw new Error('none of the recorded wordings given has any words, so there is no wording to compare the draft with');
   const due = differs.length === 1 ? differs[0] : differs.find(function (d) { return d.at === wanted; });
   if (due) return due.judged;
-  return { state: 'differs', draftId: differs[0].judged.draftId, why: 'its words are those of none of the ' + differs.length + ' recorded wordings it was compared with' };
+  return { state: 'differs', draftId: differs[0].judged.draftId, why: 'its words are those of none of the ' + differs.length + ' wordings it was compared with' };
 }
 
 // ---- is the wording about to be drafted the wording the pull request merged on? (#3667) ----

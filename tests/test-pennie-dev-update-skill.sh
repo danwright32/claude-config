@@ -267,6 +267,11 @@ else
   said_in "section 11 says a failed read as that, never as nothing posted" "$announcing" 'never as "nothing posted"'
   said_in "section 11 says a cut short read as that" "$announcing" 'cut short'
   said_in "section 11 keeps the announcement away from lint-post.js" "$announcing" 'never goes through `lint-post.js`'
+  said_in "section 11 says an outcome settles it for the dev update only, and every session still lists it" "$announcing" 'An outcome of `sent` or `not-announcing` settles an announcement for the dev update only. It stays in the list at each session start and in `/live` until Dan presses Mark sent or Not announcing'
+  said_in "section 11 puts that press on the steps card, for an answer and for one found posted" "$announcing" 'his answer or a read that found it posted, put one step for it on the steps card'
+  case "$announcing" in
+    *'not listed again'*) check "section 11 never says an outcome stops an announcement being listed" "it says: not listed again" ;;
+    *) check "section 11 never says an outcome stops an announcement being listed" ok ;; esac
   posted_line="$(awk '/^## 11\./ { f = 1; next } f && /^## / { exit } f && index($0, "gather.js posted ") { print; exit }' "$SKILL")"
   case "${posted_line#"${posted_line%%[![:space:]]*}"}" in
     "${WRAP_RUN}node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js posted "*) check "section 11 compares under the no network wrapper" ok ;;

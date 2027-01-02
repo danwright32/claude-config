@@ -1,6 +1,6 @@
 ---
 name: pennie-dev-update
-description: Draft the recurring dev update Dan posts to Pennie's sales managers, covering what shipped since the last update in every internal tool listed in this Mac's dev update registry. Also runs a user-facing issue check that promotes manager-visible issues in the backlog. Use when Dan asks for a dev update, a changelog for managers, or invokes /pennie-dev-update.
+description: Draft the recurring dev update Dan posts to Pennie's sales managers, covering what shipped since the last update in every internal tool listed in this Mac's dev update registry, except one whose entry says managerUpdate false. Also runs a user-facing issue check that promotes manager-visible issues in the backlog. Use when Dan asks for a dev update, a changelog for managers, or invokes /pennie-dev-update.
 trigger: /pennie-dev-update
 ---
 
@@ -133,7 +133,7 @@ the post; anything else refuses the run. Of an app left out:
   with its `name` and `repo`. Where it does not, nothing of it is read and its `milestones` is null.
   Ask Dan about them as for any other app (section 11, "Finished milestones nobody announced").
 - Its unsent announcements are not gathered, because every session start lists them until Dan marks
-  them sent.
+  them sent or not being announced.
 - When every app is left out there is no post: `repos` is empty, the run says so and exits 0, and
   the milestones under `leftOut` are all there is to take to Dan. No state commit follows, so run
   the gather again once he has answered: that is what puts his answers on this Mac's record.
@@ -158,12 +158,15 @@ appearance", says how.
 Add an entry to the registry. That is the entire process. Put a newly launched product at the
 top, so its launch section leads the post (section 6), and move it only when Dan asks.
 
-**Add it when you want it appearing in these updates**, which is not the same day its repo is
-created and not the same day it launches. A repo absent from this file is invisible to the
-skill, which is the correct state for a product managers cannot use yet.
+**Every work repository gets an entry**, and one that stays out of the post says
+`"managerUpdate": false` in its entry (section 1, above), which is the correct state for a product
+managers cannot use yet. A repo absent from this file is invisible to the skill, and the read that
+finds merged announcements for agents on GitHub never looks at it.
 
-Having no `lastEnd` makes its next run its first appearance, which introduces the product
-(section 2) and then behaves exactly like PET forever after.
+**Take `managerUpdate` off when you want it appearing in these updates**, which is not the same day
+its repo is created and not the same day it launches. Having no `lastEnd` then makes its next run
+its first appearance, which introduces the product (section 2), and every run after that is the
+recurring update, exactly as for PET.
 
 An entry needs `name`, `repo` and `account`, the GitHub account that can see the repo
 (`dwright-pennie` for the work organization's). Give it `changelogFrom` from the day its pull requests
@@ -883,8 +886,10 @@ A change labeled `changelog/announce` also owes agents a post, written in its pu
 `## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
 saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
 nothing, and saves a draft only when Dan picks "Draft it now" below. What it does is the safety net
-Dan chose on 2026-11-25: every run lists each announcement not yet settled, so an unsent one is
-seen.
+Dan chose on 2026-11-25: every run lists each announcement with no outcome, or only drafted, in the
+dev update's own state file, so an unsent one is seen. That file is the dev update's alone: the list
+at each session start and in `/live` is kept apart from it, and only Dan's press settles that one
+("Settling it in every session", below).
 
 `gather.js` lists them per `ok` repo under `announcements`: each announce change in the window or
 in `heldBack`, plus every one an earlier run kept in the state file because it was only drafted or
@@ -916,7 +921,8 @@ For each announcement:
   parses as JSON holding a `messages` string is compared as that string, decoded, while any other
   file is compared as the text it is (claude-config#3845). Where it says `found`, say "#<n> found posted at
   <time>", the time of the message it is in, which the read shows just before it (`before`),
-  given in ET; its outcome is `sent` and nothing is asked. Where it says not found, ask the picker.
+  given in ET; its outcome is `sent`, nothing is asked, and Dan is told which button to press
+  ("Settling it in every session", below). Where it says not found, ask the picker.
 
 A read that failed, or one cut short (a `next_cursor` left unread, or pages the scratchpad does not
 hold), is said as that, with the tool's own error or how far back the read reached, and never as
@@ -925,11 +931,29 @@ reason.
 
 The picker: one picker per announcement still unsettled, never one for several, naming the PR
 number, its title, when it merged (ET) and what the read showed. The options are "Sent" (outcome
-`sent`: it is not listed again), "Drafted, not sent yet" (`drafted`: the next run lists it again)
-and "Not announcing" (`not-announcing`: it is not listed again). Pass each outcome to the state
-commit with `--outcomes` (section 10, step 7). An answer that is none of the options leaves the
-announcement unsettled, and the state commit refuses the run until it is settled: say so, and do
-not record the run.
+`sent`: no later dev update asks about it), "Drafted, not sent yet" (`drafted`: the next run asks
+again) and "Not announcing" (`not-announcing`: no later dev update asks about it). Pass each outcome
+to the state commit with `--outcomes` (section 10, step 7). An answer that is none of the options
+leaves the announcement unsettled, and the state commit refuses the run until it is settled: say so,
+and do not record the run.
+
+### Settling it in every session
+
+An outcome of `sent` or `not-announcing` settles an announcement for the dev update only. It stays
+in the list at each session start and in `/live` until Dan presses Mark sent or Not announcing on
+its own row in the band, "Announcement for agents". No command or tool does that for him.
+
+So whenever this run gives an announcement one of those two outcomes, his answer or a read that
+found it posted, put one step for it on the steps card (`mcp__manual-steps__steps`), and say the
+same in the reply:
+
+- `sent`: type `/live`, and where it lists the announcement, press Mark sent on its row.
+- `not-announcing`: type `/live`, and where it lists the announcement, press Not announcing on its
+  row, then press `Confirm: not announcing #<n>` in its place within 10 seconds.
+
+`/live` lists every announcement not settled on this Mac and puts its row in the band, so one it
+does not list needs no press now. The exception is one merged within the last day that no card has found live and that
+has no draft: it is listed with no row, and `/live` gives it one once it is a day old.
 
 ### Draft it now
 
@@ -999,9 +1023,10 @@ and the record holds neither an announcement that merged for it nor his "Not ann
 - **Name every owed milestone to Dan, on every run until it is settled**, in the words of its `why`.
 - **Ask him about each one with its own picker, put exactly as its `how` says.** Word no question of
   your own: an answer to another wording does not count.
-- "Not announcing" settles it. After "Announce it", do what the end of `how` says: open an issue in
-  that milestone for the announcement and merge the pull request that closes it under
-  `changelog/announce`, its wording approved by Dan as always.
+- "Not announcing" settles the milestone, and no announcement already listed for agents: one that is
+  listed needs its own press ("Settling it in every session", above). After "Announce it", do what
+  the end of `how` says: open an issue in that milestone for the announcement and merge the pull
+  request that closes it under `changelog/announce`, its wording approved by Dan as always.
 - **Say every `unread` entry to Dan in its own words**, never that nothing is owed there, and go on
   with the run.
 

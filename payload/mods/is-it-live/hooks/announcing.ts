@@ -27,7 +27,9 @@ import {
   claimedOf,
   draftChangedOf,
   draftNotCheckedOf,
+  draftUncheckedAgainstOf,
   draftUncheckedOf,
+  draftUncomparableOf,
   draftUnmatchedOf,
   notCopiedOf,
   unapprovedOf,
@@ -420,8 +422,22 @@ export async function announcementDrafted<T extends Called>($: EngineInterface, 
     const j = await judge($, all.map(k => k.entry), undrafted.length, call.message, done)
     if (j.state !== 'saved') {
       const [one, ...others] = undrafted
-      if (!one) return done
-      const said = others.length ? draftUnmatchedOf(undrafted.map(k => k.entry), call.channel, j, NEVER) : draftOutcomeOf(one.entry, j, NEVER, await pinIfDue($, one.entry))
+      if (!one) {
+        if (j.state !== 'unjudged') return done
+        const unchecked = draftUncheckedAgainstOf(all.map(k => k.entry), call.channel, j.why)
+        return tell(unchecked.toast, unchecked.context)
+      }
+      let owed = one.entry
+      if (!others.length && j.state === 'differs' && owed.why !== undefined) {
+        const c = await claimed($, owed)
+        if (c.state !== 'approved') {
+          await pinIfDue($, await keepUnapproved($, owed, c))
+          const uncomparable = draftUncomparableOf(owed, c, NEVER)
+          return tell(uncomparable.toast, uncomparable.context)
+        }
+        owed = await keepChecked($, owed)
+      }
+      const said = others.length ? draftUnmatchedOf(undrafted.map(k => k.entry), call.channel, j, NEVER) : draftOutcomeOf(owed, j, NEVER, await pinIfDue($, owed))
       return tell(said.toast, said.context)
     }
     const k = all[j.match] as KeptEntry
