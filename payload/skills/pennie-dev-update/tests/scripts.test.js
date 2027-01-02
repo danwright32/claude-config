@@ -1759,10 +1759,10 @@ if (POSTED) {
 // now"). The wording comes from the gathered file into a file the session passes on, it is drafted
 // only when it is the wording the pull request merged on (the hooks' one check, claimedNow), and it
 // is recorded as drafted only when Slack's answer holds a draft_id (the hooks' one judgement,
-// judgeDraft). The record of approvals here is a scratch one inside the case's own folder.
+// judgeDraft). The record of announcements here is a scratch one inside the case's own folder.
 const KEPT_ANSWER = '{"result":"Draft created","draft_id":"Dr0123ABC","channel_link":"https://example.slack.com/archives/' + ANN_CHANNEL + '"}';
 const NOT_KEPT_ANSWER = '{"result":"Draft created","channel_link":"https://example.slack.com/archives/' + ANN_CHANNEL + '"}';
-// A case whose record of approvals holds what `claims` gives; `claims` maps a pull request to the wording it merged on.
+// A case whose record of announcements holds what `claims` gives; `claims` maps a pull request to the wording it merged on.
 function draftCase(claims) {
   const c = annCase(CARRIED);
   c.approvals = path.join(c.ws.dir, 'approvals');
@@ -1793,10 +1793,10 @@ function draftCase(claims) {
     'and its wording is written to a file exactly as gathered, every line and blank line, for the session to pass on unretyped', fs.existsSync(c.files(70).message) && JSON.stringify(fs.readFileSync(c.files(70).message, 'utf8')));
   check(r.json && /slack_send_message_draft/.test(r.json.said) && /no thread_ts/.test(r.json.said), 'and it says the one call that drafts it: the channel, no thread, that file', r.all);
 
-  // The record names no approval this pull request merged on (merged on the other Mac, or in GitHub's page).
+  // The record names no wording this pull request merged on (merged on the other Mac, or in GitHub's page).
   const r51 = c.ask('draftable', 51);
-  check(r51.code === 0 && r51.json && r51.json.draftable === false && /approval of #51's announcement could not be read/.test(r51.json.said) && /asked again/.test(r51.json.said),
-    'an announcement whose approval cannot be read is not offered a draft, and says he must be asked again (R8)', r51.all);
+  check(r51.code === 0 && r51.json && r51.json.draftable === false && /The wording #51's announcement merged on could not be read/.test(r51.json.said) && /one of the picker's three answers/.test(r51.json.said) && !/asked again|approv/i.test(r51.json.said),
+    'an announcement whose merged wording cannot be read is not offered a draft, or does not say how Dan settles it, with no word of an approval (R8)', r51.all);
   check(!fs.existsSync(c.files(51).message), 'and its wording is written nowhere for a session to draft', '');
   const r71 = c.ask('draftable', 71);
   check(r71.code === 0 && r71.json && r71.json.draftable === false && /not confirmed live/.test(r71.json.said), 'one not live yet is not offered a draft, in its own words', r71.all);
@@ -1809,27 +1809,27 @@ function draftCase(claims) {
   // The description was edited after the merge: the gathered wording is not what the pull request merged on.
   const c = draftCase({ 70: ANNOUNCE_POST.replace('Pick a reason', 'Pick any reason') });
   const r = c.ask('draftable', 70);
-  check(r.code === 0 && r.json && r.json.draftable === false && /#70's announcement was changed in its pull request after Dan approved it/.test(r.json.said) && /asked again/.test(r.json.said),
-    'wording changed after Dan approved it is never offered a draft, and says he must be asked again (R8)', r.all);
+  check(r.code === 0 && r.json && r.json.draftable === false && /#70's announcement was changed in its pull request after it merged/.test(r.json.said) && /one of the picker's three answers/.test(r.json.said) && !/asked again|approv/i.test(r.json.said),
+    'wording changed after it merged is offered a draft, or does not say how Dan settles it, with no word of an approval (R8)', r.all);
   check(!fs.existsSync(c.files(70).message), 'and the changed wording is written nowhere for a session to draft', '');
   // Nor can it be recorded as drafted, whatever Slack answered.
   fs.mkdirSync(c.drafts, { recursive: true });
   fs.writeFileSync(c.files(70).message, ANNOUNCE_POST);
   fs.writeFileSync(c.files(70).answer, KEPT_ANSWER);
   const d = c.ask('drafted', 70);
-  check(d.code === 0 && d.json && d.json.state === 'not-draftable' && d.json.outcome === null && /changed in its pull request after Dan approved it/.test(d.json.said),
+  check(d.code === 0 && d.json && d.json.state === 'not-draftable' && d.json.outcome === null && /changed in its pull request after it merged/.test(d.json.said) && !/asked again|approv/i.test(d.json.said),
     'and a draft of it is not recorded as drafted, whatever Slack answered (R8)', d.all);
 }
 {
-  // No record at all, and one that cannot be read: each said as that, never as nothing approved.
+  // No record at all, and one that cannot be read: each said as that, never as nothing recorded.
   const none = draftCase(null);
   const r = none.ask('draftable', 70);
-  check(r.code === 0 && r.json && r.json.draftable === false && /could not be read/.test(r.json.said) && /names no approval/.test(r.json.said), 'with no record of approvals nothing is offered a draft', r.all);
+  check(r.code === 0 && r.json && r.json.draftable === false && /could not be read/.test(r.json.said) && /names no wording that pull request \d+ of \S+ merged on/.test(r.json.said), 'with no record of announcements nothing is offered a draft', r.all);
   check(!fs.existsSync(none.approvals), 'and asking made no record', '');
   const broken = draftCase(null);
   fs.mkdirSync(path.join(broken.approvals, 'record.jsonl'), { recursive: true });
   const r2 = broken.ask('draftable', 70);
-  check(r2.code === 0 && r2.json && r2.json.draftable === false && /could not be read/.test(r2.json.said) && !/names no approval/.test(r2.json.said),
+  check(r2.code === 0 && r2.json && r2.json.draftable === false && /could not be read/.test(r2.json.said) && !/names no wording that pull request \d+ of \S+ merged on/.test(r2.json.said),
     'a record that cannot be read is said as that, never as a record naming nothing', r2.all);
 }
 {

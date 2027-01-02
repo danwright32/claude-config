@@ -5155,23 +5155,85 @@ is held whole") and `hooks/test-check-home-paths.sh` (the `--files0-from` cases)
 
 A pull request labelled `changelog/announce` carries a post that is drafted for agents once the
 change is live, and Dan's words for the label were "it should ask me before applying the label".
-The README says how he is asked and what counts. These are the choices behind it. Those marked as
-the builder's were made by the sessions that built it, not by Dan, and are his to change.
+From 2026-11-25 that was held as his approval of the wording before the merge. He removed it on
+2027-01-01 (#6204, by picker, "Remove it"): the announcement is only ever saved as a Slack draft
+that he sends himself, so he reads and edits the wording there, and a merge no longer waits for
+him. These are the choices behind what was built, then and now. Those marked as the builder's were
+made by the sessions that built it, not by Dan, and are his to change.
+
+What #6204 changed, so the rest of this section reads true:
+
+- **Nothing asks for his approval of the wording.** The merge gate no longer runs the library's
+  `check --claim`, and the label hook no longer looks an approval up or reads a picker about
+  wording. Sessions write the wording, the merge goes ahead, and nothing reaches anyone until he
+  presses send. A bullet below marked "(removed by #6204)" records a choice behind code that no
+  hook calls any more. That code is still in `lib/announce-approval.py` (`check`, `approvals()`,
+  the claim under a lock), left in place because #6204 removed the approval and
+  deleted no file, and a record written before still holds its `approved` lines and claims, which
+  `list` reads as before.
+- **The gate records the wording it let through, and an announcement it cannot record does not
+  merge.** One `used` line: the hash of the Announcement block as GitHub holds it at the merge, the
+  pull request and the issues it closes. The is it live card and the dev update draft an
+  announcement only when it is the wording on the latest such line for that pull request
+  (`lib/announce-compare.js`, which also still reads a claim line written before). Ruled out:
+  letting the merge through when the line cannot be written, which would merge an announcement
+  nothing could ever draft, with the remedy (a record that takes a line) always open.
+- **What the wording may hold is judged as before**, by the merge gate and, early, by the label
+  hook (`announcementRefusal`, #3846), and so is the check that a feature he said yes to announcing
+  does not finish under another label (#3669).
+- **A noticeable change says yes or no on telling agents.** Where the registry entry names an
+  announcements channel, a pull request under `changelog/visible` carries an `## Agents` heading
+  with one line, `No: <reason>`, and a yes is the announce label with its post. The rule is
+  `gateRefusal`'s alone: `parseEntry` also reads merged history, and a rule there would turn every
+  change merged before it into a gap in the dev update. A reason that says nothing is a short list
+  of placeholder words plus a reason holding no letter or digit (the builder's). No length floor
+  was set, because no real reason had been written to measure one against (L172).
+- **The answer is one line, read as GitHub shows the description** (review of #6204). The first
+  build joined every line under the heading into the reason, so a bare `No` passed whenever the
+  block was last: the session link every description here ends with became its reason. Now the
+  answer is the first line under the heading that is not blank, and only that line, and a reason
+  that is only a link or only a closing reference says nothing. Ruled out: reading on to the next
+  heading and dropping links, which still takes any sentence that follows (a test note, a
+  sign off) as the reason. The cost is known: a reason written on the line below its No is
+  refused, in words that say to put it on the same line. The heading is found only outside code
+  fences and HTML comments and needs its space, because a heading GitHub does not show answers
+  nothing a reader can see; a No in bold or behind a list mark is taken, and an HTML comment
+  between heading and answer is skipped, so a template's hint does not refuse an honest No. A
+  comment and a fence are told as GitHub tells them (second review of #6204): a comment that runs
+  over lines opens only where its opener starts the line, after at most three spaces, and an
+  opener later in a line counts only when its closer is on that same line, so a sentence that
+  names the opener hides no heading below it. A comment opened at the start of a line and never
+  closed still hides the rest. A line of backticks that holds another backtick after the run is
+  inline code, not a fence. Left as it is, and permissive: a closer followed by a heading on one
+  line reads as a heading, where GitHub shows none. This reading is the Agents block's alone:
+  Changelog and Announcement blocks are read as before.
+- **A refusal that points at the announce label says the post comes first** (review of #6204).
+  The label hook refuses the label on a description with no post, so "relabel, then write the
+  post" drew a second refusal.
+- **A line is written whenever the latest line of that pull request holds another hash** (review
+  of #6204). The first build wrote nothing for wording a pull request had recorded before, so
+  wording A, then B, then A left B as the latest: the wording that merged read as changed and was
+  never drafted. Within one wording the earlier rule stands: unread once, then the issues once.
+- **The override clears a missing yes or no** (the builder's). `ALLOW_UNTAGGED_MERGE=1` already lets
+  a pull request with no label at all through, so refusing the one that carries more of its record
+  would close nothing: the label would come off and the same command would merge it. The refusal
+  does not print the override, since its remedy, one line, is always open.
 
 - **The rule is held at the merge, and the label hook is only the early refusal.** Every session
   route to a merge passes `require-changelog-tag.sh`, which reads the pull request itself. A label
   can be put on by routes no hook can read (a name built at run time, a script, GitHub's own page),
   so guarding only the commands that add it was ruled out before anything was built.
   `announce-label-ask.sh` exists so the ordinary command is refused early, with the remedy, and the
-  label is not left sitting on wording nobody asked him about.
+  label is not left sitting on a post the merge would refuse.
 - **A deny, never an ask.** A permission prompt shows the command and not the wording, and sleep
   mode can answer one with Dan asleep, which is the reason `db-write-ask.sh` records for the same
-  choice. The only thing that clears either refusal is his answer in the picker.
-- **The file is hashed, never a hash the session gives.** A hash in the picker's metadata is not
+  choice. Until #6204 the only thing that cleared either refusal was his answer in the picker;
+  now it is wording the merge takes.
+- **The file is hashed, never a hash the session gives (removed by #6204).** A hash in the picker's metadata is not
   read at all. The library hashes the file he was shown, through `changelog-entry.js`'s one
   normalised form, and the merge gate hashes the block GitHub holds through the same function, so
   there is one normaliser and the two sides cannot drift (L370).
-- **"Opened in front of him" is read from the transcript.** The approval counts only when a Bash
+- **"Opened in front of him" is read from the transcript (removed by #6204).** The approval counts only when a Bash
   call that is nothing but a BBEdit open of the file finished before his answer, and nothing of the
   session's touched the file between the two. Any Bash command naming the file's name in that
   window voids the approval, a plain `cat` included, because a read cannot be told from a write
@@ -5182,8 +5244,10 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   `lib/db-apply-approval.py` by its path and calls its checks, so a picker that was prefilled,
   timed out, carried two questions or could not be read as written is refused by the same code that
   refuses it for a database change.
-- **The record is guarded by the hook that reads it.** An approval is a line in a file under
-  `~/.claude/state`, so a session that could append a line could approve its own wording. The label
+- **The record is guarded by the hook that reads it.** An approval was a line in a file under
+  `~/.claude/state`, so a session that could append a line could approve its own wording. Since
+  #6204 the lines that decide anything are the wording a pull request merged on and his answers
+  about announcing a feature, and a session that could append one could write either. The label
   hook is therefore registered for the edit tools as well as Bash (the issue says Bash), and
   refuses an edit under the record's folder and a shell command naming it that is not one only
   reading it (the builder's). A script that builds the path at run time is not seen.
@@ -5192,15 +5256,15 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   asks GitHub (the builder's). It carries each closed issue's milestone, which the later check
   that a feature Dan said yes to announcing does not finish under another label reads. Issues that
   cannot be read are recorded as unread with why, never as an empty list, and block nothing.
-- **One approval covers one pull request** (Dan, 2026-11-25, by picker: "One approval, one pull
-  request"). Ruled out: wording that stays approved for any later pull request, which would merge a
+- **One approval covers one pull request (removed by #6204)** (Dan, 2026-11-25, by picker: "One
+  approval, one pull request"). Ruled out: wording that stays approved for any later pull request, which would merge a
   second one unasked and draft the same post for agents twice. How it is counted is the builders':
   an approval is one picker of his, keyed by its session and its tool use id, so a line written
   twice is one approval and the same wording approved twice is two; the pull requests `used` lines
   name, in order, take them one each. So a `used` line with no approval behind it covers nothing,
   and a use recorded by hand can only refuse more. The count is read where it is judged and never
   stored, so nothing can drift from the lines (L559).
-- **The use is claimed under a lock, at the merge gate only.** The gate's question names the pull
+- **The use is claimed under a lock, at the merge gate only (removed by #6204).** The gate's question names the pull
   request and claims: holding the kernel's lock on the record file (`flock`, which a holder that
   dies releases, L409), the library reads the record again, decides, and writes the claim in the
   same hold. Without the lock two pull requests reaching the gate together both read "unused" and
@@ -5208,7 +5272,8 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   the same question without claiming, so an approval given before the pull request exists is still
   unused when the pull request reaches the merge. The claim is the last thing in the gate that can
   refuse, so a pull request refused for anything else has claimed nothing.
-- **A claim that cannot be written refuses the merge** (Dan, 2026-11-25, by picker: "Refuse the
+- **A claim that cannot be written refuses the merge (the claim was removed by #6204, and the
+  same answer now holds for the gate's `used` line)** (Dan, 2026-11-25, by picker: "Refuse the
   merge"). Ruled out: letting the merge through with a sentence saying the use was not recorded,
   which would leave the approval open to the next pull request carrying the same wording. This
   differs on purpose from a failed save of the approval itself, where his picker still counts for
@@ -5269,7 +5334,7 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   beside the record's state folder, so a file shaped like a transcript and kept anywhere else
   approves nothing; this one also covers the library reached without being named, and a hook run
   by hand. The merge gate's own call (`check --claim`) is unchanged, since it must write and was
-  left as it is for the phase being built beside this one. Ruled out: refusing to write when
+  left as it is for the phase being built beside this one (#6204 later removed that call). Ruled out: refusing to write when
   `CLAUDECODE` is set, which Claude Code sets in a Bash tool's shell (seen set to 1 there on
   2026-11-25) and is understood not to set in a hook's, which was not measured.
   A session started from inside another session's
@@ -5328,6 +5393,8 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   waits for the transcript to hold the line, whose wait holds up every picker Dan answers; and
   reading the source from the payload alone, which the measurement shows is not there. The notice
   that remains is for a note that could not be written, the one case where an approval is lost.
+  Since #6204 no hook judges a noted picker about wording, since nothing asks for one: a session
+  that still asks one leaves a note no judge settles, which later calls read back each time.
   Sessions are read back by their newest unjudged note and not their first, since a session's first
   note is now its first picker of any kind. What it costs: the record gains a line for every
   picker and one more once judged, and nothing shortens it (README, "What bounds it").

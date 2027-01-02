@@ -663,14 +663,23 @@ for held_cmd in "bash ./secret-build-1492.sh && git push origin private-branch-1
   esac
 done
 
-# Each reason the reader can give has a category of its own, so a new one arriving in
-# lib/shell-words.py with no category here fails this, rather than being counted as "other" for ever
-# (L96). The first eight cases above are one per reason; the last two, a script run by its path and
-# one sourced (claude-config#1623), share the script-file reason under wrappers of their own. The
-# ninth reason, a name in braces (claude-config#5128), is recorded in section 6 below, and the
-# tenth, a word in braces (claude-config#5178), in section 7.
 whys="$(python3 -c 'import re, sys; print(len(re.findall(r"^WHY_[A-Z_]+ = ", open(sys.argv[1]).read(), re.M)))' "$DIR/lib/shell-words.py")"
-check_eq "#1492 every reason the reader gives is one of the ten categories recorded in this suite" "10" "$whys"
+check_eq "#1492 the reader gives eleven reasons" "11" "$whys"
+redirection_category="$(python3 -B -c 'import fnmatch, importlib.util, re, sys
+spec = importlib.util.spec_from_file_location("sw", sys.argv[1])
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+body = re.search(r"^why_category\(\) \{.*?^\}", open(sys.argv[2]).read(), re.M | re.S).group(0)
+cases = re.findall(r"^\s+(\S.*?)\) REASON=([a-z-]+) ;;", body, re.M)
+
+
+def category(why):
+    return next(name for pattern, name in cases if fnmatch.fnmatchcase(why, pattern.replace(chr(34), "")))
+
+
+print(category(sw.wrapped(sys.argv[3])[2]), category("a reason no reader gives"), len(cases))' "$DIR/lib/shell-words.py" "$HOOK" "bash -c '>x' 'git push ) --force'")"
+check_eq "#5132 the eleventh, a quoted word opening on a redirection that the word behind it cannot be told from, has its category among the gate's eleven, and a reason no reader gives is other" "redirection-word other 12" "$redirection_category"
+check_eq "#5132 that reason is given to a caller of wrapped() alone, and no record holds it" "0" "$(printf '%s' "bash -c '>x' 'git push ) --force'" | python3 -B "$DIR/lib/shell-words.py" read | grep -c 'opens on a redirection')"
 
 # An override is recorded as one, with what it overrode, and the command still runs in silence.
 recorded "the override" "SKIP_WRAPPED_CHECK=1 bash -c \"\$CMD\" # git" "bash -c" variable overridden

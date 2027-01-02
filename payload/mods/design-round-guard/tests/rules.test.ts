@@ -349,6 +349,50 @@ test('#3602: a word the shell hands on as written is read as the name it spells,
   for (const w of ['(#i)$x.css', `${'f(a|b|c)'.repeat(6)}$.md`]) expect([w, patternMayBeLook(w, true)]).toEqual([w, 'unread'])
 })
 
+test('#6237: a quoted query with eight groups costs about the steps one with four costs at the same length, never sixteen times them, since each group is one fork of a single walk', () => {
+  const query = (groups: number) => {
+    const calls = Array.from({ length: groups }, (_, k) => `f(a${k}) b${k}`).join(', ')
+    const text = `select ${calls} from made_up_table where c > 1`
+    return text + ' and c > 1'.repeat(40).slice(0, 260 - text.length)
+  }
+  const steps = (groups: number): number => {
+    const counted = { steps: 0 }
+    expect(query(groups).length).toBe(260)
+    expect(patternMayBeLook(query(groups), false, counted)).toBe('not')
+    return counted.steps
+  }
+  const four = steps(4)
+  const eight = steps(8)
+  expect({ four, eight, counted: four > 0, underTwice: eight < 2 * four }).toEqual({ four, eight, counted: true, underTwice: true })
+})
+
+test('#6237: groups spelling a name in exactly 256 ways are read, and one way more is not, whatever the name ends in', () => {
+  const groups = (n: number) => '(a)'.repeat(n)
+  const alternatives = (n: number) => `(${Array.from({ length: n }, () => 'a').join('|')})`
+  for (const [w, want] of [
+    [`${groups(8)}.md`, 'not'],
+    [`${groups(8)}.css`, 'look'],
+    [`${groups(9)}.md`, 'unread'],
+    [`${groups(9)}.css`, 'unread'],
+    [`${alternatives(255)}.md`, 'not'],
+    [`${alternatives(255)}.css`, 'look'],
+    [`${alternatives(256)}.css`, 'unread'],
+    [`${alternatives(254)}`, 'not'],
+    [`${alternatives(255)}`, 'unread'],
+    [`{m,n}${groups(7)}.css`, 'look'],
+    [`{m,n}${groups(8)}.css`, 'unread'],
+    [`*${alternatives(300)}.css`, 'look'],
+  ] as const)
+    expect([w, patternMayBeLook(w)]).toEqual([w, want])
+})
+
+test('#6237: every way a group can spell the start, middle or end of a name is walked, and no name is made of parts of two ways', () => {
+  for (const w of ['x.(c(s|q)s|md)', '(x.c|y.m)ss', 'x.c?(z)ss', 'x.css(a|b)', '(a|b)(c|.)css', 'a|x.css', 'a|(b|x.css)|c', '((((x.css))))', '@(x|y).@(md|@(t|j)sx)', 'x.[c(]s(s)', '\\(|x.css'])
+    expect([w, patternMayBeLook(w)]).toEqual([w, 'look'])
+  for (const w of ['x.(cs|md)', '(x.c|y.m)s', 'x.c?(z)s', 'x.(c|m)(d|t)', 'x.cs|s', 'x.cs(s', 'x.(c)s(a|b)', 'x.[(]css', 'x.\\(css)'])
+    expect([w, patternMayBeLook(w)]).toEqual([w, 'not'])
+})
+
 test('#1815: a name a command substitution fills in is known by its last part, read past the slashes inside one', () => {
   for (const w of ['$(git ls-files src)', '$(git ls-files src/app)', '`git ls-files src/app`', 'src/$(cat name)', 'app/x$(date).css', '$(find . -name "*.tsx"', "$(ls 'app/(shop)')"])
     expect([w, nameFromOutput(w)]).toEqual([w, true])
@@ -1171,6 +1215,69 @@ test('a mod hook edit is logic only when it touches no JSX line and names no dra
   // No change, or text the reader cannot follow, is never logic only.
   expect(modHookLogicOnly(TSX, TSX)).toBe(false)
   expect(modHookLogicOnly(TSX, swapIn("const re = /<Box>'/g", "const re = /<Box>'/g\nconst open = <Box>"))).toBe(false)
+})
+
+const COMMENTED_LINES = Array.from({ length: 1000 }, (_, k) => (k % 4 ? `const n${k} = ${k} + m // color ${k}` : `const n${k} = ${k} /* bold ${k} */ + m`))
+const spacedAt = (...at: number[]) => COMMENTED_LINES.map((line, k) => (at.includes(k) ? `${line} ` : line)).join('\n')
+
+test('#6237: an edit in two places, to a mod hook or an app screen file, asks each comment of the file where it lies at most once a text, as many lines apart as the two are', () => {
+  for (const [file, logicOnly] of [
+    ['mod hook', modHookLogicOnly],
+    ['app screen', logicOnlyChange],
+  ] as const) {
+    const steps = (apart: number): number => {
+      const counted = { steps: 0 }
+      expect([file, logicOnly(COMMENTED_LINES.join('\n'), spacedAt(100, 100 + apart), counted)]).toEqual([file, true])
+      return counted.steps
+    }
+    const near = steps(100)
+    const far = steps(800)
+    const most = 2 * COMMENTED_LINES.length
+    expect({ file, near, far, counted: near > 0, nearWithinOnce: near <= most, farWithinOnce: far <= most }).toEqual({ file, near, far, counted: true, nearWithinOnce: true, farWithinOnce: true })
+  }
+})
+
+test('#6237: the words of an app screen edit are read up to each comment, between two and after the last, and never inside one', () => {
+  const lines = (middle: string) => ['const a = b', middle, 'const y = z', ''].join('\n')
+  const reads = (from: string, to: string) => logicOnlyChange(lines(from), lines(to))
+  for (const [from, to] of [
+    ['f(p) // color', 'f(q) // color'],
+    ['f(p) /* color */ + g(p) /* style */', 'f(q) /* color */ + g(q) /* style */'],
+    ['/* color */ f(p)', '/* color */ f(q)'],
+    ['f(p) /* color\nstyle */ + g(p)', 'f(q) /* color\nstyle */ + g(q)'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: true })
+  for (const [from, to] of [
+    ['color(p) // x', 'color(q) // x'],
+    ['f(p) /* x */ + color(p) /* y */', 'f(q) /* x */ + color(p) /* y */'],
+    ['f(p) /* x */ + color(p)', 'f(q) /* x */ + color(p)'],
+    ['f(p) + co/* x */lor', 'f(q) + co/* x */lor'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: false })
+})
+
+test('#6237: the words of a mod hook edit are read up to each comment, between two and after the last, and never inside one', () => {
+  const lines = (middle: string) => ['const a = 1', middle, 'const z = 2', ''].join('\n')
+  const reads = (from: string, to: string) => modHookLogicOnly(lines(from), lines(to))
+  for (const [from, to] of [
+    ['f(1) // bold', 'f(2) // bold'],
+    ['f(1) /* bold */ + g(1) /* color */', 'f(2) /* bold */ + g(2) /* color */'],
+    ['/* bold */ f(1)', '/* bold */ f(2)'],
+    ['f(1) /* bold\nborder */ + g(1)', 'f(2) /* bold\nborder */ + g(2)'],
+    ['f(1) /* bold\nborder */', 'f(1) /* bold\nborders */'],
+    ['f(1) /* bold\nborder\ncolor */', 'f(1) /* bold\nborders\ncolor */'],
+    ['f(1) /* bold *//* color */', 'f(2) /* bold *//* color */'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: true })
+  for (const [from, to] of [
+    ['bold(1) // x', 'bold(2) // x'],
+    ['f(1) /* x */ + bold(1) /* y */', 'f(2) /* x */ + bold(1) /* y */'],
+    ['f(1) /* x */ + bold(1)', 'f(2) /* x */ + bold(1)'],
+    ['f(1) + bo/* x */ld', 'f(2) + bo/* x */ld'],
+    ['f("/* ") + bold(" */")', 'f("/* ") + bold(" */ ")'],
+    ['f(`// ${1}`) + bold(1)', 'f(`// ${2}`) + bold(1)'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: false })
 })
 
 // #1248: on 2026-10-16 a subagent's Edit for #1245 to manual steps' hook file was refused as a look

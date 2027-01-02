@@ -3824,334 +3824,166 @@ an agent to read `core.hooksPath` right after `git worktree add` and run the ins
 before its first commit, because until the folder exists git runs none of the repository's hooks on a
 commit either, and this refusal only arrives at the push.
 
-#### An announcement merges only on wording Dan approved (#3666)
+#### A noticeable change says yes or no on telling agents, and an announcement merges recorded (#3666, #6204)
 
-A pull request labelled `changelog/announce` carries the post for agents under `## Announcement`,
-and Dan's words for the label were "it should ask me before applying the label". So the session
-writes the post to a file, runs `/no-ai-tells` on it, runs
-`node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal <file>` and changes the wording
-until that refuses nothing (#3846, below), opens it in BBEdit with the front window flag,
-and asks ONE picker of one question (`Approve the wording` or `Not yet`) naming the pull request or
-feature and the channel and ending `Save the file before you answer.`, with this metadata:
+Dan's words for #6204: "every new thing we build should check if we should announce it to agents
+moving forward". In a repository whose registry entry names an `announceChannel`, the merge gate
+(`require-changelog-tag.sh`, through `gateRefusal` in `hooks/lib/changelog-entry.js`) holds one
+question for every pull request under `changelog/visible`: must or can agents act differently?
 
-```json
-{"source": "changelog-announce", "repo": "<owner/name>", "file": "<absolute path>"}
-```
+- **No** is an `## Agents` heading in the pull request's description with one line under it,
+  `No: <reason>`. A pull request with no such heading, with nothing under it, with a line that is
+  neither a yes nor a no, or with a reason that says nothing (`n/a`, `none`, `TBD`, no words at
+  all) is refused, and the refusal names both ways on: give the reason on that same line, or
+  write the post under `## Announcement` first and then relabel it `changelog/announce` (the
+  label hook refuses the label on a description with no post, so the other order is refused).
+- The answer is one line: the first line under the heading that is not blank, and only that
+  line. A reason on a later line is not read, so a bare `No` above the session link or a
+  `Closes #12` that ends the description is a No with no reason, and a reason that is only a link
+  or only a closing reference says nothing. The No may be bold or behind a list mark
+  (`**No**: reason`, `- No: reason`), and an HTML comment between the heading and the answer is
+  skipped. The heading needs the space GitHub needs (`## Agents`, never `##Agents`), and one
+  inside a code fence or an HTML comment is not a heading.
+- **Yes** is the `changelog/announce` label with the post for agents under `## Announcement`. A
+  yes written under `changelog/visible` is refused and told to write the post, then relabel, and
+  an `## Agents` line saying No beside the announce label is refused as a contradiction.
+- A repository that names no announcements channel is asked nothing: its pull requests merge with
+  the label and sentence they carry today, whatever an `## Agents` heading in them says.
+  `changelog/technical` and `changelog/none` are asked nothing anywhere.
+- The rule is the merge gate's alone. The reader of merged history (`parseEntry`, which the dev
+  update reads every merged pull request with) does not hold it, so a change that merged before
+  the rule reads as the record it was.
+- `ALLOW_UNTAGGED_MERGE=1` clears a missing yes or no as it clears the rest of a missing record,
+  and says nothing. A pull request with no label at all already merges under it, so refusing the
+  one that carries more of its record would close nothing. The refusal does not print the
+  override, since its remedy is one line and always open.
 
-He may edit the file before he answers, and the pull request's Announcement block is then that
-file's text. `hooks/lib/announce-approval.py` says whether a given wording is one he approved. His
-answer counts by the rules `hooks/lib/db-apply-approval.py` already holds for "he answered it
-himself" (one question, no answer filled in by the caller, not closed by its timeout, read from the
-session's own transcript, readable as written), which it calls and does not copy, and then only
-when all of these hold, each failure said in its own words:
+What this does not see: a merge made on GitHub's own page or from a teammate's machine, a pull
+request the dependency bot opened (which leaves the gate before its record is read unless it
+carries the announce label), and whether a stated reason is right.
 
-- the transcript holds a Bash call that is nothing but a BBEdit open of that file (the helper with
-  `--front-window`, or `open -a BBEdit`), finished without error before he answered;
-- between that open and his answer the session did not write the file, run a command naming it, or
-  send an agent a prompt naming it, so what he had in front of him is what he answered about;
-- that open is the session's last tool call before the picker (#3742): no call of any tool stands
-  between the two. The picker shows him no file name, so with two wording files open his answer
-  about the first was given with the second in front. The refusal names the call that came
-  between and says to open the file again and ask in the very next call;
-- the question he was shown holds the sentence `Save the file before you answer.`, word for word
-  (#3742). An edit he makes in the window and does not save is not in the file, so it is not in the
-  wording that is hashed, and nothing here can ask BBEdit whether a window holds unsaved changes. A
-  picker whose question does not say it approves nothing, and the refusal gives the sentence to add;
-- he typed nothing beside the option he chose (#3742). The picker lets him type words beside his
-  choice and hands them back beside his answer, and "approve, but fix line 2" used to count as his
-  approval of the wording as it stood. An Approve that comes with words of his approves nothing
-  (Dan, by picker, 2026-11-26: "Refuse and ask again"): it is an answer of his that is no approval,
-  as `Not yet` is, and the refusal gives his words and says to fix the wording and ask him again.
-  White space is no words, and neither is the chosen option's own preview. Anything that comes
-  back there in a form the library does not read is taken as words of his, which includes anything
-  under a key other than his notes and that preview;
-- the file has not changed since he answered (its status change time is before his answer);
-- no later picker about the same file ended any other way;
-- the file holds no run of more than two blank lines with wording below it (#3703). Blank lines are
-  dropped before the hash, so a file holding the post, a long run of blank lines and then more text
-  hashes the same as those lines written together, while the window it was opened in showed him the
-  post and then white space. The refusal says how long the run is, the line it starts at, and to
-  leave no more than two in a row, then open the file and ask him again. Blank lines after the last
-  line of wording hide nothing and pass. The run is counted by `hooks/lib/changelog-entry.js`
-  (`blankRunBeforeWording`, in the answer of its `announcement-hash` command), by the same reading
-  of a blank line the hash drops them by, and an answer without the count approves nothing;
-- the merge would not refuse the wording for what it holds (#3846). On 2026-11-27 he approved, by
-  picker, wording whose first line was the mention followed by a sentence. Only the merge gate read
-  the rules for what a post may hold (the mention alone on its first line, only the markdown that
-  was measured to arrive in Slack, no dash as punctuation, no HTML comment), so the approval
-  counted, the label went on, the merge was refused for the opener, and he was asked a second
-  time. An Approve of wording the merge would refuse now approves nothing, and the refusal carries
-  the gate's code and its own words. Two rules came with the review of that change. Wording that
-  holds a carriage return inside a line is refused by the gate and so by the approval
-  (`ANNOUNCEMENT_CARRIAGE_RETURN`): the hash reads that character as a line's end and the rules
-  did not, so a block quote or a table behind it was judged by nothing. And a wording file in
-  which any line is a heading is refused (`WORDING_FILE_HEADING`): a pull request's block ends at
-  the next heading, so the block could never be that file whole. There is one judge and no copy of the rules:
-  `hooks/lib/changelog-entry.js`'s `blockRefusal` is what the merge gate judges a pull request's
-  block with, and its command line `announcement-refusal [--body] <file | ->` puts the same
-  function to a wording file (read as the block it becomes), printing `{refused, code, reason}`
-  and exiting 0 for wording the gate takes, 1 for wording it refuses and 3 for a file it cannot
-  read. It changes nothing. Of a file it also refuses a run of more than two blank lines above
-  wording (`WORDING_FILE_BLANK_RUN`), which the approval refuses a file for (#3703, above): the
-  count is the same `blankRunBeforeWording`, and `hooks/test-announce-approval.sh` holds the two
-  limits equal. So the command judges everything the approval refuses about what the file holds;
-  the file's size and its name are not content, and only the approval refuses those. Two of the
-  gate's sentences are about a pull request and are not true of a file, so the file form gives
-  words of its own under the gate's code: a file that holds no post (`EMPTY_ANNOUNCEMENT`), and
-  a file that begins with a byte order mark (`ANNOUNCEMENT_NO_OPENER`, naming the mark, since a
-  first line quoted with it reads as the mention alone). The library
-  hands that command the same bytes it hashed, and an answer
-  from it that cannot be read approves nothing. How to ask him, which the label hook and the merge
-  gate print, names the command as the step before the file is opened, so a session that follows
-  it never puts wording the merge would refuse in front of him.
+**Dan's approval of the wording before the merge is gone** (#6204; Dan, 2027-01-01, by picker:
+"Remove it", replacing his rule of 2026-11-25, #3666). An announcement is only ever saved as a
+Slack draft that he sends himself, so he reads and edits the wording there. Sessions write the
+post, run `/no-ai-tells` on it, and the merge goes ahead. Neither hook below asks him anything,
+and neither reads a picker about wording.
 
-What is written to the record did not change with that rule. A note of wording the merge would
-refuse still holds the wording's hash, so his `Not yet` about it takes back what it always did, and
-its `why` says what an Approve of it is stopped by. An approval the record already held still
-counts wherever its wording passes. One of wording that does not pass could never merge, and
-`announce-label-ask.sh` refuses the label for it: before it looks for any approval, it puts the
-Announcement block the command would leave to the same judge and refuses wording the merge would
-refuse, with the gate's code and words. The hash and that judging share the library's one five
-second bound, so the hook's longest wait is what it was.
+What the post may hold is still judged, by one judge (#3846). `hooks/lib/changelog-entry.js`'s
+`blockRefusal` is what the merge gate judges a pull request's Announcement block with: the mention
+alone on its first line, only the markdown that was measured to arrive in Slack, no dash as
+punctuation, no HTML comment, no carriage return inside a line (`ANNOUNCEMENT_CARRIAGE_RETURN`).
+Its command line `node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal [--body]
+<file | ->` puts the same function to a wording file (read as the block it becomes), printing
+`{refused, code, reason}` and exiting 0 for wording the gate takes, 1 for wording it refuses and 3
+for a file it cannot read. It changes nothing. Of a file it also refuses a line that is a heading
+(`WORDING_FILE_HEADING`, since a pull request's block ends at the next heading) and a run of more
+than two blank lines above wording (`WORDING_FILE_BLANK_RUN`). Two of the gate's sentences are
+about a pull request and are not true of a file, so the file form gives words of its own under the
+gate's code: a file that holds no post (`EMPTY_ANNOUNCEMENT`), and a file that begins with a byte
+order mark (`ANNOUNCEMENT_NO_OPENER`).
 
-Wording nobody could judge is not wording that was refused (the review of #3846). The hash and the
-judging are each one bounded question to `changelog-entry.js`, and either can run out of time on a
-loaded Mac. With no note that refuses the one call that met it. In a note it used to be permanent:
-when the review ran it on 2026-11-27,
-the note of good wording carried "did not judge the wording in 1.7 seconds" as its `why`, and a note
-that carries a `why` approves nothing for good. So a note whose reason is that the wording could not
-be judged now also says `"unjudged": true`, and the call that reads it judges the file again, only
-while the file's change time is still the one noted. What each state of a note reads as:
+Two hooks hold this, and both DENY, never ask: a permission prompt shows the command and not the
+wording, and sleep mode can answer one with Dan asleep.
 
-| The note holds | An Approve read with it |
-|---|---|
-| its ids alone, or another repository or file than the picker names | is judged by the file as it stands, as with no note |
-| a hash, no `why` | counts, by the hash noted, when the change time noted is before his answer |
-| a `why`, no `unjudged` | approves nothing, for good, in the words of the `why` |
-| a `why` and `"unjudged": true`, the file unchanged since the note | has the file judged now (the three outcomes are below) |
-| a `why` and `"unjudged": true`, the file changed since or unreadable | approves nothing, and the refusal says to open the file and ask him again |
-| no change time, or one at or after his answer | approves nothing |
-
-A `why` with no `unjudged` is refused wording, a file that could not be read when noted, held no
-wording, was too large, held a long run of blank lines or changed while it was hashed, and any note
-written before the field. A file judged now and taken counts. One judged now and refused approves
-nothing, in the gate's words. One still not judged approves nothing for that call, and the next
-call judges again.
-
-The fourth row is the only way a note that carries a `why` ends in an approval, and it does so
-only by the file being judged and taken by the merge gate's own judge.
-
-What is hashed is the FILE as it stands, never a hash the session supplies, by
-`hooks/lib/changelog-entry.js`'s `announcementHash`: the sha256 of the one normalised form (line
-endings, spaces at the ends of lines, every blank line) every comparison uses, so the file on this
-Mac and the block GitHub returns are hashed by one function. A hook run that reads his Approve
-writes `{"kind": "approved", "repo", "hash", "at", "session", "picker", "file", "answered"}` to
-`~/.claude/state/announce-approvals/record.jsonl`, on this Mac only and never synced, so wording he
-approved merges unchanged in a later session or overnight. A subagent's call counts his picker for
-that call and writes nothing.
-
-Every picker is noted when he answers it (#3742, #3789). A hook run reads a session's pickers only from the
-transcript its payload names, and `hooks/lib/merge-when-ready.sh` hands the gates a payload naming
-none, so an approval reached the record only when a label command or a typed merge followed his
-answer. On any other flow (the wording revised after the label went on, the label put on in
-GitHub's page) the merge through the helper was refused, told to ask him, and asking him again
-changed nothing. `hooks/announce-answer-note.sh` runs after every picker (PostToolUse on
-AskUserQuestion) and has the library write an `answered` line for every picker a main session put,
-whatever it asked: the session, its transcript, the picker's id, and `held`, whether the transcript
-held the picker's line when the hook ran. The hook says nothing.
-
-It notes them all because it cannot tell what a picker asked. As first built (#3780) it noted only
-a picker it could tell was an announcement's and said a notice for one it could not tell. Measured
-on the installed hook on 2026-11-26, for two pickers, one sent with metadata naming a source: no
-line of the session's transcript held the picker's id when the hook ran, and the hook's own copy of
-the picker carried no metadata, while the transcript read afterwards held both. So it told nothing,
-said its notice after every picker in every session, and noted none, an approval picker included
-(#3789). An earlier reading of another session (#3742) had found the transcript ending at the
-call's `tool_use` when its PostToolUse hook ran, so the line may be there or not, and `held` on
-each note says which; it decides nothing. The transcript's size is not the cause: the suite builds
-one of the measured size (20 MB, 10,000 lines) and the hook finds a picker in it in 0.11 seconds,
-one pass of the reader alone taking 0.009.
-
-When the hook can already tell the picker is an announcement's, with a repository and a file (the
-transcript holds it, or failing that the hook's own copy carries the metadata), the note also
-carries the repository, the file, and the file's hash and status change time as they stood then.
-
-A note is not an approval and is not his answer: it names no answer. His answer is in the payload
-the hook is handed, and it is deliberately not read from there, since a payload is whatever the
-caller hands over. Whichever hook next asks the library (the label hook, the merge gate typed or
-through the helper) reads each noted session's transcript back, in one pass for all of the
-session's noted pickers the record has no outcome for (no `approved`, `withdrawn`, `settled` or
-`decided` line), and judges each from the transcript. An announcement's picker is judged by every
-rule above, unchanged. A picker that names no source the record reads gets a `settled` line naming
-no repository, so it is read once and never again: it approves nothing and takes nothing back,
-whatever he answered it. So does an announcement's picker that can never count (its metadata names
-no repository and file, or the session sent it with its answer filled in), once it has been read.
-One the transcript does not hold yet is left and looked for again, and one
-whose transcript is gone is settled, since what it asked can never be read: one noted by its ids
-alone with nothing said, and one whose note names a repository with one sentence, said once by the
-call that settles it, that an answer of his there is lost. On the call that settles either kind a
-decline of his does not clear a finishing merge (#3669, below), and there the settling of notes by
-their ids alone is said too, once: a picker asking whether a feature is announced is always noted
-by its ids alone, so a newer answer of his may have been among them. On every later call the
-decline clears.
-The picker that asks whether a feature is announced at all (#3669, below) is the record's other
-source, with a judge of its own: the judge of wording gives it no line and leaves it for that one.
-One call reads back at most fifty sessions (Dan, 2026-11-26, by picker: "Raise it to 50
-(Recommended)"; it was five), the ones whose newest unjudged note is newest, newest first.
-
-The wording he answered about comes from the note only when the note holds a hash for the same
-repository and file as the transcript's picker: then a write to the file afterwards neither loses
-his approval nor rides on it, and a note taken later than his answer, over a file changed since,
-approves nothing. A note that holds no hash gives no wording: the picker is judged exactly as one
-with no note is, by the file as it stands, unchanged since his answer. Where the file has changed,
-his Approve does not count and the refusal says to open the file and ask him again. So a note by
-ids alone lets nothing through that the same picker, read from its own session's transcript, would
-not.
-
-A subagent's picker writes nothing and says nothing. The hook speaks only when the note itself
-could not be written (the record cannot be read or appended to, the hook was not handed the
-session, its transcript and the picker's id, or the library could not be asked): the one case where
-an answer of his would be lost. It says so to Dan and to the session in the same words (one notice
-through `hooks/lib/hook-notice.sh`, on exit 0, the picker being already answered), with what reads
-his answer into the record for each of the two pickers it may have been (the label command for an
-approval of wording; a Bash call that runs `create-milestone.sh` or the dev update's `gather.js`, or
-a merge typed in that session, for whether a feature is announced), and that nothing is lost if it
-was neither.
-
-What bounds it: one call reads back at most fifty sessions' transcripts, one pass each, and only
-while its 12 seconds last (`CHECK_SECONDS`): a call out of time stops before the next session. At
-five, an approval was missed, and he was asked again, whenever five or more other sessions had a
-picker answered between his Approve and a merge that names no session. A call that stops short
-says so: the sessions it left unread, past the fifty or because its time ran out, are counted in
-its answer, so a refusal after a short read never reads as one that looked everywhere and found
-nothing. Nothing
-shortens the record itself, which is only ever added to: a picker costs it one `answered` line
-(about 280 bytes) and, once judged, one line more (about 350). Measured on invented lines of those
-shapes on 2026-11-26, a record of 10,000 judged pickers is 6.3 MB and reads in 0.04 to 0.25
-seconds, and one of 100,000 is 63 MB and reads in 1.3 to 3.8.
-
-`hooks/test-announce-answer-note.sh` holds the hook, and `hooks/test-merge-when-ready-ci.sh`
-merges an announcement through the helper, with the real gate and the real hook, on an approval
-that was only ever in the session.
-
-His last answer on a wording decides, on the record as in the session (#3742). An approval on the
-record used never to be taken back: he approved, it was recorded, the session asked again about
-the same unchanged file, he answered `Not yet`, and the merge went through on the recorded
-approval. A hook run that reads a picker of this source he answered with anything but Approve
-alone (`Not yet`, words of his own, or an Approve with words typed beside it) now writes a `withdrawn` line with when he answered and the hash
-of the wording he answered about (the hash noted when he answered, else the file's while it has
-not changed since). An approval of that repository and wording given before that answer no longer
-counts, whichever session or file it came from, one given after it does, and the refusal says he
-approved it and then answered otherwise. When the wording can no longer be hashed the line names
-the file and takes back his earlier approvals naming that file. A picker that came back in error
-or closed on its own timeout is no answer of his and takes nothing back from the record; it gets
-a `settled` line, so a noted session whose pickers all have an outcome is not read back again.
-
-A refusal says what was found, where it used to say only that he has not approved the wording
-(#3742). An Approve in the session's transcript that is not an answer of his (the picker timed out,
-came back in error, asked more than one question, or was sent with its answer filled in) is named
-with that reason. Wording he approved for a repository the record holds under another name is said
-to be approved there, with the metadata to ask again with. And a pull request the record holds as
-let through on the wording, with no approval behind that use (a subagent's call writes the use and
-no approval), is told so. None of the three lets anything through.
-
-One approval covers one pull request (Dan, 2026-11-25, by picker: "One approval, one pull request").
-An approval is one answer of his in one picker, counted once by the picker it came from, whichever
-session id its lines are found under (#3742: a resumed or forked session may carry an earlier
-session's lines under its own id, and counted by session and picker the one answer was two
-approvals). An approval nobody has used covers whichever pull request reaches the merge gate first, so he
-can approve the wording before the pull request exists. The pull request that used it may try a
-failed merge again without asking him. A different pull request carrying the same wording is
-refused, named the pull request that used the approval, and told to ask him again; his second
-approval of the same wording covers it.
-
-Two hooks ask the library, and both DENY, never ask: a permission prompt shows the command and not
-the wording, and sleep mode can answer one with Dan asleep.
-
-- `require-changelog-tag.sh`, at the merge. For an announce pull request it hashes the Announcement
-  block as GitHub holds it and refuses unless that hash is approved for the repository, saying how
-  to ask him. An edit to the wording after his approval, by any route including GitHub's own page,
-  changes the hash and is refused the same way; an edit elsewhere in the description is not. Its
-  question names the pull request and claims the approval: holding a lock on the record, the
-  library decides and writes a `used` line marked `"claim": true` for that pull request in one
-  step, so of two pull requests reaching the gate at once on one approval, the first is let through
-  and the second is refused. When that claim cannot be written (the record's folder or file cannot
-  take a line, or its lock is held for 3 seconds), the merge is refused, saying what could not be
-  written and where (Dan, 2026-11-25, by picker: "Refuse the merge"); the remedy is the record, and
-  he is not asked again. After the claim it adds a `used` line naming, for each issue the pull
-  request closes, its milestone (read in one GraphQL call; issues that cannot be read are recorded
-  as unread with why, and block nothing). These lines say the gate let the merge go ahead, never
-  that GitHub merged it, and a `used` line approves nothing by itself. A pull request the
-  dependency bot opened is let through unjudged only once its labels have been read and it does not
-  carry `changelog/announce` (#3703): one that carries the label is judged like any other, and one
+- `require-changelog-tag.sh`, at the merge. For an announce pull request whose record passes, it
+  hashes the Announcement block as GitHub holds it (`announcementHash`: the sha256 of the one
+  normalised form, line endings, spaces at the ends of lines and every blank line, that every
+  comparison uses) and writes one line to `~/.claude/state/announce-approvals/record.jsonl`, on
+  this Mac only and never synced: `{"kind": "used", "repo", "hash", "pr", "closes", "unread",
+  "at"}`, naming for each issue the pull request closes its milestone (read in one GraphQL call;
+  issues that cannot be read are recorded as unread with why, and block nothing). The line says
+  the gate let the merge go ahead, never that GitHub merged it. The is it live card and the dev
+  update draft an announcement only when it is the wording on the latest such line for that pull
+  request (`hooks/lib/announce-compare.js`), and the check that a feature Dan said yes to
+  announcing does not finish under another label reads the issues (#3669, below). A merge tried
+  again adds nothing it already said, and an edit to the wording before the merge is recorded as
+  the wording that merged: a line is written whenever the latest line of that pull request holds
+  another hash, so wording put back to what an earlier try recorded is the latest again. When
+  the line cannot be written (the record's folder or file cannot
+  take one, or the library gives no answer), the merge is refused, saying what could not be
+  written and where (Dan, 2026-11-25, by picker: "Refuse the merge", given then for the claim the
+  line replaces): merged unrecorded, the announcement would never be drafted. `ALLOW_UNTAGGED_MERGE=1`
+  does not cover a pull request carrying the announce label. A pull request the dependency bot
+  opened is let through unjudged only once its labels have been read and it does not carry
+  `changelog/announce` (#3703): one that carries the label is judged like any other, and one
   whose labels could not be read is refused like any other the judge could not read. The merge must
   be its call's one GitHub write (#3742). The gate reads the description before the command runs,
   so `gh pr edit 7 --body-file new.md && gh pr merge 7` was judged on the wording as it stood, then
   replaced the block and merged. For an announce pull request a call holding `gh pr create`, `gh pr
   edit`, `gh issue edit` or a `gh api` write beside the one merge is refused before anything is
-  claimed and told to run them apart, with or without the override; a merge through the API counts
+  recorded and told to run them apart, with or without the override; a merge through the API counts
   as the one. The count is `gh_writes` in `hooks/gh_issue_scan.py`, the one the label hook asks,
   reached from bash as `gh_issue_scan.py writes`, and a count that cannot be made is refused in its
   own words. Every other pull request is untouched by it. It does not see a write gh makes under
   another subcommand, which cannot change a description, or one made by anything but gh.
 - `announce-label-ask.sh`, before the label goes on. It reads every Bash call naming the label:
   `gh pr create --label`, `gh pr edit --add-label`, `gh issue edit --add-label` and a `gh api`
-  write to a pull request's labels are refused unless the wording the command would leave is
-  approved, read from its `--body`, from the file its `--body-file` names, or from GitHub for an
-  edit that gives neither. Wording the merge would refuse for what it holds is refused first,
-  approved or not, by the merge gate's own judge and in its words (#3846, above). It asks for the pull request the command names by number or link (or
-  GitHub's answer names) and records nothing: the pull request that used an approval keeps it, and
-  any other, or a command naming none (a create), goes through only while an approval of that
-  wording is unused. A form the wording cannot be read from (`--fill`, a template, a body on
-  standard input, a body file the same command writes, an empty body, more than one pull request,
-  another GitHub write in the same call) is refused with the form to use. So is a call that puts
-  the label on in more than one command: each is judged by reads of its own, and one per call is
-  what keeps the hook inside the time it is registered with. Renaming another label onto it is
-  always refused. Making the label (`gh label create`, `gh label clone`, the API form) always goes
-  through, with no approval (Dan, 2026-11-25: "Always allow it"): it puts the label on no pull
-  request, so there is no wording to read, and the merge gate still holds what merges.
-  Taking the label off, reading it and naming it in text pass. This is the early refusal for the
-  ordinary routes; the merge gate is what holds the rule.
+  write to a pull request's labels. It puts the Announcement block the command would leave (read
+  from its `--body`, from the file its `--body-file` names, or from GitHub for an edit that gives
+  neither) to the merge gate's own judge, and refuses a description with no block and wording the
+  merge would refuse, in the gate's code and words. Wording the gate takes gets the label, with
+  nothing asked and nothing written. A form the wording cannot be read from (`--fill`, a template,
+  a body on standard input, a body file the same command writes, an empty body, more than one pull
+  request, another GitHub write in the same call) is refused with the form to use. So is a call
+  that puts the label on in more than one command: each is judged by reads of its own, and one per
+  call is what keeps the hook inside the time it is registered with. Renaming another label onto
+  it is always refused. Making the label (`gh label create`, `gh label clone`, the API form) always
+  goes through (Dan, 2026-11-25: "Always allow it"): it puts the label on no pull request, so there
+  is no wording to read. Taking the label off, reading it and naming it in text pass. This is the
+  early refusal for the ordinary routes; the merge gate is what holds the rule.
 
 The same hook guards the record, which is why it is registered for the edit tools as well as Bash:
 an Edit, Write, MultiEdit or NotebookEdit under `state/announce-approvals` is refused, and so is a
-Bash command naming that folder that is not one only reading it.
+Bash command naming that folder that is not one only reading it. Only a hook adds to the record:
+the merge gate when it lets an announcement through, the hook that notes a picker, and the hook
+that reads Dan's answer about announcing a feature.
 
-Reading whether a wording is approved and writing an approval are separate (#3703). A review found
-that the library's `check` command read a session's pickers from whatever transcript its standard
-input named and wrote what it found, so a made up transcript left a line saying Dan approved
-wording he never saw. Three things now hold that:
+The library's command line (#3703):
 
 - **The command line a session can run only reads the record.** `python3
   ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
   <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
-  --hash <sha256> [--pr <number>]` says whether that wording is approved on it. Neither reads
-  standard input, a transcript or a picker, and neither writes.
-- **An approval is written only when a hook asks.** The merge gate asks through `check ... --claim`
-  with the payload Claude Code handed it, and the label hook asks in process. Whoever asks, a
-  picker counts only from a session transcript (`.jsonl`) under the projects folder beside the
-  record's own state folder (`~/.claude/projects`), which is where Claude Code keeps them: a
-  transcript anywhere else is not read, and the refusal names it and that folder.
-  `ANNOUNCE_APPROVALS_DIR`, the tests' seam, names another record and lets its transcripts be
-  anywhere, unless the folder it names is this user's own record, however that is spelled or
-  linked, and the user's own folder is read from the account database, not from `HOME` or
-  `CLAUDE_HOME`.
+  --hash <sha256> [--pr <number>]` says whether the record holds an approval of that wording, from
+  the time approvals were asked for. Where it holds none, `check` says that nobody approves the
+  wording before the merge and that Dan is not to be asked, in place of how to ask him. Neither
+  reads standard input, a transcript or a picker, and neither writes.
 - **A session's Bash command that runs the library in any other form is refused** by
   `announce-label-ask.sh`, whose first test knows the library's file name: `check --claim`,
-  `used`, `answered` (the form the hook that notes his answer uses, #3742), a verb it cannot read, a program handed to python that names the file, and a heredoc
-  body naming it. Commands that name the file without running it (git, grep, a test suite) pass.
-  It judges python wherever a command names it and keeps no list of other programs that could
-  run the file, which has no interpreter line and so cannot be run by its own path.
+  `used`, `answered` (the form the hook that notes a picker uses, #3742), a verb it cannot read, a
+  program handed to python that names the file, and a heredoc body naming it. Commands that name
+  the file without running it (git, grep, a test suite) pass. It judges python wherever a command
+  names it and keeps no list of other programs that could run the file, which has no interpreter
+  line and so cannot be run by its own path.
 
-What none of this sees: a merge made in GitHub's own page; a write to the wording file, between the
-open and his answer, by something the transcript does not name it in (a script building the name at
-run time, a subagent's own tools); whether the picker's question named the right channel; a record
-line written by a script that builds the path at run time; a transcript forged in the folder Claude
-Code keeps them in, or the library reached without naming it (a script file, a path built at run
-time, a hook run by hand) or run by a program that is not python by name (`uv run`), since the
-record and the transcripts are files on a Mac the session can write; a label put on by a route the
-hook cannot read (a variable, a file, a script, an alias, a wrapped `gh api`), which still cannot
-merge; and an approval given on one Mac, which the other does not know and asks for again.
+What the record still holds from before, and what still writes to it:
+
+- A record written while approvals were asked for keeps its `approved`, `withdrawn` and `settled`
+  lines and its `used` lines marked `"claim": true`. Nothing reads them to decide a merge now.
+  `list` prints them, and `announce-compare.js` still takes a claim line as the wording a pull
+  request merged on, so an announcement that merged before #6204 and is not yet drafted is still
+  drafted.
+- `hooks/announce-answer-note.sh` still runs after every picker (PostToolUse on AskUserQuestion)
+  and has the library write an `answered` line for every picker a main session put: the session,
+  its transcript, the picker's id, and `held`, whether the transcript held the picker's line when
+  the hook ran (#3742, #3789). It notes them all because it cannot tell what a picker asked, and
+  it says nothing unless the note could not be written. The picker that asks whether a feature is
+  announced at all (#3669, below) is judged from those notes, by a judge of its own, when a Bash
+  call runs `create-milestone.sh` or the dev update's `gather.js`, or at a merge. One call reads
+  back at most fifty sessions (Dan, 2026-11-26, by picker: "Raise it to 50 (Recommended)"), only
+  while its 12 seconds last, and a call that stops short says so. A picker about wording, which no
+  session has a reason to ask any more, is judged by nothing: its note stays unsettled and is read
+  back on later calls.
+- The code that judged an approval (`check --claim`, the reading of a wording picker, one approval
+  for one pull request) is still in `hooks/lib/announce-approval.py` and no hook calls it.
+  `hooks/test-announce-approval.sh` still holds it.
+
+What none of this sees: a merge made in GitHub's own page; a record line written by a script that
+builds the path at run time; the library reached without naming it (a script file, a path built at
+run time, a hook run by hand) or run by a program that is not python by name (`uv run`), since the
+record is a file on a Mac the session can write; a label put on by a route the hook cannot read (a
+variable, a file, a script, an alias, a wrapped `gh api`), whose post the merge gate still judges;
+and a merge recorded on one Mac, which the other does not know, so its card and its dev update do
+not draft that announcement.
 
 #### An announcement is listed for agents until it is marked sent (#3667, #6205)
 
@@ -4224,8 +4056,8 @@ Dan marks it sent or says it is not being announced:
   passes. Once a draft is saved the wording kept is the draft's, and is not read from GitHub again.
   Wording that fails it is kept as an entry that cannot be drafted, with the reason; a listing that
   fails says so, and names the record. Nothing is drafted for it until Dan has been shown the
-  wording and decided. A pull request that went back to wording it claimed earlier reads as changed,
-  which refuses a draft: the harmless side. Where a draft of the recorded wording was saved all the
+  wording and decided. A pull request that went back to wording recorded for it earlier is
+  recorded again at the merge (#6204), so the wording it merged on is the one that drafts. Where a draft of the recorded wording was saved all the
   same, what is recorded follows what the check found. Wording edited since the merge is not
   recorded as the draft, and the turn end does not ask for it again. Where the check could not be
   made, the draft is recorded, since Slack keeps one per channel and a second would be refused, and
@@ -4317,7 +4149,7 @@ only where this Mac's dev update registry names an announcements channel for the
   GitHub that a command or a hand can drop or alter; the record is the guarded store, and since
   the helper writes the line only from his answer about the title, the title is the one name
   both are looked up by), the merge is denied, saying
-  either to label it with wording he approved or to ask him with a picker whether it is still
+  either to label it `changelog/announce` with its post or to ask him with a picker whether it is still
   being announced, and giving that picker's metadata (the same as above, with `"milestone":
   <number>` and the milestone's title as the feature). It is let through when the record holds an
   announcement let through for that milestone that GitHub says merged, written after his last yes
@@ -4356,7 +4188,7 @@ only where this Mac's dev update registry names an announcements channel for the
   GitHub reads (`mt_pr_view` and `mt_api_read` run gh as it is), so the 180 seconds the gate is
   registered with hold the whole of it only while GitHub answers promptly.
 
-How his answer reaches the record is the path an approval takes (#3789, above). The picker is
+How his answer reaches the record is the path every noted picker takes (#3789, above). The picker is
 noted when he answers it, by its ids alone like every picker, and a hook that asks later reads the
 session's transcript and writes one `decided` line for the picker (`answer` yes, no or other), or a
 `settled` line for one that was no answer of his. Two hooks ask: the merge gate, at the merge, and
@@ -6525,6 +6357,9 @@ script run by its path, `source` for one sourced), a reason category
 (`variable`, `quote`, `input`, `depth`, `eval-cd`, `script-file`, `execdir`, `unended`, `brace`,
 `brace-word`, or why it
 could not judge at all) and whether it was refused or overridden. Never the command and never a path.
+The reader has an eleventh reason, `redirection-word` (#5132). It is given only to a caller of
+`wrapped()`, and no record holds it, so this gate never meets it and the ledger never holds it; it
+has its category so that it is not counted as `other` should a record ever hold it.
 Per Mac and never synced, and capped, keeping the newest (5,000 by default, set by `WRAPPED_REFUSAL_LEDGER_MAX`). A record it cannot
 write never changes the decision; the gate says so once in what it prints. Read it on each Mac with:
 
@@ -10187,6 +10022,383 @@ words the call holds (`rev`, `base64 -d`), and a script written by `cp`, `mv`, `
 inline script and then run, which the reader still gives as a script file whose commands are in
 the file.
 
+### A command behind a redirection, a subscripted setting or a word that closes a compound command
+
+The reader missed a command written four ways, so a gate that reads through it was silent on a
+merge, a force push or a commit that skips its hooks (#5132, #5153). Each was run under bash
+3.2.57 and zsh 5.9 with stand ins for `gh` and `git` that record their words and run nothing.
+
+- **A string that opens on a redirection.** `bash -c '2>/dev/null gh pr merge 7'` runs the merge.
+  The reader took the quoted word for a redirection and passed over it, as it rightly does for one
+  written bare (`bash 2>/dev/null -c '...'`). A word is now a redirection only where its operator
+  was written outside quotes (`split_as_written` says how much of each word was), for a shell's
+  `-c` string and for the words of `find -exec`, `watch`, `script`, `parallel` and `rtk` (`eval`
+  and `env -S` already read every word). Where the two readings differ, the word the reader took for the string before is
+  still read, alone and first, and then the string (`_either_reading`), so `bash -c '>x'
+  'gh pr merge 7'` reads the merge as it did. A caller of `wrapped()` is handed both in one text,
+  the earlier word in a subshell of its own, where that reads the same. Where the earlier word
+  holds a `<<`, cannot be read, or cannot be joined with a line after it, the caller is handed
+  that word alone, as it was before, with the reason `WHY_REDIRECTION_WORD` and both texts in the
+  string's `readings`. A caller that reads the text without the reason or the `readings` sees only
+  the earlier word there (`bash -c '2>/dev/null gh pr merge 7' 'a<<b'`), which is what it saw
+  before.
+- **A subscripted setting in front of a command.** `A[1]=x gh pr merge 7` sets an element and runs
+  the merge in both shells, and so does `A[1]+=x`. bash reads the subscript to its closing bracket
+  with the blanks and separators in it (`A[1 + 1]=x`, `A[1;2]=x`, neither of which zsh runs),
+  and so for each setting of several (`A[;]=x B[;]=y gh pr merge 7`). The reader took `A[1]=x` for
+  the command's name.
+- **A command behind a word that closes a compound command.** zsh runs `if true; { true } gh pr
+  merge 7`, `if true; { true } ( gh pr merge 7 )` and `if [[ -n "" ]] { : } elif [[ -n x ]] ( gh
+  pr merge 7 )`. The reader took `}` for the command's name.
+- **A command behind a redirection that ends on a bar.** `>|o gh pr merge 7` writes over `o` and
+  runs the merge in both shells, and so do `2>|o` and `>| o`; zsh has `&>|`, `>>|`, `>&|`, `&>>|`
+  and `>>&|` as well. The reader cut the line at the bar as it cuts a pipe, which left a command
+  named for the file (`o gh pr merge 7`). That cut and its records stay, and the command as typed
+  is read as well, the way a command holding a brace is (`_bar_ends_a_redirection`), wherever a
+  word stands behind the file's name. With only redirections behind the bar (`gh pr merge 7 >|
+  o`) the piece in front of it holds every word of the command, and no record is added. A `-c`
+  string and a wrapper's words are read behind such a redirection too
+  (`REDIRECT_WORD_TO_ITS_BAR`), beside the reading of before.
+
+For the two in the middle, the command's first record stays exactly what it was, named for the setting or
+the closing word, and the command behind it is a second record right after it
+(`_command_behind_what_names_it`). The commands of a subshell behind a closing word are read as a
+command line of their own and follow it (`_subshell_behind_a_closer`), at the depth of the command
+around them, as an ordinary subshell's are, so the two zsh gates, which tell a command's shell by
+its depth, judge them; a nest of such subshells is read five deep. Several closing words in a
+row are passed over the same way, for the command and for the subshell: zsh runs the merge of `if
+for i in 1; do { true } done gh pr merge 7` and of `if case x in x) { true } esac ( gh pr merge 7
+)`. So a gate that refused such
+a line by that name still does: the merge gates refuse each as a merge handed to a program no gate
+reads (#5432), measured before and after. A gate that judges the command now sees it, by either
+of two ways of asking. One that reads the records finds the command behind in the second
+record's own fields: `no-verify-gate.sh` and `amend-force-push-gate.sh` passed all four forms and
+now refuse them. One that reads through `every_command()` is handed a text and no fields, and
+until 2026-12-31 it was handed the first record's text twice, so it found no command behind a
+subscripted setting or a closing word, as on main: `db-write-ask.sh` said nothing of `A[1]=x
+supabase db query --linked "delete from runs"` or of the same write behind `if true; { true }`,
+and the end of turn check on a session's own pull requests (`creates_pr` in
+`lib/session-open-prs.py`) did not count a `gh pr create` behind either. For the second record
+`every_command()` now hands a text that starts at the command behind
+(`_text_from_the_command_behind`): the text as written without the closing words and the
+subscripted settings (`B=2 A[1]=x sudo -u me psql` is handed as `B=2 sudo -u me psql`) where the
+reader reads the same command and the same runners from that, and the command from its own name
+on where it does not. Both now answer each form as they answer the command typed plainly. The
+first record's text is what it was, so no caller is told less than before. A caller that keeps
+the reader's answers by their arguments was still handed one record: the reading behind the two
+forms was asked of `_command_rest` with the arguments of the first reading, so
+`check-screenshot-window.sh`, which keeps that function's answers, got the first answer back and
+passed `A[1]=x screencapture shot.png` and the same capture behind `if true; { true }`, measured
+on 2026-12-31. Which reading is made is now one of the arguments (`further`), and the gate
+refuses both. No other caller keeps the answers of a function that reads differently behind
+those forms (counted that day over the reader, the gates and `lib/`).
+
+Two kinds of caller still do not see the command behind those two forms, as on main. A caller
+that keeps a word that adds as the command's name (the Slack drafts gate, `ADDS_NAME`) is given
+no second record and no command as typed. A caller that cuts the line itself with `commands()`
+and reads each piece with `command_rest()` gets the setting or the closing word as the command's
+name. `gh_issue_scan.py` is one, and the gates that ask it which `gh` commands a call writes
+with miss the write: `announce-label-ask.sh` refuses `gh pr edit 7 --add-label
+changelog/announce` on wording Dan has not approved and says nothing of the same edit behind
+`A[1]=x`, measured on 2026-12-31. `zsh_words_gate.py`, `work_names_publish_gate.py`,
+`lib/agent-overrides.py` and `lib/review-record-writes.py` call `commands()` too, and none of
+those was measured with these forms. A caller that takes a line for one command only where
+`every_command()` hands it one record (`_bbedit_open` in `lib/announce-approval.py`) is handed
+two for these forms, before and now, so it never takes such a line for the open it allows.
+
+The reading of what a line hands a shell does not look behind those two forms either. It takes
+the setting or the closing word for the name of the command in front of the pipe, so for `A[1]=x
+echo 'git push --force origin x' | bash` and `if true; { true } echo 'gh pr merge 7' | bash` it
+cannot tell what the shell is handed and gives no record of the push or the merge. It says so of
+the whole line, as it does of a pipe from a program it does not know: the reading is the crude
+one (exit 3), which every gate answers as a line it could not read. `db-write-ask.sh` asks about
+a write piped that way, and about a read beside such a pipe that it passes when the pipe is
+typed plainly (`A[1]=x echo true | bash; supabase db query --linked "select ..."`), measured on
+2026-12-31; main's reader gives both lines the same exit code. Reading the name past the two forms there would let
+such a line through where main asks, so it is left as it is, and the suite holds the exit code
+and the gate's answer for both pipes.
+
+Behind a subscripted setting the reading follows only `cd` and `builtin cd` written right behind
+the settings, with any reserved word in front of them (`A[1]=x cd sub`, `time A[1]=x B=2 builtin
+cd sub`), where bash and zsh both move. It names every other `cd` there as a change of folder it
+does not follow, whether or not the shells agree on it: zsh alone moves for `A[1]=x noglob cd
+sub` and for a `cd` behind a closing word (`if true; { true } cd sub`), bash alone for `A[1]=x
+command cd sub` and for a `cd` behind a setting whose subscript holds a separator (`A[1;2]=x cd
+sub`), neither for `noglob A[1]=x cd sub`, and both for `A[1]=x eval cd sub`. So
+`lib/merge-target.sh` places none of that command's merges, in the session's folder or anywhere
+else.
+
+A `cd` with a redirection that ends on a bar moves the commands after it as both shells do (`cd
+sub >|o; gh pr merge 7`, `cd >|o sub`), since the folder is read from the command as typed and not
+from the piece in front of the bar. A `cd` that is only the name of the file such a redirection
+writes moves nothing (`echo x >| cd sub`, which the reader followed before). A `cd` with a
+redirection of both streams in front of its folder is followed past the redirection, to the folder
+the shell enters: `cd &>o sub` and `cd &> o sub`, where both shells move, and `cd &>>o sub`,
+`cd &>|o sub` and `cd &>>|o sub`, which zsh runs and the bash macOS ships refuses to read. With no
+folder behind the redirection (`cd &>o`) it is the home folder, as in both shells. The reader took
+`&>o` for the folder before, a folder no gate could use, so a push or a merge behind such a `cd`
+was refused; now each gate judges it in the folder it runs in, and still refuses where that
+folder is no repository. An `eval` of such a `cd` is marked as an `eval` of any other `cd` is.
+Measured on 2026-12-30 with bash 3.2.57 and zsh 5.9.
+
+A redirection in front of a command is no part of the command, so a `cd` or a `builtin cd` behind
+any number of them is followed to the folder the shell enters, as the same `cd` with the
+redirection behind it is: `>o cd sub`, `> o cd sub`, `>|o cd sub`, `2>/dev/null cd sub`, `&>o cd
+sub`, `>| builtin cd sub`, with settings and `builtin` among them and inside a `-c` string or a
+group. The reader followed none of these before, but for `>| builtin cd sub`, which main followed
+only because it cut the line at the bar. A push behind one was judged in the session's folder
+while both shells pushed from `sub`, and a merge was refused as beside a change of folder no gate
+follows. A shell that cannot open a redirection does not run the command and stays where
+it was (`<missing cd sub; git push` pushes from the session's folder, and `<missing cd sub && git
+push` pushes nothing), and the reader cannot see the disk. So it passes over only a redirection
+that opens wherever the line is typed: one that writes or appends to a plain name in the shell's
+own folder, one to or from `/dev/null`, a here string, and one that joins or closes descriptor 0,
+1 or 2. `>&` and `<&` are read by the descriptor in front of them too. `>&o` and `1>&o` send the
+output and the errors to a file in both shells and are passed over. With any other descriptor
+(`2>&o`, `0>&/dev/null`, `3>& o`) bash calls the redirection ambiguous and stays where zsh moves,
+and `<&/dev/null` leaves bash where it was and stops zsh. The reader followed each of those from
+the day it began to pass over a redirection in front of a `cd` until 2026-12-31 (main never did),
+and a push behind one was judged in `sub`; now it passes over none of them, in front of the `cd`
+or behind it. Every operator the reader knows was run under both shells that day with no
+descriptor and with 0, 1, 2 and 3, with and without a bar, to a name, to `/dev/null`, to three
+descriptors and to a dash, joined and apart, in front of a `cd`, in front of its folder and
+behind it, 5,760 lines: with a redirection in front of the `cd` the reader follows none that a
+shell stays for, where it followed 44. That grid held no target with a dash behind it or in
+front of it. At a dash behind the target bash moves a descriptor: it refuses `>&9-` where
+descriptor 9 is not open and calls `>&o-` ambiguous. At a dash in front it closes the output
+and takes the rest for the command, so `>&-x cd sub` runs a command named `x`. Bash stays for
+each where zsh writes a file of that name and moves, and the reader followed all three until
+2026-12-31. Now it passes over such a target only where it moves descriptor 0, 1 or 2 (`>&1-`,
+`1>&2-`), which both shells move for, in front of the `cd` or behind it; measured that day
+with bash 3.2.57 and zsh 5.9, and the suite's grid of operators now writes those targets too.
+A descriptor is one digit in zsh and any number in bash. `10>o cd sub` runs a command named `10`
+in zsh, and `cd sub 10>o` and `cd 10>o sub` hand its `cd` a second word, so zsh stays for each
+where bash moves (bash 3.2.57 and zsh 5.9, 2026-12-31). Main follows none with the redirection
+in front of the `cd`, and neither does this reader, which names it. Nor does it follow one with
+such a redirection anywhere in a `cd` that only this reader would follow (`>p cd sub 10>o`,
+`A[1]=x cd sub 10>o`). With nothing in front of the `cd` (`cd sub 10>o`, `cd 10>o sub`) main
+follows it into `sub`, where bash goes and zsh does not, and so does this reader, in `cd_target`
+and in the reading, so every gate answers as on main. Naming those as well was tried that day
+and taken back: `slack_drafts_only_gate.py` then read a script file behind such a `cd` in the
+session's folder, and let through one that posts from `sub`, which main refuses.
+A `cd` behind any other is named as a change of folder the reading does not follow, as
+all of them were before: a file read with `<` (the reader cannot tell `<i` from `<missing`), a
+heredoc, a file in another folder, one named by a variable, a tilde or a pattern, another
+descriptor, `.`, `..` and a number. So are a `cd` into the very name a redirection in front of it
+writes (`>sub cd sub`), one with a word only zsh passes over anywhere in front of it (`>o noglob
+cd sub`, `nocorrect >o cd sub`, `repeat 1 >o cd sub`), and one that also has a redirection that
+can fail, or a second word, behind it (`>o cd sub <missing`, `>o cd sub extra`). So is one whose
+front is not in the order both shells run a `cd` behind: reserved words first (`time` at most
+once and never behind `!`), then settings, then `builtin`, with the redirections anywhere behind
+the reserved words. bash takes a reserved word behind a redirection or a setting for a command's
+name (`>o ! cd sub`, `>o time cd sub`, `A=1 time >o cd sub`, `! time >o cd sub`), and both shells
+take a setting behind `builtin` for the name of a builtin there is none of (`builtin >o A=1 cd
+sub`). For each of those a push is judged in the session's folder, as on main, and
+`lib/merge-target.sh` places none of the line's merges. A word is a redirection only where its
+operator is written bare. `'>o' cd sub`, `">o" cd sub`, `\>o cd sub`, `$'>o' cd sub` and
+`'2>/dev/null' cd sub` run a program named for the word in both shells, which stay. The reader
+took each for a redirection since it began to pass over one in front of a `cd` (main never
+did), and a push behind it was judged in `sub`. It now reads the words as written
+(`split_as_written`) and passes over one only where the digits, the operator and its bar are
+bare; the target may be quoted (`>'o' cd sub`, `> "o" cd sub`, `>\o cd sub`, where both shells
+move). A setting and a reserved word in front of a `cd` are read the same way, with a
+redirection in the line or without: a quoted or escaped `'A=1'`, `A\=1`, `'time'` or `'!'` is a
+command's name, and a quoted `'builtin'` or `'cd'` is the word itself. Main followed `'A=1' cd
+sub`, `'time' cd sub` and `'!' cd sub` into `sub`, where both shells stay, and judged a push
+behind one there. Behind the `cd`, a quoted word that
+only looks like a redirection is the folder the `cd` names (`cd '&>o' sub`, `cd '>o' sub`, `cd
+\>o sub`): both shells stay, and a push behind it is refused as a push from no repository, where
+main judged the second and the third in `sub`. A `cd` that is itself the file a
+redirection writes still moves nothing (`>| cd sub`). One case is read wrong: where the plain
+name is a folder already or cannot be written, the shell stays and the reader follows (`>docs cd
+sub` beside a folder `docs`). Main reads a redirection behind a `cd` the same way, and that is
+left as it was: `cd sub >docs` and `cd sub <missing` are followed into `sub`, though both shells
+stay, and so are `cd sub 2>&o` and `cd 2>&o sub` with nothing in front of the `cd`, where bash
+stays. Of the 5,760 lines above, 102 with the redirection behind the folder and 107 with it in
+front of the folder are followed while a shell stays, on main and here. A descriptor in front of `&>` is read
+as on main too: `2&>o cd sub` runs a command named `2` in bash and moves zsh, and the reader
+places what follows in the session's folder and names no change of folder. A `cd` that ends a pipeline is read as the same `cd` with no redirection is, on main and
+here: followed, as zsh runs it, where bash runs it in a shell of its own and stays (`true | >o cd
+sub`, as `true | cd sub`). Measured on 2026-12-31 with bash 3.2.57 and zsh 5.9.
+
+What keeps it true is `test-shell-words-hidden-forms.sh`: 229 written forms of the four, each
+with the shells that run it, and every one run under the bash and zsh this machine has, under a
+time limit. Each shell runs in a process group of its own. A line that outlasts the limit has its
+whole group ended and fails the suite by name, since no row can say what the shell ran of it. With
+no zsh it says so in a `SUITE-PART-UNMEASURED` line, since the forms only zsh
+runs are then compared with no shell. A merge behind a `cd`, 222 lines of it, is run the same
+way with a stand in that records its folder: the reader must place the merge where each shell ran
+it or name a change of folder. A form a shell ran its command from that the reader neither
+reads nor marks unreadable fails the suite, and so does a form whose shells differ from what its
+row says, where the shells are the versions measured. A shell at another version is named in a
+`SUITE-PART-UNMEASURED` line, and a row that compared nothing for that reason counts as no pass.
+It also holds the records a gate refuses by name, the lines no shell runs and the lines that only
+look like these forms, the reader's processor time on a text four times as long (twenty
+shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
+`amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
+redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
+`lib/push-scope.sh`); one whose folder is no repository is refused there and at
+`push-scope-notice.sh`, and the `eval` form at `check-wrapped-commands.sh`. Eighteen pushes
+behind a `cd` with a redirection in front of it are judged in the same way in the folder the
+`cd` names and twenty-four in the session's folder (the `cd` is a file's name, or stands behind a
+redirection that can fail, one bash refuses, or a quoted word that only looks like one); three whose folder
+is no repository are refused there, one of them at `push-scope-notice.sh` too, and two `eval`
+forms at `check-wrapped-commands.sh`. Six pushes behind a `cd` with a quoted setting or reserved
+word in front of it are judged there too, four in the session's folder and two in the folder the
+`cd` names. Twenty merges behind a `cd` with a redirection in front of it are asked of
+`lib/merge-target.sh`, and `block-red-merge.sh` no longer answers one of them as a merge beside a
+change of folder. A write to a database and a `gh pr create` are put behind a subscripted
+setting and behind a closing word, five lines each, at `db-write-ask.sh` and at `creates_pr` in
+`lib/session-open-prs.py`, the two callers of `every_command()` tried on 2026-12-31: each must answer as it
+answers the command typed plainly, with three and four lines that hold nothing for it to find.
+Two writes piped into a shell from behind those forms must be asked about there too.
+
+The forms are also put together by the suite, so that a pair nobody wrote down is still run.
+Seventeen things that can stand in front of a command (a subscripted setting with and without a
+separator in it, a plain setting, each redirection, `time`, `!`, a modifier, each closing word)
+are written two at a time in front of a merge, 289 lines, and each is run under both shells: a
+merge a shell runs that the reader neither reads nor marks unreadable fails the suite. The same
+is done for a `cd` with one of them in front of it and one of sixteen things behind it or in
+front of its folder (a redirection of each kind, a pipe, `&`, `&&`, `||`), 408 lines, where the
+reader must place the merge in the folder the shell ran it in or name a change of folder. Twelve
+redirections in front of a `cd` (the kinds that always open and the kinds that can fail) are
+written with each of those things and with each other, in either order, 456 lines, and with nine
+things behind the `cd` (a redirection that can fail, a second word, the folder's own name
+written to), 108 lines, under the same rule. A redirection is also written in each of three
+places among two of `builtin`, a setting, `time` and `!`, 96 lines, since both shells stay for
+some orders of those (`builtin >o A=1 cd sub`, `! time >o cd sub`): 1,068 lines in all. That
+covers two of the written things together, and three only in those 96 lines. Each of the twelve
+redirection operators the reader knows is also written in front of a `cd` with no descriptor
+and, but for the two that open on an ampersand, with 0, 1, 2, 3 and 10, to a name, to `/dev/null`,
+to a descriptor, to a dash, to a descriptor or a name with a dash behind it and to a name behind
+a dash, 496 lines more under the same rule. Eight pushes behind a `cd` with such a dash in front
+of it are run under bash with a stand in that records its folder, and the reader must place each
+where bash ran it; that row is compared only where bash is the version measured. Five pushes
+behind a `cd` with a descriptor of two digits are run under both shells the same way, and the
+reader must follow none of the three main does not follow. It does not cover
+a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
+it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
+suite's own, read from its lists on 2026-12-31.
+
+Those rows ask the shells of the machine, so a form its shells do not run is compared with
+nothing there. On 2027-01-01 bash 5.3.9 on GitHub ran `>|o A[;]=x gh pr merge 7` and `2>|o
+A[1;2]+=x gh pr merge 7`, which bash 3.2.57 on this Mac does not run (behind a redirection it
+takes `A[` for a command's name), and ran the merge of `>|o A[;]=x cd sub; gh pr merge 7` in
+`sub`. The reader read no merge behind the bar and named no change of folder, and the rows
+passed here. A setting whose subscript holds a separator is now read behind a redirection that
+ends on a bar as it is behind any other, and a `cd` behind it is named as one the reading does
+not follow. Rows that ask the reader alone hold that on any machine. Eleven such settings behind
+each of six such redirections, 66 lines, must read as they do behind `>o`, and each of four
+changes of folder behind two of the settings, 56 lines, must be named. Of the 289 pairs the
+reader may give nothing
+only for the twelve with such a setting behind `noglob`, `command`, `builtin` or a closing word,
+which none of bash 3.2.57, bash 5.3.9 and zsh 5.9 runs. Of the 1,068 and 496 lines it may leave
+a merge where the line started, with no change named, only behind a `cd` that a pipe or `&` ends
+and behind a heredoc named `cd`. Each of the 222 merges must be placed where its row says a
+measured shell ran it, or have a change of folder named. Five of the lines that dress a `cd` are
+followed into `sub` though no measured shell runs them (`A[1 + 1]=x cd sub &>|o`, where bash
+refuses the redirection and zsh the subscript), as each half is followed alone, and a row holds
+that answer. The reader looks back to the start of the command at each such bar with
+a bracket behind it, and that work counts toward its bound on reading subscripts: of one command
+with a word that opens a bracket behind each such redirection, 30 redirections are read and 50
+are marked unreadable (two more shapes of the processor time rows). No bash between those two
+versions and no zsh but 5.9 was asked.
+
+One command must count once. The piece in front of such a bar and the command as typed both
+name the command, and the merge gates count a merge that names no number once for each record
+that names it. Run on 2027-01-02: `gh pr merge --squash >| merge.log` and `gh pr merge "$N"
+2>|err.log` were refused as merging more than one pull request, where main counted one. So with
+only redirections behind the bar the command as typed is no record (`typed_for_a_bar` in
+`commands()`), and those merges count once again; two merges with a separator between them
+still count as two, and so does `gh pr merge 7 >| gh pr merge 8`, as on main. What stays refused
+as two is a merge that names no number in front of the bar and has a word behind the file's
+name (`gh pr merge >|o 7`, `gh pr merge >| merge.log --squash`): the command as typed is needed
+there for that word, and main judged such a merge without it. Fifty gates were asked 29
+commands with only redirections behind a bar, by the reader of before and of after, and every
+verdict is the same. Asked as an agent, two refusals are gone, `git commit -m x >| --no-verify`
+and `git push origin x >| --force`, where the flag is only the name of the file written and
+main refuses neither.
+
+The command behind a subscripted setting is handed on without the `{` of its group (`{
+A[1]=x cmd; }` gives `{ A[1]=x cmd`, `cmd` and `}`), as it was already handed on without a
+function's header. `contexts()` in `lib/merge-target.sh` pairs braces over those texts to place
+each command in its function, and places none where they do not pair; with two openings for one
+closing, and with the second closing the typed record of `{ a; } >| out` gave, it placed none.
+Run that day over nine scripts, placing none made the gates name a merge as built in a variable
+where main said it runs `gh pr merge`, refused both ways, and let nothing through. A typed
+record that opens on a group's brace (`{ >|o cmd; }`, `{ A[;]=x cmd; }`) still leaves the
+braces of that one text unpaired.
+
+Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
+after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last
+30 days, 58,025 hold a character the change can read differently and were read by both, with one
+in 25 of the rest (3,392) as the control on that filter, which found no difference. No record and
+no unreadable mark given before is missing. Three commands read differently: they gain six
+records between them, none of them a `gh`, `git` or `rtk` command that was not read already, and
+one of the three also gains a change of folder the reading does not follow and holds no such
+command. A fourth, which the reader of before raised on, is read by the crude cut with its
+unreadable marks. For a caller that keeps a word that adds as the command's name, only the fourth
+reads differently. Over 150,000 made up lines that
+put the forms together with wrappers, groups, subshells and each other, and 30,000 more from a
+second seed, nothing given before is missing for either caller; 5,375 and 998 of them hold a
+merge or a push beside a `cd` the reading newly names, which the merge gates now place nowhere.
+The reader's processor time over 4,000 real commands, five alternating rounds, each command's
+least time summed: 1.225 s before and 1.318 s after (7.6% more, 0.02 ms a command).
+
+Measured again on 2026-12-31, main's reader against the one that follows a `cd` past the
+redirections in front of it. Over 143,525 distinct commands of the last 30 days, 61,198 read by
+both and 3,293 as the control: nothing given before is missing, no line that main's reading gave
+a gate a ground to refuse is left with none, and no command main read in a folder is read in the
+session's. Following such a `cd` alters the reading of no recorded command (64,499 read by the
+reader of before that change and of after, all the same). Over 106,560 made up lines of such a
+`cd` (each kind of redirection in front of it and behind it, each front, each folder, then a
+push or a merge), every line read differently was run under both shells. Of the 14,490 that lose
+the named change of folder the merge gates refused them by, a shell ran a command in another
+folder than the reader's in 98, each one a redirection that writes a name that is a folder
+already; of the 372 at the push gates, in none. The reader's processor time over the same 4,000
+commands, at a load average of 77 to 117: 1.238 s on main and 1.363 s (10.1% more, 0.03 ms a
+command). Following such a `cd` adds 1.3% by itself (1.327 s before that change, 1.344 s after).
+
+Measured once more on 2026-12-31, after the words in front of a `cd` were read as written and
+`every_command()` came to hand the command behind. Main's reader against this one, over 145,069
+distinct commands of the last 30 days (61,877 read by both and 3,327 as the control): no record
+or unreadable mark is missing, no command main read in a folder is read in the session's, and
+one line main's reading gave the merge gates a ground to refuse is left with none. That line is
+one of this change's own probes, recorded since the count above: it holds `bash -c '>o cd sub;
+pwd'`, whose `cd` main named and this reader follows, and no `gh`, `git` or `rtk` command for a
+gate to place. The reader that followed such a `cd` against this one, over 145,158 commands:
+65,243 read by both, all the same in their records. `every_command()` hands another text for 2
+recorded commands of 145,208 (58,690 read by both and 3,460 as the control), 6 records in all,
+5 behind a closing word and 1 behind a subscripted setting, each the text of before with words
+left out; for a caller that keeps a word that adds as the command's name, none. The reader's
+processor time over the same 4,000 commands, at a load average of 29 to 32, five rounds each
+way: 1.236 s on main and 1.371 s (11.0% more, 0.03 ms a command; no command over 1 ms takes
+half as long again).
+
+Measured a fourth time on 2026-12-31, after the reading behind a setting or a closing word came
+to be asked for by argument and a target with a dash was no longer followed. Main's reader
+against this one, over 141,524 distinct commands of the last 30 days (60,386 read by both and
+3,245 as the control): no record or unreadable mark is missing, no command main read in a folder
+is read in the session's, and one line main's reading gave the merge gates a ground to refuse is
+left with none, as in the count above; it holds no `gh`, `git` or `rtk` command. The reader of
+before that change against this one, over 141,563 commands: 63,655 read by both, all the same.
+Over 100,000 made up lines that day (a `cd` with each kind of redirection in front of it and
+behind it, sixteen of them with a dash, among wrappers, groups and the other forms), main's
+reader against this one: no record or unreadable mark of main's is missing, and each of the
+1,281 lines that lost a ground to refuse or changed folder was run under both shells. A shell
+ran a command in another folder than the reader's, where main had it right, in 3: a `cd` with
+`2>&o` behind its folder and a subscripted setting in front, a `cd` that ends a pipeline, and a
+second `cd` into a folder that is not there. Each is followed for a reason given above and none
+holds a dash.
+
+Not read still, each a cause of its own: a word `env` takes for a setting that the shell does not
+(`env a.b=1 gh pr merge 7`), a closing brace glued to a word (`{ true} gh pr merge 7`), zsh's
+`>!` with a blank behind it (`>! o gh pr merge 7`, where bash runs `o`), and a subscripted name
+a gate reads the plain name of (zsh takes `HUSKY[1]=0` for a change to `HUSKY`; the reader gives
+the setting as written). What a command behind a subscripted setting or a closing word pipes
+into a shell is not read either, and the reading says so (above). Not placed where bash runs it still: a merge behind `noglob cd sub`,
+which zsh moves for and bash, having no `noglob`, does not; the reader follows the `cd`, as before.
+
 ### Gates that ask the reader which lines it is unsure of
 
 Every gate reads a Bash command through one reader, `lib/shell-words.py`. It took a `#` for a
@@ -10991,7 +11203,7 @@ names supabase leaves after reading its input, before loading anything
 
 2026-11-25: 0.004 to 0.005 seconds, five readings of the hook alone on a plain `git push` at load
 average 5 to 7; it reads every Bash call and every file edit, and one naming neither the
-`changelog/announce` label nor the record of approved wording leaves after reading its input, before
+`changelog/announce` label nor the record of announcements leaves after reading its input, before
 loading anything. Since #3703 that first test also looks for the file name of the library that
 writes the record, one more pattern in the same test, and the hook was not timed again
 
