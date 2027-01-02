@@ -312,9 +312,6 @@ not_judged() {   # $1 = what went wrong, as a clause  $2 = its reason category
   exit 2
 }
 
-# The category of each reason lib/shell-words.py gives (its WHY_ sentences), matched on how each
-# begins. test-check-wrapped-commands.sh records one refusal for every reason and fails when the
-# reader gains one, so a new reason cannot sit in "other" unnoticed.
 why_category() {   # $1 = the reason, as the reader says it; sets REASON
   case "$1" in
     "its command is a variable"*) REASON=variable ;;
@@ -327,6 +324,7 @@ why_category() {   # $1 = the reason, as the reader says it; sets REASON
     "its "*" command never ends"*) REASON=unended ;;
     "its name is written with braces"*) REASON=brace ;;
     "one of its words is written with braces"*) REASON=brace-word ;;
+    "one of its quoted words opens on a redirection"*) REASON=redirection-word ;;
     *) REASON=other ;;
   esac
 }
