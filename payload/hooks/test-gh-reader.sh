@@ -228,8 +228,8 @@ texts(){ printf '%s' "$1" | python3 -B "$SW" "${2:-read}" ${2:+read} | python3 -
 import sys
 print("|".join(rec.split("\x1c")[1].strip() for rec in sys.stdin.read().split("\x1e") if rec), end="")'; }
 check_eq "#4597 a { behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|{ -x|}|{ $G commit -m { -x" "$(texts "{ $G commit -m { -x; }")"
-check_eq "#4597 a } behind a command's name in a group: the command as typed is a record too" "{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "{ $G commit -m } -x; }")"
-check_eq "#4597 and so it is in a string a shell is handed" "bash -c '{ $G commit -m } -x; }'|{ $G commit -m|} -x|}|{ $G commit -m } -x" "$(texts "bash -c '{ $G commit -m } -x; }'")"
+check_eq "#4597 a } behind a command's name in a group: the command as typed is a record too, and since #5153 the words behind the } are a second record of its command" "{ $G commit -m|} -x|} -x|}|{ $G commit -m } -x" "$(texts "{ $G commit -m } -x; }")"
+check_eq "#4597 and so it is in a string a shell is handed" "bash -c '{ $G commit -m } -x; }'|{ $G commit -m|} -x|} -x|}|{ $G commit -m } -x" "$(texts "bash -c '{ $G commit -m } -x; }'")"
 check_eq "#4597 a group zsh ends in the middle of a line is still cut there" "{ true|} always|{ gh pr merge 7|}|{ true } always { gh pr merge 7 }" "$(texts '{ true } always { gh pr merge 7 }')"
 check_eq "#4597 control: a group whose braces stand where a command starts adds no record" "{ echo a|}" "$(texts '{ echo a; }')"
 check_eq "#4597 control: a group behind a short test adds no record" "if [[ -n x ]]|{ echo a|}" "$(texts 'if [[ -n x ]] { echo a; }')"

@@ -654,30 +654,39 @@ const atomsOf = (spelling: string, caseless = false): Atom[] => {
 // Every character a file name can hold that tells patterns apart: printable ASCII, and one beyond it.
 const ALPHABET = [...Array.from({ length: 0x7e - 0x20 + 1 }, (_, k) => String.fromCharCode(0x20 + k)).filter(c => c !== '/'), 'é']
 
-// Whether two patterns share a name: a walk over both at once, where a `*` matches nothing or takes
-// one character from the other side, and two single places agree on some character.
-const overlap = (a: readonly Atom[], b: readonly Atom[]): boolean => {
-  const seen = new Map<number, boolean>()
-  const walk = (i: number, j: number): boolean => {
-    const key = i * (b.length + 1) + j
-    const had = seen.get(key)
-    if (had !== undefined) return had
-    seen.set(key, false)
-    const x = a[i]
-    const y = b[j]
-    let r = false
-    if (!x && !y) r = true
-    else if (x && 'star' in x && walk(i + 1, j)) r = true
-    else if (y && 'star' in y && walk(i, j + 1)) r = true
-    else if (x && y) {
-      if ('star' in x) r = walk(i, j + 1)
-      else if ('star' in y) r = walk(i + 1, j)
-      else r = ALPHABET.some(c => x.one(c) && y.one(c)) && walk(i + 1, j + 1)
+type Place = { atom?: Atom; next: readonly Place[] }
+const NAME_ENDS: readonly Place[] = [{ next: [] }]
+
+const placesOf = (spelling: string, next: readonly Place[]): readonly Place[] =>
+  atomsOf(spelling).reduceRight<readonly Place[]>((after, atom) => [{ atom, next: after }], next)
+
+const overlap = (starts: readonly Place[], look: readonly Atom[], counted?: Counted): boolean => {
+  const seen = Array.from({ length: look.length + 1 }, () => new Set<Place>())
+  const open: [Place, number][] = []
+  const visit = (places: readonly Place[], j: number) => {
+    const had = seen[j] as Set<Place>
+    for (const place of places) {
+      if (had.has(place)) continue
+      had.add(place)
+      open.push([place, j])
     }
-    seen.set(key, r)
-    return r
   }
-  return walk(0, 0)
+  visit(starts, 0)
+  for (let at = open.pop(); at; at = open.pop()) {
+    if (counted) counted.steps++
+    const [place, j] = at
+    const x = place.atom
+    const y = look[j]
+    if (!x && !y) return true
+    if (x && 'star' in x) {
+      visit(place.next, j)
+      if (y) visit([place], j + 1)
+    } else if (y && 'star' in y) {
+      visit([place], j + 1)
+      if (x) visit(place.next, j)
+    } else if (x && y && ALPHABET.some(c => x.one(c) && y.one(c))) visit(place.next, j + 1)
+  }
+  return false
 }
 
 const LOOK_ATOMS = LOOK_NAMES.map(n => atomsOf(n, true))
@@ -713,29 +722,25 @@ const alternatives = (name: string): string[] => {
   return [...bars, name.length].map((end, k) => name.slice(k ? (bars[k - 1] as number) + 1 : 0, end))
 }
 
-// A brace spelling's groups (#1773), read as every name each can spell, so a group is never a reason
-// to hold a name the shell or a program reads in any of these ways: `(a|b)` and bash's `@(a|b)` as
-// each alternative, `?(a)` as nothing or it, `!(a)`, `*(a)` and `+(a)` as `*` (wider than they are,
-// never narrower), a group ending the name also as nothing (zsh's qualifier, `*.css(N)`), a bar
-// outside any group as splitting the name into alternatives, and every group and bar also as the
-// characters written, as a script that globs nothing receives a quoted argument. A parenthesis that
-// closes nothing, or is never closed, is itself. Null for zsh's globbing flags (`(#i)`, `(#a1)`),
-// which change how the rest matches, and past MAX_SPELLINGS spellings. Until #1773 every group was
-// read by no rule, so a code snippet a script was handed (`'if (a || b) {'`) was held as a name that
-// may be a screen file.
-const groupSpellings = (name: string, bars = true): string[] | null => {
+type Spelt = { ways: number; starts: readonly Place[] }
+
+const eitherOf = (readings: readonly (() => Spelt | null)[]): Spelt | null => {
+  let ways = 0
+  const starts: Place[] = []
+  for (const read of readings) {
+    const spelt = read()
+    if (!spelt) return null
+    ways += spelt.ways
+    if (ways > MAX_SPELLINGS) return null
+    starts.push(...spelt.starts)
+  }
+  return { ways, starts }
+}
+
+const groupSpellings = (name: string, next: readonly Place[] = NAME_ENDS, bars = true): Spelt | null => {
   if (/\(#/.test(name)) return null
-  const out: string[] = []
-  const add = (xs: readonly string[] | null): boolean => {
-    if (!xs) return false
-    out.push(...xs)
-    return out.length <= MAX_SPELLINGS
-  }
-  if (bars && topLevel(name, 0, (c, d) => c === '|' && d === 0).length) {
-    if (!add(groupSpellings(name, false))) return null
-    for (const alt of alternatives(name)) if (!add(groupSpellings(alt))) return null
-    return out
-  }
+  if (bars && topLevel(name, 0, (c, d) => c === '|' && d === 0).length)
+    return eitherOf([() => groupSpellings(name, next, false), ...alternatives(name).map(alt => () => groupSpellings(alt, next))])
   const opens = topLevel(name, 0, (c, d) => c === '(' && d === 0)
   for (const open of opens) {
     const close = topLevel(name, open + 1, (c, d) => c === ')' && d === 0)[0]
@@ -745,21 +750,20 @@ const groupSpellings = (name: string, bars = true): string[] | null => {
     const head = name.slice(0, open - prefix.length)
     const body = name.slice(open + 1, close)
     const rest = name.slice(close + 1)
-    const parts: (string[] | null)[] = [[`${prefix}(${body})`]]
-    if (prefix === '!' || prefix === '*' || prefix === '+') parts.push(['*'])
-    else {
-      if (prefix === '?' || (prefix === '' && rest === '')) parts.push([''])
-      for (const alt of alternatives(body)) parts.push(groupSpellings(alt))
-    }
-    const tails = groupSpellings(rest)
+    const tails = groupSpellings(rest, next)
     if (!tails) return null
-    for (const p of parts) {
-      if (!p) return null
-      for (const x of p) if (!add(tails.map(t => head + x + t))) return null
+    const as = (text: string) => (): Spelt => ({ ways: 1, starts: placesOf(text, tails.starts) })
+    const readings: (() => Spelt | null)[] = [as(`${prefix}(${body})`)]
+    if (prefix === '!' || prefix === '*' || prefix === '+') readings.push(as('*'))
+    else {
+      if (prefix === '?' || (prefix === '' && rest === '')) readings.push(as(''))
+      for (const alt of alternatives(body)) readings.push(() => groupSpellings(alt, tails.starts))
     }
-    return out
+    const group = eitherOf(readings)
+    if (!group || group.ways * tails.ways > MAX_SPELLINGS) return null
+    return { ways: group.ways * tails.ways, starts: placesOf(head, group.starts) }
   }
-  return [name]
+  return { ways: 1, starts: placesOf(name, next) }
 }
 
 /**
@@ -1036,7 +1040,7 @@ export const inScriptTemp = (text: string, name: string, program: string, words:
  * a command a test suite hands its own helper as text (`run 'bash -c "echo \$(sort ok.sh | bash)"'`)
  * was read as a name a command's output fills in, and held as one that may be any screen file.
  */
-export const patternMayBeLook = (word: string, asWritten = false): 'look' | 'not' | 'unread' => {
+export const patternMayBeLook = (word: string, asWritten = false, counted?: Counted): 'look' | 'not' | 'unread' => {
   const base = word.split('/').pop() ?? ''
   // A name ending inside a command substitution (`$(git ls-files 'src/*.tsx')`) is its output, not
   // its own text, and is read by no rule, as before #1773, when its parenthesis alone made it
@@ -1045,14 +1049,9 @@ export const patternMayBeLook = (word: string, asWritten = false): 'look' | 'not
   if (!asWritten && ((word.includes('$(') && /[()]/.test(base)) || nameFromOutput(word))) return 'unread'
   const braced = spellings(base)
   if (!braced) return 'unread'
-  const all: string[] = []
-  for (const b of braced) {
-    const spelt = groupSpellings(b)
-    if (!spelt) return 'unread'
-    all.push(...spelt)
-    if (all.length > MAX_SPELLINGS) return 'unread'
-  }
-  return all.some(s => LOOK_ATOMS.some(l => overlap(atomsOf(s), l))) ? 'look' : 'not'
+  const spelt = eitherOf(braced.map(b => () => groupSpellings(b)))
+  if (!spelt) return 'unread'
+  return LOOK_ATOMS.some(look => overlap(spelt.starts, look, counted)) ? 'look' : 'not'
 }
 
 /**
@@ -1472,6 +1471,19 @@ const linesTouched = (text: string, at: number, end: number): Span => {
   return [from, nl < 0 ? text.length : nl]
 }
 
+const outsideSpans = (text: string, [from, to]: Span, inOrder: readonly Span[], counted?: Counted): string => {
+  let out = ''
+  let at = from
+  for (const [start, end] of inOrder) {
+    if (counted) counted.steps++
+    if (start >= to) break
+    if (end <= at) continue
+    out += text.slice(at, start)
+    at = end
+  }
+  return out + text.slice(at, to)
+}
+
 /**
  * Whether changing a mod's hook file (isModHook) from `before` to `after` changes only logic, by what
  * the file draws (#1138): every line the change touches (changedSpan, ending where the change ends,
@@ -1481,7 +1493,7 @@ const linesTouched = (text: string, at: number, end: number): Span => {
  * judged so. A size held in a constant whose name says nothing of it (`const MAX = 40`) is a gap this
  * reading leaves, as a mod's `.ts` files, never held, leave every one.
  */
-export const modHookLogicOnly = (before: string, after: string): boolean => modHookReading(before, after)?.verdict === 'logic'
+export const modHookLogicOnly = (before: string, after: string, counted?: Counted): boolean => modHookReading(before, after, counted)?.verdict === 'logic'
 
 /**
  * How the lines a change to a mod's hook file touches read (#1138, #1823): 'drawn' where they hold a
@@ -1490,7 +1502,7 @@ export const modHookLogicOnly = (before: string, after: string): boolean => modH
  * equal where the change only adds to the other text). Undefined for no change, or a text the reader
  * cannot follow.
  */
-const modHookReading = (before: string, after: string): { verdict: 'logic' | 'words' | 'drawn'; lines: [Span, Span] } | undefined => {
+const modHookReading = (before: string, after: string, counted?: Counted): { verdict: 'logic' | 'words' | 'drawn'; lines: [Span, Span] } | undefined => {
   if (before === after) return undefined
   const span = changedSpan(before, after)
   let verdict: 'logic' | 'words' | 'drawn' = 'logic'
@@ -1504,8 +1516,7 @@ const modHookReading = (before: string, after: string): { verdict: 'logic' | 'wo
     const [from, to] = linesTouched(text, span.at, end)
     lines.push([from, to])
     if (spans.jsx.some(([a, b]) => a < to && from < b)) verdict = 'drawn'
-    let shown = ''
-    for (let i = from; i < to; i++) if (!spans.comments.some(([a, b]) => a <= i && i < b)) shown += text[i]
+    const shown = outsideSpans(text, [from, to], spans.comments, counted)
     if (MOD_LOOK_LITERAL.test(shown)) verdict = 'drawn'
     if (verdict === 'logic')
       for (const w of shown.match(/[A-Za-z]+/g) ?? [])
@@ -1669,7 +1680,7 @@ const appReading = (text: string): AppReading | null => {
  *   (both one added and one taken away), since that may change a component.
  * Identifiers and logic can still decide which element renders; the issue allows those.
  */
-export const logicOnlyChange = (before: string, after: string): boolean => {
+export const logicOnlyChange = (before: string, after: string, counted?: Counted): boolean => {
   if (before === after) return false
   const was = appReading(before)
   const now = appReading(after)
@@ -1683,8 +1694,7 @@ export const logicOnlyChange = (before: string, after: string): boolean => {
     const over = ([a, b]: Span) => a < to && from < b
     if (r.spans.jsx.some(over)) return false
     if (r.spans.strings.some((s, k) => !r.module.has(k) && over(s))) return false
-    let shown = ''
-    for (let i = from; i < to; i++) if (!r.spans.comments.some(([a, b]) => a <= i && i < b)) shown += text[i]
+    const shown = outsideSpans(text, [from, to], r.spans.comments, counted)
     if (shown.includes('`') || shown.includes('${') || MOD_LOOK_LITERAL.test(shown)) return false
     for (const w of shown.match(/[A-Za-z]+/g) ?? [])
       for (const part of w.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ')) if (APP_LOOK_WORDS.has(part) || APP_LOOK_WORDS.has(w.toLowerCase())) return false
