@@ -37,6 +37,9 @@ The label is `changelog/announce`. The pull request carries the sentence for man
     Your choice stays on until you clear it.
 
 - Write the post before the label goes on: the label is refused on a description with no post.
+- Put another heading after the post, such as `## Tests`. Until claude-config#6219 is built, a
+  session link at the end of the description is read as the post's last line when no heading
+  stands between them, and it reaches the Slack draft.
 - The first line is `@here` alone. The next is a bold line naming the change, then what agents can
   do now, in their words.
 - Use only bold, italics, one level of bullets or numbers, and links. No dash as punctuation. Run
