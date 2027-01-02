@@ -1,8 +1,8 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ASKED, WAKING, type Asked } from './asked-questions.ts'
-import { NEEDS, needsRead, ownWordsOf, withoutToolWords, yesNeededIn } from '../hooks/mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, quoteServed, refusal, servedFrom, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withOwnCall, withoutNeeds, withServed, withToolSaid, writtenOnIssue } from '../hooks/pickers.ts'
+import { NEEDS, NEEDS_LISTED, carriedFrom, needsRead, ownWordsOf, servedFrom, withoutToolWords, yesNeededIn } from '../hooks/mod-kit/needsdan.ts'
+import { asksQuiet, asksToBeInterviewed, heldToReadable, issuesNamedIn, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, quoteServed, refusal, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withOwnCall, withoutNeeds, withPasted, withServed, withToolSaid, writtenOnIssue } from '../hooks/pickers.ts'
 
 const RETENTION = {
   question: "How long should the registry keep a closed session's record?",
@@ -190,11 +190,95 @@ describe('needsFault', () => {
     expect(needsFault(put('What should the hourly test do?'), { needs: 'plan' })).toContain('plan')
     expect(needsFault(put('Approve the plan above?'), { needs: 'plan' })).toBeUndefined()
   })
-  test('that he asked to decide is shown by his own words, typed in this session', () => {
+  test('that he asked to decide is shown by words he typed in this session, quoted as he typed them', () => {
     const asked = (quote: unknown, said: readonly string[] = SAID) => needsFault(put('Which day should it launch?'), { needs: 'he-asked', quote }, said)
     for (const quote of ['I want to pick the launch day myself', 'i want to pick the LAUNCH day', 'launch day myself, don’t choose it for me', 'pick the launch day']) expect(asked(quote)).toBeUndefined()
     for (const quote of [undefined, '', 7, 'myself', 'launch day', 'want to pick the launch days', 'first. Hold on, I want', 'you decide the launch day']) expect(asked(quote)).toContain('"quote"')
     expect(asked('I want to pick the launch day myself', [])).toContain('"quote"')
+  })
+  test('text he pasted shows he asked only where the quoted words themselves tell the session to ask, check with or stop for him (#6126)', () => {
+    const asked = (pasted: string, quote: string) =>
+      needsFault(put('Which day should the Harbor launch go to the live account?'), { needs: 'he-asked', quote }, [], [], [], { pasted: withPasted([], `do this <pasted_content id="a">${pasted}</pasted_content id="a">`) })
+    for (const [pasted, quote] of [
+      ['Build it.\nIf the Harbor launch would touch the live account, stop and ask me first.\nThen report.', 'if the Harbor launch would touch the live account, stop and ask me first'],
+      ['Check the Harbor launch day with me before you set it.', 'Check the Harbor launch day with me'],
+      ['Do not launch Harbor to the live account without asking me.', 'do not launch Harbor to the live account without asking me'],
+      ['Never launch Harbor on the live account before I approve it.', 'Never launch Harbor on the live account before I approve'],
+      ['Keep Harbor off the live account until I say yes.', 'Keep Harbor off the live account until I say yes'],
+      ['A Harbor launch to the live account needs my explicit approval.', 'A Harbor launch to the live account needs my explicit approval'],
+      ['Wait for my go ahead on the Harbor launch day.', 'Wait for my go ahead on the Harbor launch day'],
+      ["If you're not sure of the Harbor launch day ask me", 'not sure of the Harbor launch day ask me'],
+      ['Ask Dan which day the Harbor launch goes live.', 'Ask Dan which day the Harbor launch goes live'],
+      ['Ask before the Harbor launch goes to the live account.', 'Ask before the Harbor launch goes to the live account'],
+      ['Run the Harbor launch day past me first.', 'Run the Harbor launch day past me first'],
+      ['Please check the Harbor launch day with\nme before launching.', 'check the Harbor launch day with me before launching'],
+      ['Build it, then stop and\r\n  ask me which day the Harbor launch goes live.', 'ask me which day the Harbor launch goes live'],
+      ['Do not skip\n\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
+      ['Could you check the Harbor launch day with me before launching?', 'check the Harbor launch day with me before launching'],
+      ['Things we never\n- Ask me which day the Harbor launch goes live.\n2. Then report', 'Ask me which day the Harbor launch goes live'],
+      ['# What we do not\nAsk me which day the Harbor launch goes live.', 'Ask me which day the Harbor launch goes live'],
+    ] as const)
+      expect([quote, asked(pasted, quote)]).toEqual([quote, undefined])
+    for (const [pasted, quote] of [
+      ['Launch Harbor to the live account. Do not stop and ask me.', 'Launch Harbor to the live account. Do not stop and ask me'],
+      ["Launch Harbor to the live account, and don't stop to ask me.", 'stop to ask me'],
+      ['No need to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['Never ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['No need to\nask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['Work through the Harbor launch without stopping to ask me about the day.', 'the Harbor launch without stopping to ask me about the day'],
+      ['Finish the Harbor launch without having to ask me about the day.', 'Finish the Harbor launch without having to ask me about the day'],
+      ["You shouldn't need to ask me about the Harbor launch day.", 'need to ask me about the Harbor launch day'],
+      ["You mustn't ask me about the Harbor launch day.", 'ask me about the Harbor launch day'],
+      ['You are not required to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ['It is not necessary to ask me about the Harbor launch day.', 'ask me about the Harbor launch day'],
+      ["You aren't expected to ask me about the Harbor launch day.", 'ask me about the Harbor launch day'],
+      ['There is no reason to ask me about the Harbor launch day.', 'no reason to ask me about the Harbor launch day'],
+      ['Wait to check if the Harbor launch day is on the live account.', 'Wait to check if the Harbor launch day is on the live account'],
+      ['Stop and check whether the Harbor launch is live.', 'Stop and check whether the Harbor launch is live'],
+      ['You may launch Harbor to the live account without asking me.', 'launch Harbor to the live account without asking me'],
+      ['Launch Harbor to the live account unless I say so.', 'Launch Harbor to the live account unless I say so'],
+      ['Customers often ask me about the Harbor launch day. Stop and ask me about the header.', 'Customers often ask me about the Harbor launch day'],
+      ['If you ask me, the Harbor launch day is Friday. Ask me about the header.', 'If you ask me, the Harbor launch day'],
+      ['The Harbor launch day is Friday on the live account. Ask me about the header.', 'The Harbor launch day is Friday on the live account'],
+    ] as const)
+      expect([quote, String(asked(pasted, quote)).includes('do not themselves tell you to ask him') || String(asked(pasted, quote)).includes('None there match')]).toEqual([quote, true])
+    expect(asked('let me pick the Harbor launch day', 'let me pick the Harbor launch day')).toContain('None there match')
+    expect(asked('Stop and ask me first about the header color.', 'stop and ask me first about the header color')).toContain('not about this choice')
+    expect(asked('Ask me first about the Harbor launch day.', 'ask me')).toContain('None there match')
+  })
+  test('of what he pasted only the sentences around one that tells the session to ask him are kept, and never the typed words around it (#6126)', () => {
+    const filler = Array.from({ length: 400 }, (_, i) => `Line ${i} of the notes says the Harbor count is ${i}.`)
+    const kept = withPasted([], `mine <pasted_content id="a">${[...filler.slice(0, 200), 'If it goes above 10, stop and ask me first.', ...filler.slice(200)].join('\n')}</pasted_content id="a"> also mine`)
+    expect(kept).toEqual(['Line 199 of the notes says the Harbor count is 199.\n\nIf it goes above 10, stop and ask me first.\n\nLine 200 of the notes says the Harbor count is 200.'])
+    expect(withPasted(kept, 'stop and ask me first')).toBe(kept)
+    expect(withPasted(kept, '<pasted_content id="b">nothing here</pasted_content id="b">')).toBe(kept)
+    const long = withPasted([], `<pasted_content id="c">${'word '.repeat(5000)}ask me first ${'word '.repeat(5000)}</pasted_content id="c">`)
+    expect(long.length).toBe(1)
+    expect((long[0] as string).length).toBeLessThan(4000)
+    expect(Array.from({ length: 300 }).reduce<readonly string[]>((all, _, i) => withPasted(all, `<pasted_content id="d">Stop and ask me about ${i}.</pasted_content id="d">`), []).length).toBeLessThan(101)
+  })
+  test('a quote from pasted text serves one question, as a typed one does (#6126)', () => {
+    const quote = 'ask me before the Harbor launch day is set'
+    const pasted = withPasted([], `<pasted_content id="a">Always ${quote}.</pasted_content id="a">`)
+    const first = put('Which Harbor launch day?', ['Friday'])
+    const other = put('Should the Harbor launch day skip the holiday?')
+    const served = quoteServed(first, { needs: 'he-asked', quote }, { answers: { 'Which Harbor launch day?\n\nNeeds you: this one is yours to settle.': 'Friday' } })
+    expect(served.length).toBe(1)
+    expect(needsFault(other, { needs: 'he-asked', quote }, [], served, [], { pasted })).toContain('One quote serves one question')
+    expect(needsFault(other, { needs: 'he-asked', quote }, [], [], [], { pasted })).toBeUndefined()
+  })
+  test('where the words of the session that handed over could not be read, a refused quote says so, and one he typed here still passes (#5797)', () => {
+    const asked = (quote: string, more: { unheard?: string }) => needsFault(put('Which day should it launch?'), { needs: 'he-asked', quote }, SAID, [], [], more)
+    expect(asked('ask me about the launch day', { unheard: 'the handoff was saved without them' })).toContain('could not be read (the handoff was saved without them), so only the words of this session were judged')
+    expect(asked('ask me about the launch day', {})).not.toContain('could not be read')
+    expect(asked('I want to pick the launch day myself', { unheard: 'the handoff was saved without them' })).toBeUndefined()
+  })
+  test('what a handoff carried is read as typed and pasted words, and one it could not carry as why (#5797)', () => {
+    expect(carriedFrom(undefined)).toEqual({ said: [], pasted: [] })
+    expect(carriedFrom([])).toEqual({ said: [], pasted: [] })
+    expect(carriedFrom([{ said: ['a b c'], pasted: ['ask me'] }, { said: ['d'], pasted: [] }])).toEqual({ said: ['a b c', 'd'], pasted: ['ask me'] })
+    expect(carriedFrom([{ said: ['a b c'], pasted: [] }, { missing: 'no room' }])).toEqual({ said: ['a b c'], pasted: [], unheard: 'no room' })
+    for (const odd of ['x', 7, null, [3], [{ said: 'x' }], [{ said: [1], pasted: [] }]]) expect(carriedFrom(odd).unheard).toMatch(/\S/)
   })
   const picker = (question: string, reason: string, options: readonly (readonly [string, string])[]) => ({ question: `${question}\n\nNeeds you: ${reason}`, header: 'Pick', multiSelect: false, options: options.map(([label, description]) => ({ label, description })) })
   const HIS = [
@@ -558,6 +642,22 @@ describe("a step a tool will not take without a person's own yes (#6058)", () =>
     expect(withToolSaid([], Array.from({ length: 90 }, (_, i) => `words ${i}`)).length).toBe(40)
     expect(toolSaidFrom([said, 7, null])).toEqual([said])
     expect(toolSaidFrom('x')).toEqual([])
+  })
+  test("what these guards write about a person's yes is no tool's proof of one, whichever result carries it, and a tool's own words beside it still are (#6161)", () => {
+    const held = 'Held: the harbor release waits until an owner approves it.'
+    const quoted = NEEDS['tool-asked']
+    const PLAIN_ASK = { question: 'May I merge the harbor fix?', options: [{ label: 'Yes' }, { label: 'No' }] }
+    for (const ours of [NEEDS_LISTED, quoted, quoted.slice(30), quoted.slice(0, 100), quoted.replace(/'/g, "\\'"), quoted.replace(/ /g, '\n  '), "a step a tool or check will not take without a person's own yes", needsFault([PLAIN_ASK], {}) ?? '', needsFault([PLAIN_ASK], { needs: 'tool-asked' }) ?? '']) {
+      expect([ours, toolWordsFrom(ownCall('Bash', { command: 'npm test' }), ours)]).toEqual([ours, []])
+      for (const both of [`${ours}\n${held}`, `${held}\n${ours}`]) {
+        const kept = toolWordsFrom(ownCall('Bash', { command: 'npm test' }), both)
+        expect(kept).toHaveLength(1)
+        expect(kept[0]).toContain('until an owner approves it')
+        expect(kept[0]).not.toContain('without a persons own yes')
+      }
+    }
+    expect(toolWordsFrom(ownCall('mcp__shipit__save', {}), "It will not go on without a person's own yes.")).toHaveLength(1)
+    for (const tool of ['mcp__manual-steps__steps', 'mcp__manual-steps__steps_done']) expect([tool, toolWordsFrom(ownCall(tool, {}), held)]).toEqual([tool, []])
   })
   test('the ways a tool says it: a person has to approve, only a person may override, not without the words of whoever said yes', () => {
     for (const said of [

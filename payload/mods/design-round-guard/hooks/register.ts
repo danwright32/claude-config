@@ -211,6 +211,7 @@ import {
   unsure,
 } from './rules.ts'
 import { type LineWrite, STORED_GIT, givesMergeProgram, stillAsked, stillAskedSaid } from './shipped.ts'
+import { SUITE_STATUS_MS, cutLook, suiteChecked, suiteLeftUnread, suiteStatusArgv, suiteWatched, suiteWords, type SuiteCard } from './suiterun.ts'
 import { errorText } from './mod-kit/skew.ts'
 import { cutCall, cutCheck, cutWhy } from './mod-kit/hold.ts'
 import { askedTwice, secondAsk, type SecondAsk } from './mod-kit/reask.ts'
@@ -397,24 +398,6 @@ import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 //   2026-11-12: "any words"). A checkout whose issue cannot be told records nothing and still passes.
 //   A pass that cannot be kept is not made, as #2348's. Only a change to how something looks stops.
 //   This reverses the wording holds of #1823 (#1837), #1841, #1859, #1925, #1934, #2161 and #2788.
-// - Since #2847: a python or node script file a command runs (`python3 step1.py`, `node gen.mjs`,
-//   `./edit.py`) is read for what its own code writes, as mod-kit reads inline code (its text handed
-//   to mod-kit's write reader as a program, rules.ts asProgram, never a second reader): each file its
-//   code names and writes is judged as a write of it, a mod hook file read again once it ran, a screen
-//   file held before it runs saying why (rules.ts scriptNamesFile). On 2026-11-12 four such scripts
-//   rewrote this guard's rules.ts unread. Where its writes are not all named, a mod hook file its text
-//   names, and a look changing file it names from the top of the disk or home, are judged the same; a
-//   relative look changing name there is not (measured noise, scriptsRun). A name its code writes
-//   where the folder cannot be followed, or a script that cannot be read, is held as could not check.
-//   A shell script's own commands, and a script named through a variable, were not read until #2855.
-// - Since #2855: four more routes are read by the same reading (rules.ts scriptsRunIn): a shell
-//   script's own commands (`bash x.sh`, `./x.sh`, `source x.sh`) and the scripts it runs, two deep,
-//   each file they write by a name the reader places judged as a write of it; a script named through a
-//   variable the command sets to one literal; a script the command writes first from a heredoc, read
-//   as that text; and each local module a python or node script imports. Over 14 days of this Mac's
-//   commands and the repository's scripts none newly held a command. A destination a variable the
-//   script does not set fills in, and a module found only through
-//   sys.path or an installed package are not read (docs/mods-design.md).
 // - Since #3214: a script the command names through a variable it never sets (`python3 $N/gen.py`,
 //   nothing setting N), which #2855 left out with a loop's as one only the environment holds, cannot
 //   be found, so cannot be read: held as could not check, as a script that cannot be opened is
@@ -429,12 +412,6 @@ import { askFault, drawnQuestion } from './mod-kit/shown.ts'
 //   beside it by the usual `$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)` idiom, is read and the
 //   same (rules.ts closedScripts). milestone-candidates.sh handed an issue title naming page.html runs.
 //   A python or node script's arguments, and any script the guard cannot read whole, are judged as before.
-// - Since #3416: a file a shell script's own text hands a program mod-kit's write reader does not
-//   know (#3323's rule for a command typed whole, asked of the reader over the script's text: rules.ts
-//   handedToUnknown) is judged as a write of it, in the script the command runs and each script that
-//   one runs, the depth every rule above reads to. A program on the list of those that only read
-//   hands nothing on there either. What the script itself was handed, passed on to such a program
-//   (`mystery "$1"`), is still not caught (rules.ts argumentUnreached says why).
 // - Since #2830: a git checkout or restore beside other commands is measured by what git puts back
 //   wherever nothing before it, or beside it in a pipe or the background, can change its source: a
 //   command that only reads, git reading only, or another restore of named paths (rules.ts
@@ -460,10 +437,6 @@ const fromAgent = new Set<string>()
 // script run is handed (#1593), judged after by the design rounds skill's seal check (sealedAfter).
 // `beyond`, for a .ts file, the files in the folders inside the mod's hooks folder (hooksBeyond, #3017).
 type Watched = { path: string; tree: string; name: string; before: string | undefined; files: ModFile[]; beyond?: ModFile[] | null; tsx?: true; record?: true }
-// The main session's passing shell calls with files to read again once they ran, by tool_use_id: set
-// by the tool.check hook, which judges them, and taken by the tool.call hook around them. With each,
-// the call's one second ask of mod-kit, which the look after the call ran shares: a read there is
-// asked again only where no read of the judgement was (#3673).
 const watching = new Map<string, { watch: Watched[]; asks: SecondAsk }>()
 const WATCH_MAX = 64
 // #1756: a mod's .ts hook file an Edit, MultiEdit or Write the guard let through left with a bracket
@@ -1548,20 +1521,6 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
   // A write the words do not name, or a destination the reader could not follow, may be the record
   // when the command names the plugin store at all: refused, failing closed as ask before saving does
   // for lasting memory (lessons review of #991).
-  // A python or node script file the command runs (#2847), and since #2855 a shell script, a script
-  // it runs and a module a script imports (scriptsRunIn), read for what its own code writes, as
-  // mod-kit reads inline code: each file its code names and writes is judged as a write of it. Where
-  // its code does not name every file it writes, each mod hook file its text names is judged too, as
-  // a shell write to it is (read again once it ran, so one only read passes), and so is a look
-  // changing file it names from the top of the disk or the home folder. A relative look changing name
-  // in such a script is not: over 14 days of this Mac's commands every one was usage text, a docstring
-  // or a fixture for a scratch repository (make-switcher.py's `<out.html>`), never a write, where an
-  // inline program's names are its own (#1151); since #3279 one in a script kept in a temporary
-  // folder is held as could not check, below. A file its code names where the folder it runs in
-  // cannot be followed, or a script that cannot be read, is held as could not check, and so since
-  // #3214 is one that cannot be found, named through a variable the command never sets. A script whose
-  // writes are not all named and whose text names the plugin store may write the guard's record,
-  // refused as a command naming the store is.
   let scriptStore = false
   for (const s of runs) {
     if ('unread' in s) {
@@ -1586,17 +1545,6 @@ const targetsOf = async ($: EngineInterface, tool: string, input: Record<string,
         }
         targets.push({ path: f.path, word: f.word, inScript: s.word, ...('does' in f && f.does === 'remove' ? { removes: true as const } : {}) })
       }
-    // #3416: a program the write reader does not know, handed a file in the script's own text
-    // (rules.ts handedToUnknown, the reader's #3323 rule for a command typed whole): `bash fmt.sh`,
-    // fmt.sh holding `prettier --write app/page.tsx`, ran unasked, where that line typed whole was
-    // held. Each such file is judged as a write of it, naming the script and the program, and one
-    // placed only under a folder that cannot be followed is held as could not check, as a file the
-    // script's commands write there is. How deep this goes is the script reading's own depth
-    // (SHELL_DEPTH): `runs` holds the script the command runs and each script that one runs.
-    // A call of a function the script's own text defines is first read as that function's own
-    // commands with the call's words in place (rules.ts withoutOwnCalls; Dan, 2026-11-22), so a
-    // helper that only compares and prints what it was handed is no program handed a file, and one
-    // that hands it on, or that the text does not surely define, is judged here as it was.
     if (s.lang === 'shell') {
       const mine = readings.get(s)
       const cwd = s.folder ?? UNPLACED
@@ -1806,12 +1754,6 @@ const programGuesses = async ($: EngineInterface, read: string, folder: string |
   return out
 }
 
-// #2847, #2855: each script file a command runs whose own text is read for what it writes (rules.ts
-// scriptsRunIn, the one reading, which the #2855 sweep ran over this Mac's commands): python and node
-// scripts and the local modules they import, shell scripts and the scripts they run, a script named
-// through a variable the command sets, and one the command writes first from a heredoc. Here only how
-// it reaches mod-kit's pipeline and the disk: a stat that fails is nothing there to read, and a read
-// that fails says why, for a refusal that could not check it.
 const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<ScriptRun[]> =>
   scriptsRunIn(
     {
@@ -1825,6 +1767,7 @@ const scriptsRun = ($: EngineInterface, command: string, at: Where): Promise<Scr
           throw new Error(message(err))
         }
       },
+      checkedAfter: (c, run, path, folder, line) => suiteLeftUnread({ stat: p => $.fs.stat(p), tree: p => kitTree($, at.asks, { path: p }), textNow: p => textNow($, p), status: tree => suiteStatus($, tree) }, at.asks, c, run, path, folder, line),
     },
     command,
     at.cwd,
@@ -1914,11 +1857,12 @@ const keyOf = async ($: EngineInterface, tool: string, input: Record<string, unk
 // His word authorises a call, so it is judged on its age when used (L567): the call is resent within
 // moments of his answer, and an hour on, the same call is asked about again.
 const PASS_LASTS_MS = 60 * 60 * 1000
-const passed = async ($: EngineInterface, c: Called): Promise<boolean> => {
+const passed = async ($: EngineInterface, c: Called, foundDigest?: string): Promise<boolean> => {
   try {
     const p = (await $.store.get(passKey(c.key))) as Partial<DesignRoundPass> | undefined
     // The key is a hash, so the record holds the call itself, which must be this one exactly.
     if (p?.kind !== 'not-look' || p.call !== c.call || typeof p.at !== 'number') return false
+    if (foundDigest !== undefined && p.foundDigest !== foundDigest) return false
     return (await $.clock.now()) - p.at < PASS_LASTS_MS
   } catch {
     return false
@@ -2225,7 +2169,7 @@ const changeOf = async ($: EngineInterface, t: Target & { path: string }, tree: 
 // Since #2294 a caller handing `read` also has an app's React screen file (no mod's hook file) pass
 // where the guard's own reading finds the change touches only logic (rules.ts logicOnlyChange), and
 // `read.logic` set says that reading is what let it pass, so the caller records the pass and Dan is
-// never asked. A caller handing none (afterShell) is unchanged.
+// never asked.
 // A caller handing `side` (an edit of a file a merge left in conflict, judged from this branch's
 // side) has the mod's other hook files in conflict read from that side too.
 const nothingShown = async ($: EngineInterface, path: string, tree: string, before: string, after: string, read?: { logic?: boolean }, side?: OursSide): Promise<boolean> => {
@@ -2585,7 +2529,9 @@ const keepAuto = async ($: EngineInterface, called: Called, tool: string, auto: 
 // call goes ahead, when the call has an id: one with none is a preview, which runs nothing and is
 // recorded nowhere. A pass that cannot be kept is not made: the call waits on Dan as before, unless
 // he already let this very call through (#2348), which is looked up as for any other held call.
-const judge = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, id = ''): Promise<Verdict> => {
+const judge = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, id = ''): Promise<Verdict> => suiteWatched(asks, id, await judgedAlone($, asks, tool, input, id))
+
+const judgedAlone = async ($: EngineInterface, asks: SecondAsk, tool: string, input: Record<string, unknown>, id: string): Promise<Verdict> => {
   const v = await judged($, asks, tool, input)
   if ('pass' in v && v.auto) {
     const { auto, ...pass } = v
@@ -3122,40 +3068,41 @@ const withRespelling = async ($: EngineInterface, asks: SecondAsk, tool: string,
   }
 }
 
-// What a refused call is told, and the card drawn for it; a missing round is kept waiting on Dan.
-const refuse = async ($: EngineInterface, v: Exclude<Verdict, { pass: true }>, call: { id: string; tool: string; agent: boolean; called: Called }): Promise<string> => {
+const refuse = async ($: EngineInterface, v: Exclude<Verdict, { pass: true }>, call: { id: string; tool: string; agent: boolean; called: Called; drew?: (card: SuiteCard) => void }): Promise<string> => {
+  const draw = async (reason: string, safeWay: string) => {
+    call.drew?.({ reason, safeWay })
+    await drawCard($, call.id, reason, safeWay)
+  }
   if ('forged' in v) {
-    await drawCard($, call.id, "This would change the design round guard's own record.", 'Only your answers to its two questions write it.')
+    await draw("This would change the design round guard's own record.", 'Only your answers to its two questions write it.')
     return forged(v.forged)
   }
   // An edit that would not apply asks nothing of Dan (#1954): no card, nothing left waiting.
   if ('stale' in v) return stale(v.stale)
-  // A git move the guard could not read (#3279): with another way to run it, nothing is asked of
-  // Dan and no card is drawn; with none, the card says Claude is stuck on it.
   if ('unreadMove' in v) {
     const m = v.unreadMove
     if (m.remedy === undefined) {
       const c = moveUnreadCard(m.said)
-      await drawCard($, call.id, c.reason, c.safeWay)
+      await draw(c.reason, c.safeWay)
     }
     return moveUnread(m.said, m.why, m.remedy)
   }
   if ('unsure' in v) {
     const c = unsureCard(v.unsure, v.unfollowed === true)
-    await drawCard($, call.id, c.reason, c.safeWay)
+    await draw(c.reason, c.safeWay)
     return unsure(v.unsure, v.why, v.unfollowed === true, v.merge === true)
   }
   if ('unreadable' in v) {
     const u = v.unreadable
     const c = unreadableCard(u.files)
-    await drawCard($, call.id, c.reason, c.safeWay)
+    await draw(c.reason, c.safeWay)
     return unreadable(u.files, u.subjects, u.why)
   }
   const { files, subjects, trees, unread, unrecorded } = v.missing
   const waiting: DesignRoundPending = { id: call.id, tool: call.tool, files, subjects, trees, key: call.called.key, call: call.called.call, ...(call.agent ? { agent: true as const } : {}) }
   await update($, pendingRef, p => [...(p ?? []).filter(x => x.id !== call.id), waiting])
   const c = card(files, subjects, unrecorded)
-  await drawCard($, call.id, c.reason, c.safeWay)
+  await draw(c.reason, c.safeWay)
   return call.agent ? agentRefusal(files, subjects, call.id, unread, unrecorded) : refusal(call.id, files, subjects, unread, unrecorded)
 }
 
@@ -3226,21 +3173,50 @@ const undoOne = async ($: EngineInterface, w: Watched, after: string | undefined
   return { file, undone: keep }
 }
 
-// After a shell call the guard let through (#1296): each mod hook file it may have changed, read again
-// (a .ts file since #1296, a TSX or JSX one and one that already drew since #1576), and each settled
-// design under docs/design a script run was handed, by its seal (#1593). One whose change
-// shows, by the rule an Edit of it is judged by, in a checkout whose issue Dan has not answered for (and not his Not a look
-// change for this very call), is put back (undoOne) and the call waits on him as a refused edit does,
-// its result withheld for the guard's words; one that cannot be read is said and waits alike. A mod
-// hook file the command changed only in a message's words stays as the command left it (#2845), and is
-// recorded as an automatic pass where its issue has no answer, when nothing else is held; a pass
-// that cannot be recorded is not made, and the file is put back and waits as a look change does.
 const afterShell = async (
   $: EngineInterface,
   asks: SecondAsk,
   r: Awaited<ReturnType<EngineInterface['tool']['call']>>,
   watch: readonly Watched[],
   call: { id: string; tool: string; agent: boolean; input: Record<string, unknown> },
+): Promise<typeof r> => {
+  let drawnBefore: SuiteCard | undefined
+  const after = await afterWatched($, asks, r, watch, call, card => {
+    drawnBefore = card
+  }).catch(err => (r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), shellUnchecked(message(err))] }))
+  const called = () => keyOf($, call.tool, call.input)
+  return suiteChecked(
+    {
+      status: tree => suiteStatus($, tree),
+      subjects: tree => subjectsIn($, asks, tree),
+      answered: async subject => (await answerOf($, subject)) !== undefined,
+      passed: async foundDigest => passed($, await called(), foundDigest),
+      textNow: path => textNow($, path),
+      committed: (path, tree, head) => putBack($, path, tree, head),
+      waiting: () => waitingOf($, call.id),
+      called,
+      wait: async waiting => {
+        await update($, pendingRef, p => [...(p ?? []).filter(x => x.id !== waiting.id), waiting])
+      },
+      card: (reason, safeWay) => drawCard($, call.id, reason, safeWay),
+      drawnBefore: () => drawnBefore,
+    },
+    asks,
+    r,
+    after,
+    { id: call.id, tool: call.tool, agent: call.agent, background: call.input.run_in_background === true, command: typeof call.input.command === 'string' ? call.input.command : '' },
+  )
+}
+
+const suiteStatus = ($: EngineInterface, tree: string) => $.process.run(suiteStatusArgv(tree), { timeoutMs: SUITE_STATUS_MS })
+
+const afterWatched = async (
+  $: EngineInterface,
+  asks: SecondAsk,
+  r: Awaited<ReturnType<EngineInterface['tool']['call']>>,
+  watch: readonly Watched[],
+  call: { id: string; tool: string; agent: boolean; input: Record<string, unknown> },
+  drew?: (card: SuiteCard) => void,
 ): Promise<typeof r> => {
   if (r.deny !== undefined) return r
   // `why`, for a settled design (#1593), what the refusal says of it: the seal check's own reason.
@@ -3304,14 +3280,14 @@ const afterShell = async (
     }
     if ('why' in at) {
       unknown.files.push(file)
-      unknown.why.push(at.why)
+      if (!unknown.why.includes(at.why)) unknown.why.push(at.why)
     } else
       try {
         for (const s of at.subjects) if (!(await answerOf($, s))) open.push(s)
       } catch (err) {
         unread.files.push(file)
-        unread.subjects.push(...at.subjects)
-        unread.why.push(message(err))
+        for (const s of at.subjects) if (!unread.subjects.some(x => x.key === s.key)) unread.subjects.push(s)
+        if (!unread.why.includes(message(err))) unread.why.push(message(err))
         open = at.subjects
       }
     if ('why' in at || open.length) {
@@ -3372,7 +3348,7 @@ const afterShell = async (
     : unread.files.length
       ? { unreadable: { files: unread.files, subjects: unread.subjects, why: unread.why.join('; ') } }
       : { missing: { files, subjects: lacking, trees, unread: whys, ...(unrecorded === undefined ? {} : { unrecorded }) } }
-  const refused = await refuse($, v, { id: call.id, tool: call.tool, agent: call.agent, called })
+  const refused = await refuse($, v, { id: call.id, tool: call.tool, agent: call.agent, called, ...(drew === undefined ? {} : { drew }) })
   // What the command printed is never repeated here: only the tool's own result passes the secret
   // guard's scrub, so a secret it printed would reach Claude through this text (lessons review).
   return { deny: `${said.join(' ')} ${refused} What the command printed is withheld with this refusal.` }
@@ -3545,7 +3521,6 @@ export const register: Register = on => {
     } finally {
       fromAgent.delete(id)
     }
-    // A shell write that may have made a mod's .ts hook file draw, judged by what it left (#1296).
     if (!v.watch) return r
     try {
       return await afterShell($, asks, r, v.watch, { id, tool: e.tool, agent: true, input })
@@ -3558,11 +3533,8 @@ export const register: Register = on => {
   // One before is answered as the hook would answer it where that needs no reading (caughtCall).
     // This hook judges a subagent's call alone, never its question, and is the first asked when any
     // tool.call hook here fails (hold.ts), so any other call is left to the catches below (#3655).
-  }).catch(($, e, next) => cutCall('the design round guard', e, next, { mine: () => e.agentId !== undefined && e.tool !== 'AskUserQuestion', work: () => caughtCall(e, toolArgs(e as unknown as Record<string, unknown>), message(next.error), () => next(e)), held: () => ({ deny: HELD }), last: { deny: HELD } }))
+  }).catch(($, e, next) => cutCall('the design round guard', e, next, { mine: () => e.agentId !== undefined && e.tool !== 'AskUserQuestion', work: () => caughtCall(e, toolArgs(e as unknown as Record<string, unknown>), message(next.error), () => next(e)), held: () => ({ deny: HELD }), last: { deny: HELD }, after: () => cutLook(() => next(e), e as unknown as Record<string, unknown>, cutWhy(next.error), shellUnchecked) }))
 
-  // The main session's shell call, around the tool.check judgement beneath: one that passed with mod
-  // .ts hook files to read again (watching) is judged by what it left once it ran (#1296). The check
-  // having run, a failure here never says the call was stopped: it ran.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
     const id = String((e as unknown as Record<string, unknown>).tool_use_id ?? '')
@@ -3590,10 +3562,7 @@ export const register: Register = on => {
     // the input the look could not read (the lessons review of this change).
   }).catch(($, e, next) => cutCall('the design round guard', e, next, {
     mine: () => e.tool === 'Bash',
-    after: async () => {
-      const r = await next(e)
-      return r.deny !== undefined ? r : { ...r, context: [...(r.context ?? []), shellUnchecked(cutWhy(next.error))] }
-    },
+    after: () => cutLook(() => next(e), e as unknown as Record<string, unknown>, cutWhy(next.error), shellUnchecked),
   }))
 
   // The main session's call, judged beneath every mod's tool.call hook. A call that passes goes on
@@ -3706,13 +3675,14 @@ export const register: Register = on => {
         return { done, left: subjects.filter(s => !done.includes(s)), why: message(err) }
       }
     }
-    // What Claude is told when a write failed: what was recorded, if anything, and what stays blocked.
-    const partly = (answer: string, kept: { done: DesignRoundSubject[]; left: DesignRoundSubject[]; why?: string }) => {
+    const partly = (answer: string, kept: { done: DesignRoundSubject[]; left: DesignRoundSubject[]; why?: string }, waiting: readonly DesignRoundPending[]) => {
       const left = listed(kept.left.map(x => x.label))
       const head = kept.done.length
         ? `Dan answered ${answer}; it was recorded for ${listed(kept.done.map(x => x.label))}, but not for ${left} (${kept.why})`
         : `Dan answered ${answer}, but it could not be recorded (${kept.why})`
-      return `${head}, so edits that change the look on ${left} stay blocked. Tell him, and ask again.`
+      const unrecorded = new Set(kept.left.map(x => x.key))
+      const found = [...new Set(waiting.filter(w => w.subjects.some(x => unrecorded.has(x.key))).flatMap(w => suiteWords(w)?.unrecorded ?? []))]
+      return [`${head}, so edits that change the look on ${left} stay blocked.`, ...found, 'Tell him, and ask again.'].join(' ')
     }
 
     // Dan typed an answer to the skip question instead of choosing one (#1138): nothing is recorded, and mod-kit's one
@@ -3727,8 +3697,9 @@ export const register: Register = on => {
     }
 
     // What Claude is told to do with a refused call once Dan's answer lets it through.
-    const again = (w: DesignRoundPending) =>
-      w.agent ? 'The refused change was a subagent\'s: tell that agent, or a new one, to make it again, unchanged.' : `Send the ${w.tool} call to ${listed(w.files)} again now, unchanged.`
+    const resend = (w: DesignRoundPending, files: readonly string[]) =>
+      w.agent ? 'The refused change was a subagent\'s: tell that agent, or a new one, to make it again, unchanged.' : `Send the ${w.tool} call to ${listed(files)} again now, unchanged.`
+    const again = (w: DesignRoundPending) => suiteWords(w)?.again(files => resend(w, files)) ?? resend(w, w.files)
 
     const decide = async () => {
       if (e.agentId !== undefined) return { deny: 'Only the main session asks Dan about design rounds. Stop and report to the main session that this waits on him.' }
@@ -3747,6 +3718,8 @@ export const register: Register = on => {
         const id = source.slice(SKIP_SOURCE.length + 1)
         const waiting = await waitingOf($, id)
         if (!waiting) return { deny: `No look changing edit is waiting under ${id}: it was answered already, or the session ended. Make the edit again, and you will be told how to ask.` }
+        const after = suiteWords(waiting)
+        const shown = after?.shown ?? waiting.files
         if (questions.length !== 1) return { deny: 'Ask Dan one question: "Skip design rounds for this issue?".' }
         if (ask.answers !== undefined && (typeof ask.answers !== 'object' || ask.answers === null || Object.keys(ask.answers).length > 0))
           return { deny: 'Ask Dan without answers already filled in: only his choice in the dialog decides this.' }
@@ -3769,35 +3742,33 @@ export const register: Register = on => {
         for (const x of waitsOn(waiting)) if (!(await answerOf($, x))) open.push(namedByIssue(x, issue))
         if (!open.length) {
           await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
-          return { deny: `Nothing to ask: ${listed(waiting.subjects.map(x => x.label))} already has his answer, so the edit goes through. Make it again.` }
+          return { deny: `Nothing to ask: ${listed(waiting.subjects.map(x => x.label))} already has his answer, so ${after?.through ?? 'the edit goes through. Make it again.'}` }
         }
         const s = listed(open.map(x => x.label))
-        const options = skipOptions(open)
-        const { r, chosen, none } = await asked(skipQuestion(onScreen, waiting.files, open), options, SKIP_YOURS, waiting.files)
+        const options = after?.options(skipOptions(open)) ?? skipOptions(open)
+        const { r, chosen, none } = await asked(skipQuestion(onScreen, shown, open), options, SKIP_YOURS, shown)
         if (chosen === undefined) return none ? say(r, none) : r
         // The call stays waiting until his Skip them is recorded, so an answer in his own words, a
         // Run /design-rounds he changes his mind on, or a record that failed can be asked about again
         // (lessons review of #991).
-        if (chosen === SKIP_NO) return say(r, `Dan answered ${SKIP_NO}: start /design-rounds now, and ask its closing question with metadata {"source": "${SETTLED_SOURCE}", "call": "${id}"}. Nothing that changes the look is edited on ${s} until he answers ${SETTLED_YES} to it. ${ROUND_FILES}`)
+        if (chosen === SKIP_NO) return say(r, `Dan answered ${SKIP_NO}: start /design-rounds now, and ask its closing question with metadata {"source": "${SETTLED_SOURCE}", "call": "${id}"}. Nothing that changes the look is edited on ${s} until he answers ${SETTLED_YES} to it. ${after ? `${after.roundFirst} ` : ''}${ROUND_FILES}`)
         if (chosen === NOT_LOOK) {
-          // His word that this one call does not change the look, kept with why (#1010, #2845): the same
-          // call sent again goes through, and nothing is recorded for the issue.
           try {
-            const pass: DesignRoundPass = { kind: 'not-look', at: await $.clock.now(), tool: waiting.tool, files: waiting.files, subjects: open.map(x => x.label), why: notLookWhy(waiting.files), onScreen, call: waiting.call }
+            const pass: DesignRoundPass = { kind: 'not-look', at: await $.clock.now(), tool: waiting.tool, files: waiting.files, subjects: open.map(x => x.label), why: after?.why ?? notLookWhy(shown), onScreen, call: waiting.call, ...(waiting.found === undefined ? {} : { foundDigest: waiting.found.digest }) }
             await $.store.set(passKey(waiting.key), pass)
           } catch (err) {
-            return say(r, `Dan answered ${NOT_LOOK}, but it could not be recorded (${message(err)}), so the edit to ${listed(waiting.files)} stays blocked. Tell him, and ask again.`)
+            return say(r, `Dan answered ${NOT_LOOK}, but it could not be recorded (${message(err)}), so ${after?.blocked ?? `the edit to ${listed(waiting.files)} stays blocked`}. Tell him, and ask again.`)
           }
           // Not said as recorded (lessons review of PR #2274): nothing is kept for the issue, whose
           // next look changing edit is asked about again, so its question stays open there.
           await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
-          return say(r, `Dan answered ${NOT_LOOK}: this one edit to ${listed(waiting.files)} goes ahead, recorded as his word that it does not change the look. ${again(waiting)} Any other edit that changes the look on ${s} is still held.`)
+          return say(r, `Dan answered ${NOT_LOOK}: ${after?.notLook ?? `this one edit to ${listed(waiting.files)} goes ahead`}, recorded as his word that it does not change the look. ${again(waiting)} Any other edit that changes the look on ${s} is still held.`)
         }
-        if (chosen !== SKIP_YES) return typed(r, chosen, skipTyped(waiting.files, open))
+        if (chosen !== SKIP_YES) return typed(r, chosen, after?.typed(s) ?? skipTyped(waiting.files, open))
         const kept = await record(open, 'skipped')
-        if (kept.why !== undefined) return say(r, partly(SKIP_YES, kept))
+        if (kept.why !== undefined) return say(r, partly(SKIP_YES, kept, [waiting]))
         await update($, pendingRef, p => (p ?? []).filter(x => x.id !== id))
-        await recorded(skipQuestion(onScreen, waiting.files, open), SKIP_YES, options)
+        await recorded(skipQuestion(onScreen, shown, open), SKIP_YES, options)
         return say(r, `Dan answered ${SKIP_YES}: edits that change the look go ahead on ${s} without a design round, until the next issue. ${again(waiting)}`)
       }
 
@@ -3816,13 +3787,12 @@ export const register: Register = on => {
       const options = settledOptions(subjects)
       const { r, chosen, none } = await asked(settledQuestion(subjects), options, SETTLED_YOURS)
       if (chosen === undefined) return none ? say(r, none) : r
-      if (chosen === SETTLED_NO) return say(r, `Dan answered ${SETTLED_NO}: ${settledNotYet}`)
+      const alreadyThere = from.flatMap(w => suiteWords(w)?.roundFirst ?? [])
+      if (chosen === SETTLED_NO) return say(r, [`Dan answered ${SETTLED_NO}: ${settledNotYet}`, ...alreadyThere].join(' '))
       // A typed answer counts as Not yet, and is the next round's feedback (#1336).
-      if (chosen !== SETTLED_YES) return say(r, settledTypedSaid(chosen))
+      if (chosen !== SETTLED_YES) return say(r, [settledTypedSaid(chosen), ...alreadyThere].join(' '))
       const kept = await record(subjects, 'settled')
-      if (kept.why !== undefined) return say(r, partly(SETTLED_YES, kept))
-      // Each refused call his answer covers in full can be sent again. It stays on the waiting list,
-      // where a skip question about it is told it already has his answer.
+      if (kept.why !== undefined) return say(r, partly(SETTLED_YES, kept, from))
       const done = new Set(kept.done.map(x => x.key))
       const resend = from.filter(w => w.subjects.every(y => done.has(y.key))).map(again)
       await recorded(settledQuestion(subjects), SETTLED_YES, options)

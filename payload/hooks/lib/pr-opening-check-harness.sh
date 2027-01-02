@@ -25,6 +25,9 @@ check_eq(){ if [[ "$3" == "$2" ]]; then ok; else bad "$1 (expected '$2', got '$3
 unset PR_OPENING_CHECK_AHEAD PR_OPENING_CHECK_BEAT_SECONDS PR_OPENING_CHECK_CALL_SECONDS PR_OPENING_CHECK_CI_POLL_MAX_SECONDS PR_OPENING_CHECK_CI_POLL_SECONDS PR_OPENING_CHECK_CLOCK PR_OPENING_CHECK_DEADLINE_SECONDS PR_OPENING_CHECK_DIRECT PR_OPENING_CHECK_HOLD_LIST PR_OPENING_CHECK_KILL PR_OPENING_CHECK_LEFT_LOOK_SECONDS PR_OPENING_CHECK_LOCK_SECONDS PR_OPENING_CHECK_NOW PR_OPENING_CHECK_POLL_SECONDS PR_OPENING_CHECK_REVIEW PR_OPENING_CHECK_SLEEP PR_OPENING_CHECK_SUITE_SECONDS PR_OPENING_CHECK_VERDICT_GITHUB_SECONDS
 export HOOK_TESTS_RUNNING=1
 export AI_REVIEW_STATE_DIR="$W/state"
+unset HOOK_TESTS_SLOT_HOLD HOOK_TESTS_SLOT_NOW HOOK_TESTS_SLOT_POLL HOOK_TESTS_SLOT_SAY_EVERY HOOK_TESTS_SLOT_SLEEP HOOK_TESTS_SLOT_STILL HOOK_TESTS_SLOT_WAIT
+unset HOOK_TESTS_DEADLINE HOOK_TESTS_DEADLINE_RESERVE
+export HOOK_TESTS_SLOT_DIR="$W/slot"
 export PR_OPENING_CHECK_HOLD_LIST="$W/hold-none.tsv"; : > "$PR_OPENING_CHECK_HOLD_LIST"
 export GIT_AUTHOR_DATE='@1767225600 +0000' GIT_COMMITTER_DATE='@1767225600 +0000'
 export FAKE_HANG_S="$HANG_S"
@@ -52,10 +55,15 @@ runner_text(){ cat <<'EOS'
 #!/usr/bin/env bash
 root="${HOOK_TESTS_ROOT:-.}"
 if [ -n "${HOOK_TESTS_DEAL:-}" ]; then
-  (cd "$root" && find . -name 'test-*.sh' -not -path './.git/*' | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r s; do printf '1\t%s\t1\tmeasured\n' "$s"; done
+  (cd "$root" && find . -name 'test-*.sh' -not -path './.git/*' | sed 's|^\./||' | LC_ALL=C sort) | while IFS= read -r s; do
+    cost="$(awk -F'\t' -v s="$s" '$1 == s { print $2 "\t" $3; exit }' "${FAKE_COSTS:-/dev/null}")"
+    printf '1\t%s\t%s\n' "$s" "${cost:-$(printf '1\tmeasured')}"
+  done
   exit 0
 fi
 t0=$SECONDS
+[ -z "${RUNNER_SPAN_LOG:-}" ] || { printf 'began %s\n' "$root" >> "$RUNNER_SPAN_LOG"; trap 'printf "ended %s\n" "$root" >> "$RUNNER_SPAN_LOG"' EXIT; }
+[ -z "${RUNNER_ENV_LOG:-}" ] || env | grep '^HOOK_TESTS_' | LC_ALL=C sort > "$RUNNER_ENV_LOG"
 [ -z "${RUNNER_KILL_TREE:-}" ] || trap 'bash "$RUNNER_KILL_TREE" "$$" "$RUNNER_KILL_REPORT"; echo ran >> "$RUNNER_KILL_REPORT.ran"' EXIT
 [ -z "${RUNNER_ROOT_LOG:-}" ] || printf '%s\n' "$root" >> "$RUNNER_ROOT_LOG"
 [ -z "${RUNNER_PID_LOG:-}" ] || ps -o pgid= -p "$$" | tr -d ' ' >> "$RUNNER_PID_LOG"
@@ -71,6 +79,11 @@ while IFS=$'\t' read -r part s; do
   out="$(bash "$root/$s" 2>&1)"; rc=$?
   sum="$(printf '%s\n' "$out" | sed -n 's/^SUITE-RESULT passed=\([0-9]*\) failed=\([0-9]*\)$/\1 passed, \2 failed/p')"
   stop="$(printf '%s\n' "$out" | sed -n 's/^SUITE-DEADLINE-UNMEASURED //p')"
+  halted="$(printf '%s\n' "$out" | sed -n -E "s/^STOPPED BY THE RUN: $name was (still running|not started).*/\1/p" | tail -n 1)"; halted_note=""
+  case "$halted" in
+    "still running") echo "run-all-tests: BACKSTOP: $name was still running 150s before the deadline in HOOK_TESTS_DEADLINE, so it was stopped, and the run reports it as failed rather than being cancelled with no word."; halted_note=" (not rechecked: the run's backstop stopped it)" ;;
+    "not started") halted_note=" (not run: the run's backstop had fired before it started)" ;;
+  esac
   echo "run-all-tests progress: $ran of $total suite(s) finished, 0m 1s in, $name exited $rc"
   blind="$(printf '%s\n' "$out" | sed -n 's/^SUITE-UNMEASURED //p')"
   if [ -n "$stop" ]; then
@@ -82,15 +95,18 @@ while IFS=$'\t' read -r part s; do
   else
     failed=$((failed + 1)); failed_names="$failed_names $name"
     [ -n "$sum" ] || { sum="(no result line, and no tally could be read)"; guessed="$guessed $name"; }
-    table+="$(printf '  FAIL  %-38s %-26s (1s)' "$name" "$sum")"$'\n'
+    table+="$(printf '  FAIL  %-38s %-26s (1s)%s' "$name" "$sum" "$halted_note")"$'\n'
     table+="          load average 1.00 on 12 cores"$'\n'
     detail="$(printf '%s\n' "$out" | awk -v max="${FAKE_DETAIL_MAX:-40}" '
       /^ *(FAIL|not ok)/ { n++; if (n <= max) print "          " $0 }
       END { if (n > max) printf "          ...and %d more failure(s), %d line(s) in all, not shown\n", n - max, n - max }')"
+    [ -n "$detail" ] || detail="$(printf '%s\n' "$out" | sed -n 's/^STOPPED BY THE RUN: /          &/p')"
     [ -z "$detail" ] || table+="$detail"$'\n'
   fi
-  while [ "$ran" -eq 1 ] && [ -n "${RUNNER_HOLD:-}" ] && [ -e "$RUNNER_HOLD" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
+  hold="${RUNNER_HOLD:-}"; [ "${root##*/}" != base ] || hold="${RUNNER_BASE_HOLD:-$hold}"
+  while [ "$ran" -eq 1 ] && [ -n "$hold" ] && [ -e "$hold" ] && [ $((SECONDS - t0)) -lt "${FAKE_HANG_S:-300}" ]; do /bin/sleep 0.1; done
 done < "$HOOK_TESTS_DEALT"
+[ -z "${RUNNER_ENDS_AT:-}" ] || [ "${root##*/}" = base ] || { printf '%s\n' "$RUNNER_ENDS_AT" > "$RUNNER_CLOCK.new" && mv -f "$RUNNER_CLOCK.new" "$RUNNER_CLOCK"; }
 printf '%s' "$table"
 [ -z "$guessed" ] || { echo "NO RESULT LINE from:$guessed"; echo "  Their scores were guessed from their prose."; }
 said_ran="$(cat "$root/runner-says-ran" 2>/dev/null || echo "$ran")"

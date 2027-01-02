@@ -1,20 +1,20 @@
 'use strict';
 //
-// announce-compare.js: is this what Slack holds the announcement for agents Dan approved?
+// announce-compare.js: is what Slack holds the announcement for agents its pull request merged on?
 // (claude-config#3668, #3667)
 //
 // Two questions, one comparison. The dev update reads the announcements channel since each announce
 // change merged, and where the post is there it says "found posted" and asks Dan nothing
 // (foundPosted, whose command line is `gather.js posted`). And once a change is live its post is
-// saved as a Slack draft, which counts as saved only when it is the approved wording (judgeDraft,
-// whose command line is `draft` below, asked by the is it live mod).
+// saved as a Slack draft, which counts as saved only when it is the wording it is compared with
+// (judgeDraft, whose command line is `draft` below, asked by the is it live mod).
 //
 // Slack's copy and the wording never match as text: measured 2026-11-25 (claude-config#3664), a post
 // read back from Slack has *bold* where the draft had **bold**, <url|label> where it had
 // [label](url), dot bullets where it had dash bullets, blank lines lost, and an opening <!here>
 // where it had @here. So the comparison is of WORDS only: markup, link targets, entities,
 // punctuation and spacing all go. A post is found when its words appear in the read, in order and
-// unbroken; a draft is the approved wording when its words are those words and no others.
+// unbroken; a draft holds the wording when its words are those words and no others.
 //
 // This is the one place that decides either. It was skills/pennie-dev-update/posted.js until #3667
 // gave it a second caller, a mod, which can load nothing and so asks the command line; nothing else
@@ -138,28 +138,20 @@ function whereTheyPart(want, got) {
   let i = 0;
   while (i < want.length && i < got.length && want[i] === got[i]) i++;
   const at = 'word ' + (i + 1);
-  if (i === want.length) return 'the draft goes on past the approved wording, from ' + at + ' ("' + got[i] + '")';
-  if (i === got.length) return 'the draft ends before the approved wording does, at ' + at + ' ("' + want[i] + '")';
-  return 'they first differ at ' + at + ', where the approved wording has "' + want[i] + '" and the draft has "' + got[i] + '"';
+  if (i === want.length) return 'the draft goes on past the recorded wording, from ' + at + ' ("' + got[i] + '")';
+  if (i === got.length) return 'the draft ends before the recorded wording does, at ' + at + ' ("' + want[i] + '")';
+  return 'they first differ at ' + at + ', where the recorded wording has "' + want[i] + '" and the draft has "' + got[i] + '"';
 }
 
-// What became of one draft of an announcement. `text` is the approved wording, `message` what the
-// draft call carried, `answer` what Slack's draft tool answered ({text, isError}). Four answers, kept
-// apart (L11), judged in this order so an answer that kept nothing is never read by its wording:
-//   error     the answer is an error or names one: `error` (the name, '' where it named none), `why`.
-//   not-kept  it names no error and holds no draft_id, so Slack kept nothing: `why`.
-//   differs   Slack kept a draft (`draftId`) whose words are not the approved wording's: `why` says
-//             where they part.
-//   saved     Slack kept a draft (`draftId`) holding the approved wording, word for word.
-// Whatever cannot be judged throws, since a judgement nobody could make is never "saved" (L98).
+// `text` is the wording the draft is compared with, which the caller may not have checked.
 function judgeDraft(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the draft to judge was not given as an object holding the wording, the message and Slack\'s answer');
-  if (typeof input.text !== 'string') throw new Error('the approved wording was not given, so there is nothing to compare the draft with');
-  if (typeof input.message !== 'string') throw new Error('the message the draft call carried was not given, so it cannot be compared with the approved wording');
+  if (typeof input.text !== 'string') throw new Error('the recorded wording was not given, so there is nothing to compare the draft with');
+  if (typeof input.message !== 'string') throw new Error('the message the draft call carried was not given, so it cannot be compared with the recorded wording');
   const answer = input.answer;
   if (!answer || typeof answer !== 'object' || typeof answer.text !== 'string') throw new Error('Slack\'s answer to the draft call was not given as text, so whether it kept a draft cannot be told');
   const want = words(input.text);
-  if (want.length === 0) throw new Error('the approved wording has no words, so any draft would match it; nothing was compared');
+  if (want.length === 0) throw new Error('the recorded wording has no words, so any draft would match it; nothing was compared');
 
   const refused = errorIn(answer);
   if (refused) return { state: 'error', error: refused.error, why: refused.why };
@@ -172,31 +164,53 @@ function judgeDraft(input) {
   // the text it is.
   const same = got.length === want.length && wordsInOrder(input.text, input.message).found;
   if (!same) {
-    return { state: 'differs', draftId: draftId, why: 'the approved wording has ' + want.length + ' words and the draft ' + got.length + ', and ' + whereTheyPart(want, got) };
+    return { state: 'differs', draftId: draftId, why: 'the recorded wording has ' + want.length + ' words and the draft ' + got.length + ', and ' + whereTheyPart(want, got) };
   }
   return { state: 'saved', draftId: draftId };
+}
+
+function judgeDraftAmong(input) {
+  const texts = input.texts;
+  if (!Array.isArray(texts) || !texts.every(function (t) { return typeof t === 'string'; })) throw new Error('the wordings were not given as a list of text, so there is no wording to compare the draft with');
+  const wanted = input.wanted;
+  if (wanted !== undefined && !(Number.isInteger(wanted) && wanted >= 0 && wanted < texts.length)) throw new Error('the wording the draft was due to hold was not given as a place in the list');
+  const differs = [];
+  for (let i = 0; i < texts.length; i++) {
+    if (words(texts[i]).length === 0) continue;
+    const judged = judgeDraft({ text: texts[i], message: input.message, answer: input.answer });
+    if (judged.state === 'saved') return Object.assign({ match: i }, judged);
+    if (judged.state !== 'differs') return judged;
+    differs.push({ at: i, judged: judged });
+  }
+  if (differs.length === 0) throw new Error('none of the wordings given has any words, so there is no wording to compare the draft with');
+  const due = differs.length === 1 ? differs[0] : differs.find(function (d) { return d.at === wanted; });
+  if (due) return due.judged;
+  return { state: 'differs', draftId: differs[0].judged.draftId, why: 'its words are those of none of the ' + differs.length + ' wordings it was compared with' };
 }
 
 // ---- is the wording about to be drafted the wording the pull request merged on? (#3667) ----
 // The post is read from the pull request's description, and a description can be edited after the
 // merge by an ordinary command no hook judges. The merge gate, though, let the pull request through
-// on one hash and wrote it down: the claim line in the record of approvals, naming the repository,
-// that hash and the pull request (lib/announce-approval.py). So wording is drafted only when its
-// hash, by the one hash of an announcement (lib/changelog-entry.js, announcementHash), is the hash
-// of that pull request's claim. This is the one place that decides it, for the is it live mod's
+// on one hash and wrote it down: a `used` line in the record of announcements, naming the
+// repository, that hash and the pull request (lib/announce-approval.py). So wording is drafted only
+// when its hash, by the one hash of an announcement (lib/changelog-entry.js, announcementHash), is
+// the hash on that pull request's latest `used` line. This is the one place that decides it, for the is it live mod's
 // card and for the dev update's "Draft it now"; both ask before any draft is asked for.
 //
 // `input.listed` is what `announce-approval.py list --repo --pr` printed, which only reads: this
 // file never writes that record and names where it is only when it could not be listed. Three
 // answers, told apart (L11):
-//   approved  the wording's hash is the hash of the pull request's latest claim.
-//   changed   the pull request has a claim and the wording's hash is another: `why`.
-//   unread    no claim by that pull request could be read, because the record names none or could
-//             not be read: `why` says which. Never an empty record taken for an answer (L98).
-// A pull request can claim more than once (a merge the gate let through that GitHub then refused,
-// its wording changed and approved again): the latest claim is the one it merged on. The gate
-// writes no second line for wording a pull request claimed before, so one that went back to an
-// earlier wording reads as changed here, which refuses a draft rather than drafting on a guess.
+//   approved  the wording's hash is the hash on the pull request's latest `used` line. The state
+//             keeps the name it had while Dan approved the wording before the merge. Nobody does
+//             now (claude-config#6204), and it means only "the wording it merged on".
+//   changed   the pull request has a `used` line and the wording's hash is another: `why`.
+//   unread    no `used` line of that pull request could be read, because the record names none or
+//             could not be read: `why` says which. Never an empty record taken for an answer (L98).
+// A pull request can have more than one line (a merge the gate let through that GitHub then
+// refused, and its wording changed before the next try): the latest is the one it merged on. The
+// gate writes a line whenever the latest line of that pull request holds another hash (mark_used),
+// so one that went back to an earlier wording before it merged has that wording as its latest. A
+// line written before claude-config#6204 with "claim": true is a `used` line and is read the same.
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function claimedWording(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the wording to check was not given as an object holding the repository, the pull request, the wording and the record as listed');
@@ -209,15 +223,15 @@ function claimedWording(input) {
   const listed = input.listed;
   if (!listed || typeof listed !== 'object' || !Array.isArray(listed.entries)) {
     const said = listed && typeof listed === 'object' && typeof listed.why === 'string' ? listed.why.trim() : '';
-    return { state: 'unread', why: said || 'this Mac\'s record of the announcements Dan approved could not be read' };
+    return { state: 'unread', why: said || 'this Mac\'s record of the announcements that merged could not be read' };
   }
   const repo = input.repo.trim().toLowerCase();
   const claims = listed.entries.filter(function (e) {
-    return e && typeof e === 'object' && e.kind === 'used' && e.claim === true && e.pr === input.pr
+    return e && typeof e === 'object' && e.kind === 'used' && e.pr === input.pr
       && typeof e.repo === 'string' && e.repo.toLowerCase() === repo && typeof e.hash === 'string' && e.hash !== '';
   });
   if (claims.length === 0) {
-    return { state: 'unread', why: 'this Mac\'s record of the announcements Dan approved names no approval that pull request ' + input.pr + ' of ' + input.repo.trim() + ' merged on' };
+    return { state: 'unread', why: 'this Mac\'s record of the announcements that merged names no wording that pull request ' + input.pr + ' of ' + input.repo.trim() + ' merged on' };
   }
   if (claims[claims.length - 1].hash !== hash) {
     return { state: 'changed', why: 'the wording its description holds now is not the wording it merged on, by the one hash both are compared by' };
@@ -230,7 +244,7 @@ function claimedWording(input) {
 // its listing can pass what a child's output is read into; only that pull request's lines are
 // asked for. A listing that could not be made is handed on as one that could
 // not be read, with why and with where the record is, so claimedWording answers unread and the
-// caller can say where Dan's approval is kept though nothing was drafted. The listing gets LIST_MS
+// caller can say where the wording each one merged on is recorded though nothing was drafted. The listing gets LIST_MS
 // to answer, or the shorter time a caller says it has: a caller that is itself cut off sooner (a
 // press of a button, at 10 seconds) passes less, so this wait ends first and the answer is this
 // one, with its reason, in place of a command that was killed part way (L842).
@@ -250,7 +264,7 @@ function listApprovals(repo, pr, withinMs) {
   const within = withinMs === undefined ? LIST_MS : withinMs;
   const r = require('child_process').spawnSync('python3', ['-B', require('path').join(__dirname, 'announce-approval.py'), 'list', '--repo', repo, '--pr', String(pr)], { encoding: 'utf8', timeout: within, maxBuffer: LIST_MAX_BYTES });
   const failed = function (why) {
-    return { entries: null, why: 'this Mac\'s record of the announcements Dan approved could not be listed (' + why + '); this Mac keeps his approvals, and the name of the file holding the wording he approved, in ' + recordPath() };
+    return { entries: null, why: 'this Mac\'s record of the announcements that merged could not be listed (' + why + '); this Mac keeps the wording each one merged on, by its hash, in ' + recordPath() };
   };
   if (r.error && r.error.code === 'ETIMEDOUT') return failed('announce-approval.py list did not answer within ' + within + ' ms');
   if (r.error && r.error.code === 'ENOBUFS') return failed('its answer was larger than ' + LIST_MAX_BYTES.toLocaleString('en-US') + ' bytes, more than is read');
@@ -273,12 +287,10 @@ function claimedNow(repo, pr, text, withinMs) {
   return claimedWording({ repo: repo, pr: pr, text: text, listed: listable ? listApprovals(repo.trim(), pr, withinMs) : null });
 }
 
-module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, claimedWording: claimedWording, claimedNow: claimedNow };
+module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, judgeDraftAmong: judgeDraftAmong, claimedWording: claimedWording, claimedNow: claimedNow };
 
-// The command lines, for the is it live mod, which cannot load this file (claude-config#3667).
-//   draft
-//       reads {text, message, answer: {text, isError}} as JSON on standard input and prints
-//       judgeDraft's answer as JSON: {state: saved | differs | not-kept | error, draftId, error, why}.
+// The command lines, for the is it live mod, which cannot load this file (claude-config#3667). What
+// draft reads is in the usage below.
 //   claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>]
 //       reads the wording about to be drafted on standard input and prints claimedNow's answer as
 //       JSON: {state: approved | changed | unread, why}. It reads the record and writes nothing.
@@ -290,7 +302,7 @@ module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraf
 if (require.main === module) {
   const usage = function (why) {
     // One line, since a reader of a failed run quotes the last line it printed.
-    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
+    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input, or texts, a list, in place of text, which answers with match, the place in that list of the wording the draft holds, and with it wanted, the place of the one wording it was due to hold, to be told where the two part | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
     process.exit(2);
   };
   const args = process.argv.slice(3);
@@ -313,7 +325,7 @@ if (require.main === module) {
     let input;
     try { input = JSON.parse(raw); } catch (e) { return usage('The draft to judge could not be read as JSON on standard input'); }
     let judged;
-    try { judged = judgeDraft(input); } catch (e) { return usage('The draft could not be judged: ' + e.message); }
+    try { judged = input && Array.isArray(input.texts) ? judgeDraftAmong(input) : judgeDraft(input); } catch (e) { return usage('The draft could not be judged: ' + e.message); }
     process.stdout.write(JSON.stringify(judged) + '\n');
   });
 }

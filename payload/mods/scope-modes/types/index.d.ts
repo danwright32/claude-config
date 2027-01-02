@@ -161,7 +161,7 @@ declare module 'claude-code' {
        * the switch record's time once it took or wrote one. A record no newer is not taken again.
        */
       placeSeen: number
-      wakeHeld: { label: string; call: string; why?: string }[]
+      wakeHeld: { label: string; call: string; why?: string; banned?: true; database?: { deletes: boolean; why: string; unjudged?: true }; folder?: string; branch?: string | null }[]
       morningPicker: unknown
       morningRows: unknown
       nightSeen: { generation: string | null; worker: boolean; offers: boolean; unread?: string } | null

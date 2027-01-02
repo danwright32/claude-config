@@ -1,7 +1,7 @@
-import { heldAtWake, type HeldDelivery, type HeldMerge } from './nightheld.ts'
+import { heldAtWake, heldBecause, mustAskOf, type HeldDelivery, type HeldMerge, type HeldRefused } from './nightheld.ts'
 import { notesAreData, overnightData } from './overnightdata.ts'
 import { distinctQuestions, notAQuestion } from './settled.ts'
-import { MORNING_TOOL } from './morningbatch.ts'
+import { MORNING_TOOL, listOf } from './morningbatch.ts'
 import type { LeftToOthers } from './nightrows.ts'
 import { etWhen } from './sleep.ts'
 
@@ -259,7 +259,6 @@ export const morningPrompt = (o: {
   questions?: readonly NightQuestion[]
   /** The questions Dan skipped at the latest bedtime (#4377): named in one line, never asked before his next /sleep. */
   skipped?: readonly NightQuestion[]
-  /** The merges and deploys the night's lists held in this session (#1285). */
   merges?: readonly HeldMerge[]
   forRepo?: string
   lead?: string
@@ -272,8 +271,7 @@ export const morningPrompt = (o: {
   unchecked?: string
   look?: readonly string[]
   parked?: readonly string[]
-  /** The actions Dan bans while he sleeps that sleep mode refused in this session (#1665). */
-  banned?: readonly HeldDelivery[]
+  banned?: readonly HeldRefused[]
   /** The rows a fact settled since they were noted, each with the fact: said, never asked (#4561). */
   settled?: readonly string[]
   /** How many of the night's questions are the bigger is better guard's own, asked through its batch tool (#4561). */
@@ -308,6 +306,8 @@ export const morningPrompt = (o: {
   const left = o.leftToOthers?.rows ?? []
   const butLeft = left.length ? ', except the rows another session asks, whether numbered 13.n or only counted' : ''
   const rowsAsked = questions.length > 0 || merges.length > 0 || look.length > 0 || parked.length > 0 || banned.length > 0
+  const heldDatabases = mustAskOf(banned).map(([n]) => n)
+  const allHeldDatabases = heldDatabases.length === banned.length
   const asksAny = rowsAsked || guardOwed > 0 || o.unread !== undefined || o.needsUnread !== undefined
   const out: string[] = [o.lead ?? (o.worker ? 'Dan is up: sleep mode is off.' : 'Dan is up: sleep mode is off. This session was not enrolled overnight, so it has nothing of its own to summarise.')]
   // The first line comes before the summary and the pickers, which can take minutes, so Dan sees
@@ -338,7 +338,7 @@ export const morningPrompt = (o: {
     data.push(...skipped.map((q, k) => `10.${k + 1} ${placeOf(q)}${q.text} (${skippedSaid(q.skipped)})`))
   }
   if (merges.length) {
-    out.push("What the night's merge and deploy lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. " + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed, and one a fact settled is listed under 11.n and not here.'))
+    out.push(`The ${HELD_BY_LISTS} the night's lists held in this session, numbered 4.n in the block below: each is a row of this morning's pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ` + (o.uncheckedHeld ? HELD_UNCHECKED : HELD_CHECKED))
     data.push(...merges.map((m, k) => `4.${k + 1} ${m.label} (${m.why}). The call held: ${m.call}`))
   }
   if (o.needsUnread !== undefined)
@@ -361,8 +361,9 @@ export const morningPrompt = (o: {
     data.push(...sameRows(parked).map((g, k) => `8.${k + 1} ${g.count > 1 ? `${g.count} rows in the same words: ` : ''}${g.text}`))
   }
   if (banned.length) {
-    out.push('What this session tried overnight that sleep mode refused because Dan bans it while he sleeps, numbered 9.n in the block below: each is a row of this morning\'s pickers (below), done now where Dan ticks it, or where it needs nothing of him and you recommend it. ' + (o.uncheckedHeld ? HELD_UNCHECKED : 'Sleep mode checked first whether each is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.'))
-    data.push(...banned.map((b, k) => `9.${k + 1} ${b.label}. The call refused: ${b.call}`))
+    out.push(refusedIntro(heldDatabases, banned.length, o.uncheckedHeld === true))
+    if (heldDatabases.length) out.push(databaseAsked(heldDatabases))
+    data.push(...banned.map((b, k) => `9.${k + 1} ${b.label}${b.why ? ` (${b.why})` : ''}. ${b.database ? `Held because ${heldBecause(b.database)}. ` : ''}The call refused: ${b.call}`))
   }
   // Rows a fact settled are said with the fact, never asked (#4561).
   if (settled.length) {
@@ -394,7 +395,7 @@ export const morningPrompt = (o: {
   data.push(...left.map((r, k) => `13.${k + 1} ${r}`))
   if (rowsAsked)
     out.push(
-      `This morning's pickers: every row above that needs Dan is asked in AskUserQuestion pickers of one question each, rows of a kind together as tick boxes, one picker after another, and every other row is settled on your recommendation.${o.summaryLater ? '' : ' First tell him the night in a short summary in the chat.'} Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave. A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records). Where a row is left to ask, it hands back the exact input of the first picker: send that and nothing else, and each answer of his hands you the next. Ask them all before you start on what he ticked. Only his choice in a dialog acts on a row asked, and one he leaves unticked is left. Nothing else about the night is written for him to read.`,
+      `This morning's pickers: every row above that needs Dan is asked in AskUserQuestion pickers of one question each, rows of a kind together as tick boxes, one picker after another, and every other row is settled on your recommendation${heldDatabases.length ? `, which never settles ${listOf(heldDatabases)} (${heldDatabases.length === 1 ? 'a held database change' : 'held database changes'}, always asked)` : ''}.${o.summaryLater ? '' : ' First tell him the night in a short summary in the chat.'} Then call ${MORNING_TOOL} (load it with ToolSearch first: query "select:${MORNING_TOOL}") with "rows": for each numbered row that is not asked alone, "n" (its number), "kind" ("merge" for a pull request to merge, "do" for a held or refused action to run now, "look" for a row of the night's report), "says" (what it is in one plain line he can read cold, with no code and no command text) and "recommend" (true where you recommend doing it). Where the row needs Dan it also carries "needs", the one reason that is true of it from the tool's list, and a row with no "needs" is settled and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: the tool answers with what to do now and what to leave.${heldDatabases.length ? ` ${listOf(heldDatabases)} ${heldDatabases.length === 1 ? 'is' : 'are'} the exception: a held database change is never settled that way, and the tool refuses ${heldDatabases.length === 1 ? 'it' : 'one'} given with no "needs" or with any but "cannot-be-undone".` : ''} A merge also carries "pr", "control" (the control it changes, in a few words) and "workCount" (true where it also needs the work MacBook count), and a 3.n row carries "yes" and "no" (the noted choice a tick records, and the one no tick records). Where a row is left to ask, it hands back the exact input of the first picker: send that and nothing else, and each answer of his hands you the next. Ask them all before you start on what he ticked. Only his choice in a dialog acts on a row asked, and one he leaves unticked is left. Nothing else about the night is written for him to read.`,
     )
   if (guardOwed > 0)
     out.push(
@@ -404,12 +405,12 @@ export const morningPrompt = (o: {
     `Everything from the night that Dan has to answer, decide or approve${butLeft}${left.length ? ',' : ''} is put to him as a picker, never left only in the report. A picker that comes back unanswered (dismissed, closed by itself or refused) is not dropped: keep that item and put it to him again the next time he writes in this session.`
   const asked = [
     questions.length || o.unread !== undefined ? 'the questions, 3.n' : '',
-    merges.length ? 'the merges and deploys, 4.n' : '',
+    merges.length ? `the ${HELD_BY_LISTS}, 4.n` : '',
     look.length ? 'what needs a look, 7.n' : '',
     parked.length ? 'what was parked or failed, 8.n' : '',
-    banned.length ? 'the actions refused as banned, 9.n' : '',
+    !banned.length ? '' : allHeldDatabases ? 'the database changes held for what they may delete, 9.n' : heldDatabases.length ? 'the actions refused as banned and the database changes held for what they may delete, 9.n' : 'the actions refused as banned, 9.n',
   ].filter(Boolean)
-  const ASKS = `given to the morning's tool and the AskUserQuestion pickers named above${asked.length ? ` (${asked.join('; ')})` : ''}, and acted on only by his answer there or, for one that needs nothing of him, on your own recommendation`
+  const ASKS = `given to the morning's tool and the AskUserQuestion pickers named above${asked.length ? ` (${asked.join('; ')})` : ''}, and acted on only by his answer there or, for one that needs nothing of him, on your own recommendation${heldDatabases.length ? ', which is never true of a database change held for deleting data or because it could not be told to delete nothing' : ''}`
   const filed = o.offers === false ? [] : (o.filed ?? [])
   const notFiled = o.offers === false ? [] : (o.notFiled ?? [])
   const FILED_SAID = 'told to Dan as already filed (the proposed issues already filed, 5.n), never offered or filed again'
@@ -422,10 +423,14 @@ export const morningPrompt = (o: {
         overnightData({
           holds: [
             questions.length ? 'the questions for Dan noted overnight that this session asks (3.n)' : '',
-            merges.length ? 'the merges and deploys held in it (4.n)' : '',
+            merges.length ? `the ${HELD_BY_LISTS} held in it (4.n)` : '',
             look.length ? "what the night's report says needs a look (7.n)" : '',
             parked.length ? 'what it parked or failed (8.n)' : '',
-            banned.length ? 'the actions sleep mode refused in this session as banned while Dan slept (9.n)' : '',
+            !banned.length
+              ? ''
+              : allHeldDatabases
+                ? 'the database changes sleep mode held in this session because they delete data or could not be told to delete nothing (9.n)'
+                : `the actions sleep mode refused in this session as banned while Dan slept${heldDatabases.length ? ', and the database changes it held because they delete data or could not be told to delete nothing' : ''} (9.n)`,
             skipped.length ? 'the questions Dan skipped at bedtime (10.n)' : '',
             settled.length ? 'the rows a fact settled (11.n)' : '',
             waits ? "the folders where the bigger is better guard's questions wait (12.n)" : '',
@@ -499,7 +504,27 @@ export const morningPrompt = (o: {
 const READ_REPORT = (path: string) => `read the whole night's report at ${path} with the Read tool`
 
 const PROPOSED_OPENING = 'Proposed issues:'
+const HELD_BY_LISTS = 'merges, deploys, workflow starts, reruns and database changes'
 const HELD_UNCHECKED = 'Nothing has checked whether each is still needed, so check that yourself before doing one.'
+const HELD_CHECKED =
+  'Sleep mode checked first whether each is still needed where a fact could say so (the pull request or issue it names has closed or merged), and one a fact settled is listed under 11.n and not here. No fact says whether a deploy, a database change, a workflow start or a rerun is still needed, so it checked none of those, and one sent again later in a chain, in the background or from another folder is listed though it ran: before doing one, read its target (the last deploy, whether the database already holds the change, the recent runs of its repository with gh run list) and leave the row undone where it already ran.'
+const HELD_DATABASE = 'held as a database change that deletes data or could not be told to delete nothing'
+const refusedIntro = (heldDatabases: readonly string[], rows: number, unchecked: boolean): string => {
+  const rowOf = "numbered 9.n in the block below: each is a row of this morning's pickers (below)"
+  if (heldDatabases.length === rows) return `What this session tried overnight that sleep mode ${HELD_DATABASE}, ${rowOf}.`
+  const some = heldDatabases.length > 0
+  const each = some ? 'each of those' : 'each'
+  const checked = unchecked
+    ? HELD_UNCHECKED.replace('each', each)
+    : `Sleep mode checked first whether ${each} is still needed (a branch may be gone, a pull request closed), and one a fact settled is listed under 11.n and not here; check again yourself before doing one.`
+  return `What this session tried overnight that sleep mode refused because Dan bans it while he sleeps${some ? `, or ${HELD_DATABASE}` : ''}, ${rowOf}${some ? '. One that is not a database change named next is' : ','} done now where Dan ticks it, or where it needs nothing of him and you recommend it. ${checked}`
+}
+const databaseAsked = (rows: readonly string[]): string => {
+  const one = rows.length === 1
+  const named = listOf(rows)
+  const [it, each] = one ? ['it', 'it'] : ['one', 'each']
+  return `${named} ${one ? 'is a database change' : 'are database changes'} sleep mode held because ${one ? 'it' : 'each'} deletes data, or could not be told to delete nothing, as its line in the block says: ${each} is asked of Dan every time, whatever you recommend, and run only where he ticks it, never on your recommendation and never by another route. Nothing checked whether ${it} is still needed, or whether ${it} has run since: a held call sent again later as one step of a longer command, in the background or from another folder stays in this list though it ran. No fact settles ${it}, so before running ${it} read whether the database already holds its change and say what you found in its "says", and never run a file of statements a second time. Give ${each} "needs" as "cannot-be-undone", and say in its "says", in plain words, that it deletes data or that nothing could tell whether it does: the tool refuses ${it} given any other way.`
+}
 const JUDGE_OPENING = "Dan does not read the night's report, so this session judges it for him"
 
 export const asksOwn = (prompt: string): boolean =>

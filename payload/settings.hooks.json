@@ -516,7 +516,7 @@
             "command": "__CLAUDE_HOME__/hooks/announce-label-ask.sh",
             "timeout": 45,
             "onFailure": "block",
-            "statusMessage": "Checking Dan approved the announcement wording"
+            "statusMessage": "Checking the announcement can merge"
           }
         ]
       },
@@ -547,6 +547,11 @@
       {
         "matcher": "Bash",
         "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/free-space-tool-nudge.sh",
+            "timeout": 10
+          },
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/durable-lesson-check.sh",
@@ -597,6 +602,11 @@
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/verification-tally-notice.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/count-script-notice.sh",
+            "timeout": 10
           }
         ]
       },
@@ -635,6 +645,11 @@
           },
           {
             "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/count-script-notice.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "command": "__CLAUDE_HOME__/hooks/lesson-fanout-notice.sh",
             "timeout": 10
           }
@@ -657,6 +672,16 @@
           {
             "type": "command",
             "command": "__CLAUDE_HOME__/hooks/payload-write-gate.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__CLAUDE_HOME__/hooks/free-space-tool-nudge.sh",
             "timeout": 10
           }
         ]

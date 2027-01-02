@@ -3557,6 +3557,130 @@ test('an agent that moves again is no longer quiet, and is said again only after
   expect(noticesOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never))).toContain('the last one it started, Read, finished')
 })
 
+type Claiming = Record<string, { step: string; at: number }>
+const quietBeside = async ($: Parameters<typeof start>[0] & Parameters<typeof sendHanging>[0], on: On, claiming: () => unknown) => {
+  const clock = mock.clock(on, { now: 0 })
+  const w = world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  on('state.get', async (_$, e, next) => {
+    const x = e as { plugin?: string; key?: string }
+    return (x.plugin === 'bigger-is-better' && x.key === 'claiming' ? claiming() : next(e)) as never
+  })
+  await start($)
+  await turnStarts($)
+  await sendHanging($, w)
+  return {
+    clock,
+    noticed: async () => noticesOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never)),
+    onTheBar: async () => JSON.parse(String(((await $.tool.call({ tool: '__agents' } as never)) as { result?: string }).result)) as unknown[],
+  }
+}
+const kept = (value: Claiming | undefined) => ({ value: { value, version: 1 } })
+const WAITING = 'waiting on the bigger is better guard'
+const MAY_BE_HUNG = 'may be hung'
+
+test('#6165: a quiet agent whose claim with the guard keeps moving is said to be waiting on the guard, once, with the step and how long since it moved, and is not put on the bar as quiet', withDeps, async ($, on) => {
+  let now = () => 0
+  const q = await quietBeside($, on, () => kept({ a1: { step: 'keeping the pass', at: now() - 5_000 } }))
+  now = q.clock.now
+  await q.clock.advance(21 * MIN)
+  const said = await q.noticed()
+  expect(said).toContain('Background agent "fix CI" (a1) has been quiet for 20 minutes')
+  expect(said).toContain(`It is ${WAITING} (keeping the pass), which last moved 5 seconds ago`)
+  expect(said).not.toContain(MAY_BE_HUNG)
+  expect(await q.onTheBar()).toEqual([])
+  await q.clock.advance(10 * MIN)
+  expect(await q.noticed()).toBe('')
+})
+
+test('#6165: once the claim it waits on stops moving, a quiet agent is said to be maybe hung, and is on the bar', withDeps, async ($, on) => {
+  let movedAt = () => 0
+  const q = await quietBeside($, on, () => kept({ a1: { step: 'keeping the pass', at: movedAt() } }))
+  movedAt = q.clock.now
+  await q.clock.advance(21 * MIN)
+  expect(await q.noticed()).toContain(WAITING)
+  const stoppedAt = q.clock.now()
+  movedAt = () => stoppedAt
+  await q.clock.advance(MIN)
+  expect(await q.noticed()).toBe('')
+  await q.clock.advance(2 * MIN)
+  const said = await q.noticed()
+  expect(said).toContain(MAY_BE_HUNG)
+  expect(said).not.toContain(WAITING)
+  expect(await q.onTheBar()).toHaveLength(1)
+  await q.clock.advance(10 * MIN)
+  expect(await q.noticed()).toBe('')
+})
+
+test('#6165: a claim last moved before the worker all mods share was started again is never taken as moving, and one that has moved since is', withDeps, async ($, on) => {
+  let movedAt = 0
+  const q = await quietBeside($, on, () => kept({ a1: { step: 'keeping the pass', at: movedAt } }))
+  await q.clock.advance(19 * MIN + 30_000)
+  movedAt = q.clock.now() - 1_000
+  await start($)
+  await q.clock.advance(MIN)
+  const said = await q.noticed()
+  expect(said).toContain(MAY_BE_HUNG)
+  expect(said).not.toContain(WAITING)
+  expect(await q.onTheBar()).toHaveLength(1)
+  movedAt = q.clock.now()
+  expect(await q.onTheBar()).toEqual([])
+})
+
+test('#6165: an agent waiting on the guard wakes no idle conversation, and one whose claim has stopped does', withDeps, async ($, on) => {
+  let movedAt = () => 0
+  const clock = mock.clock(on, { now: 0 })
+  const w = world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  on('state.get', async (_$, e, next) => {
+    const x = e as { plugin?: string; key?: string }
+    return (x.plugin === 'bigger-is-better' && x.key === 'claiming' ? kept({ a1: { step: 'keeping the pass', at: movedAt() } }) : next(e)) as never
+  })
+  movedAt = clock.now
+  await start($)
+  await turnStarts($)
+  await turnEnds($)
+  await sendHanging($, w)
+  await clock.advance(25 * MIN)
+  expect(w.submitted).toEqual([])
+  movedAt = () => 25 * MIN
+  await clock.advance(5 * MIN)
+  expect(w.submitted.filter(s => s.text.includes(MAY_BE_HUNG))).toHaveLength(1)
+})
+
+for (const [name, claiming] of [
+  ['whose claim ended, leaving no record', () => kept({})],
+  ['beside the claim of another agent', () => kept({ a2: { step: 'keeping the pass', at: 20 * MIN } })],
+  ['whose claim stopped moving as its worker died', () => kept({ a1: { step: 'keeping the pass', at: 10 * MIN } })],
+  ['in a session with no guard loaded', () => kept(undefined)],
+  ['whose claim record cannot be read', () => ({ deny: 'state store unavailable' })],
+  ['whose claim record names no step', () => ({ value: { value: { a1: { at: 20 * MIN } }, version: 1 } })],
+  ['whose claim record holds something else', () => ({ value: { value: { a1: { at: 'soon' } }, version: 1 } })],
+] as const)
+  test(`#6165: a quiet agent ${name} is said to be maybe hung, as before`, withDeps, async ($, on) => {
+    const q = await quietBeside($, on, claiming)
+    await q.clock.advance(21 * MIN)
+    const said = await q.noticed()
+    expect(said).toContain(MAY_BE_HUNG)
+    expect(said).not.toContain(WAITING)
+    expect(await q.onTheBar()).toHaveLength(1)
+  })
+
+test('#6165: an agent whose claim the watcher never saw start, since the guard answers it before the watcher is asked, is still said to be waiting on the guard', withDeps, async ($, on) => {
+  const clock = mock.clock(on, { now: 0 })
+  world(on, { tail: '', size: 0 }, { agents: [AGENT] })
+  on('state.get', async (_$, e, next) => {
+    const x = e as { plugin?: string; key?: string }
+    return (x.plugin === 'bigger-is-better' && x.key === 'claiming' ? kept({ a1: { step: 'keeping the pass', at: clock.now() } }) : next(e)) as never
+  })
+  await start($)
+  await turnStarts($)
+  await $.tool.call(asAgent({ tool: 'Bash', command: 'git status' }))
+  await clock.advance(21 * MIN)
+  const said = noticesOf(await $.tool.call({ tool: 'Bash', command: 'ls' } as never))
+  expect(said).toContain('the last one it started, Bash (git status), finished 20 minutes ago')
+  expect(said).toContain(`It is ${WAITING} (keeping the pass), which last moved 0 seconds ago`)
+  expect(said).not.toContain(MAY_BE_HUNG)
+})
+
 test('an agent that is not running (finished, or waiting on a person) is never said to be quiet (#759)', withDeps, async ($, on) => {
   const clock = mock.clock(on, { now: 0 })
   world(on, { tail: '', size: 0 }, { agents: [{ ...AGENT, status: 'completed' }, { ...AGENT, id: 'a2', status: 'waiting' }] })

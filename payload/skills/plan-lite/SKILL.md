@@ -23,6 +23,8 @@ Grill for the things a wrong answer would waste the whole draft on: the real pro
 
 End the grilling with the feature's `Must always be true` list, written and approved by Dan as `~/.claude/skills/milestone/MUST-ALWAYS-BE-TRUE.md` says. That file is the list's one home, so read it and follow it; when the feature interview already produced a list, start from that one.
 
+Settle too whether agents should be told about the feature, as `~/.claude/skills/milestone/ANNOUNCING.md` says, unless the feature interview already did.
+
 Then, before drafting, offer the two versions as the `bigger-is-better` skill says, and draft for the version Dan picked; when the feature interview already showed them, draft for that pick without asking again.
 
 ### 2. Draft (grounded)

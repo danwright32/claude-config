@@ -96,6 +96,39 @@ test("a mod's /remote-control is held where the session's record cannot be read 
   expect(ran).toEqual([])
 })
 
+const noted = (on: On, value: object | null) =>
+  on('state.get', async ($, e, next) => {
+    if (`${e.plugin} ${e.key}` !== 'auto-session-name record') return next(e)
+    return (value ? { value: { value, version: 1 } } : { deny: 'the state is locked' }) as never
+  })
+
+for (const [what, value, reaches] of [
+  ['was disconnected by hand', { sessionId: 's1', offByHandAt: 5 }, false],
+  ['was not disconnected by hand', { sessionId: 's1', offByHandAt: null }, true],
+  ['has a note another session left', { sessionId: 's2', offByHandAt: 5 }, true],
+] as const) {
+  test(`a mod's /remote-control that waited behind a turn ${reaches ? 'reaches' : 'never reaches'} a session that ${what} (#6138)`, withAsker, async ($, on) => {
+    const { ran, said } = world(on, record({}))
+    noted(on, value)
+    expect((await fromMod($, said)).text).toBe(reaches ? undefined : '')
+    expect(ran).toEqual(reaches ? ['A name'] : [])
+  })
+}
+
+test("a mod's /remote-control is held where whether the session was disconnected by hand cannot be read (#6138)", withAsker, async ($, on) => {
+  const { ran, said } = world(on, record({}))
+  noted(on, null)
+  expect((await fromMod($, said)).text).toBe('')
+  expect(ran).toEqual([])
+})
+
+test("Dan's own /remote-control runs in a session that was disconnected by hand (#6138)", async ($, on) => {
+  const { ran } = world(on, record({}))
+  noted(on, { sessionId: 's1', offByHandAt: 5 })
+  await ($ as unknown as S).command.run({ command: 'remote-control', args: '', origin: { kind: 'composer' }, presentation: {} })
+  expect(ran).toEqual([''])
+})
+
 test("Dan's own /remote-control always runs (#5821)", async ($, on) => {
   const { ran } = world(on, record({ bridgeSessionId: 'e1' }))
   await ($ as unknown as S).command.run({ command: 'remote-control', args: '', origin: { kind: 'composer' }, presentation: {} })

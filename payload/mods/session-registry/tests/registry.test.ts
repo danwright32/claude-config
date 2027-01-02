@@ -65,9 +65,17 @@ type WorldOpts = {
   // A read of a file that is there and fails, by path, for as long as the path is named here.
   readFails?: Record<string, string>
   ps?: Record<number, string> | { deny: string } | { exitCode: number; stdout: string } | { hangs: (limitMs: number) => Promise<void> }
+  isUnrecorded?: boolean
+  writeFails?: () => boolean
 }
+const PROCESSES = `${'/Users'}/x/.claude/sessions`
+const OWN_PROCESS = `${PROCESSES}/40.json`
+const OWN_BEGAN = 'Thu Jan  1 01:39:00 1970'
 const world = (on: On, opts: WorldOpts = {}) => {
   const files: Record<string, string> = { ...(opts.files ?? {}) }
+  const isRecordedByTest = Object.keys(files).some(p => p.startsWith(`${PROCESSES}/`) && files[p]?.includes('"s1"'))
+  if (!opts.isUnrecorded && !isRecordedByTest) files[OWN_PROCESS] = 'as Claude Code keeps it'
+  const ownProcess = () => JSON.stringify({ sessionId: (opts.id ?? (() => 's1'))(), procStart: OWN_BEGAN, kind: 'interactive' })
   const stamps: Record<string, number> = {}
   let tick = 0
   const stampOf = (p: string) => opts.mtimes?.[p] ?? stamps[p] ?? 100 * MIN
@@ -87,6 +95,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
   }
   on('fs.write', ($, e) => {
     writes.push(e.path)
+    if (opts.writeFails?.()) return { deny: 'the disk is full' } as never
     put(e.path, e.text)
     return { value: undefined }
   })
@@ -108,6 +117,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
     if (!(e.path in files)) throw new Error(`no file ${e.path}`)
     const failed = opts.readFails?.[e.path]
     if (failed !== undefined) throw new Error(failed)
+    if (e.path === OWN_PROCESS) return { value: ownProcess() }
     return { value: files[e.path] as string }
   })
   // Every path asked about, in the order asked (#3673).
@@ -229,7 +239,7 @@ const world = (on: On, opts: WorldOpts = {}) => {
       }
       if ('deny' in ps) return { deny: ps.deny } as never
       if ('exitCode' in ps) return { value: { ...ps, stderr: 'ps: it failed', isStdoutTruncated: false, isStderrTruncated: false } } as never
-      const started: Record<number, string> = { 1: 'Wed Dec 31 00:00:00 1969', ...ps }
+      const started: Record<number, string> = { 1: 'Wed Dec 31 00:00:00 1969', 40: OWN_BEGAN, ...ps }
       const wanted = String(e.argv[e.argv.length - 1]).split(',').map(Number)
       return ok(wanted.filter(pid => pid in started).map(pid => `${String(pid).padStart(5)} ${started[pid]}    \n`).join(''))
     }
@@ -255,19 +265,22 @@ const world = (on: On, opts: WorldOpts = {}) => {
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }) as never)
   on('tool.call', () => ({ result: 'ran', text: 'ran' }) as never)
+  const transcript: string[] = []
   on('ui.log', ($, e) => {
     logs.push(e.text)
+    if (e.to !== 'debug') transcript.push(e.text)
     return { value: undefined }
   })
-  const own = (id = 's1') => JSON.parse(files[`${DIR}/${id}.json`] ?? 'null')
+  const own =(id = 's1') => JSON.parse(files[`${DIR}/${id}.json`] ?? 'null')
   // A file written by someone other than the registry (its owner in another session, or the test).
   const touch = put
   const failList = (p: string, ...whys: string[]) => void (listFailures[p] = [...(listFailures[p] ?? []), ...whys])
-  return { files, writes, reads, finds, asksOfPs, lists, exists, logs, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release(), failList, holdList, hangList: (p: string) => void (listHangs = p), unhangList: () => unhangList(), listHangReached }
+  return { files, writes, reads, finds, asksOfPs, lists, exists, logs, transcript, removed, bounds, clock, own, touch, hang: (p: string) => void (hangs = p), vanish: (p: string) => void (vanishing = p), unhang: () => unhang(), hangReached, hold, gateReached, release: () => gate.release(), failList, holdList, hangList: (p: string) => void (listHangs = p), unhangList: () => unhangList(), listHangReached }
 }
 
 const start = ($: { session: { start: (e: never) => Promise<unknown> } }) =>
   $.session.start({ cwd: '/repo/app', surface: 'terminal', isInteractive: true } as never)
+const startHeadless = ($: Parameters<typeof start>[0]) => $.session.start({ cwd: '/repo/app', surface: null, isInteractive: false } as never)
 const call = async ($: { tool: { call: (e: never) => Promise<unknown> } }, command: string) => {
   const r = (await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string; text?: string }
   return r.deny ?? r.text ?? ''
@@ -427,7 +440,9 @@ test('the list sorts sessions into open and closed, and names what it cannot rea
       [`${DIR}/quiet.json`]: rec('quiet', 94 * MIN, null),
       [`${DIR}/ended.json`]: rec('ended', 99 * MIN, 99 * MIN),
       [`${DIR}/broken.json`]: '{ half a rec',
+      [`${PROCESSES}/41.json`]: processOf('fresh'),
     },
+    ps: running,
   })
   await start($)
   const l = JSON.parse(await call($, 'list')) as { open: { sessionId: string }[]; closed: { sessionId: string }[]; unreadable: string[]; selfId: string }
@@ -1012,12 +1027,6 @@ test('a closed record still naming background jobs stays for the job watcher unt
   expect(ids((await listed($)).closed)).toEqual(['j1'])
 })
 
-// Every reader of the list, read 2026-10-07: the collision guard and scope modes read only the open
-// sessions and the records that cannot be read; the goal tracker reads this session's own record,
-// open or closed; the job watcher reads the closed records for the jobs they name. The sleep queue
-// reads the folder itself, and judges a session whose record is absent gone, as it judges one that
-// has ended (test-sleep-queue.sh: "a claim by a session the registry never saw is free"), so a record
-// moved out changes none of its answers. The handoff and account room mods read no session record.
 test('archiving changes nothing a reader reads: the open sessions, the unreadable, this session, and the closed records with jobs (#911)', withConsumer, async ($, on) => {
   const w = world(on, {
     files: {
@@ -1027,8 +1036,10 @@ test('archiving changes nothing a reader reads: the open sessions, the unreadabl
       [`${DIR}/k1.json`]: recOf('k1', { lastSeen: NOW - 3 * HOUR }),
       [`${DIR}/j1.json`]: recOf('j1', { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR, extra: { jobs: [job] } }),
       [`${DIR}/b1.json`]: '{ half a rec',
+      [`${PROCESSES}/41.json`]: processOf('o1'),
     },
     mtimes: { [`${DIR}/b1.json`]: NOW - MIN },
+    ps: running,
   })
   const withJobs = (l: Listed) => ids(l.closed.filter(r => Array.isArray(r.extra.jobs) && r.extra.jobs.length > 0))
   const before = await listed($)
@@ -1361,14 +1372,14 @@ test("writes made while a mod whose start failed cannot read the session's id ar
   expect(w.own()).toMatchObject({ edits: ['/repo/a.ts', '/repo/b.ts', '/repo/c.ts'], extra: { jobs: ['job-1'] } })
 })
 
-test('a record a crashed process left quiet is never taken up by a call either: a list names the session with no record, and a write makes a new one (#4476, #1703)', withConsumer, async ($, on) => {
+test('a record a crashed process left quiet is never taken up by a call either: a list names the session and leaves that record as it is, and a write makes a new one (#4476, #1703)', withConsumer, async ($, on) => {
   let id = noId
   const w = world(on, { files: { [`${DIR}/s1.json`]: QUIET_RECORD }, id: () => id() })
   await tried($)
   id = () => 's1'
   const l = await listed($)
   expect(l.selfId).toBe('s1')
-  expect(l.open).toEqual([])
+  expect(ids(l.open)).toEqual(['s1'])
   expect(w.own().edits).toEqual(['/repo/old.ts'])
   await call($, 'edit /repo/b.ts')
   expect(w.own()).toMatchObject({ sessionId: 's1', cwd: '/repo/app', repoRoot: '/repo', startedAt: 100 * MIN, closedAt: null, edits: ['/repo/b.ts'] })
@@ -1574,9 +1585,8 @@ test('a second listing that never answers is ended 8 seconds after the first was
   expect(await pending).toBe(SECOND_TIMED_OUT)
 })
 
-const PROCESSES = `${'/Users'}/x/.claude/sessions`
 const BEGAN = 'Thu Jan  1 00:10:00 1970'
-const BEGAN_AGAIN = 'Thu Jan  1 01:39:00 1970'
+const BEGAN_AGAIN = OWN_BEGAN
 const processOf = (sessionId: string, over: Record<string, unknown> = {}) => JSON.stringify({ sessionId, procStart: 'Thu Jan 1 00:10:00 1970', kind: 'interactive', ...over })
 const looksOf = (w: { lists: string[] }) => w.lists.filter(p => p === PROCESSES).length
 const quietRecords = {
@@ -1781,7 +1791,7 @@ test('a list cut off while it asks which quiet sessions still run says that is w
   w.unhangList()
 })
 
-test('no look at the running processes is made while every open record was stamped within five minutes (#5990)', withConsumer, async ($, on) => {
+test('neither the cleanup at a start nor a list looks at the running processes while every open record was stamped within five minutes (#5990)', withConsumer, async ($, on) => {
   const files: Record<string, string> = { ...quietProcesses }
   for (let i = 0; i < 40; i++) files[`${DIR}/o${i}.json`] = recOf(`o${i}`, { lastSeen: NOW - 4 * MIN })
   for (let i = 0; i < 40; i++) files[`${DIR}/c${i}.json`] = recOf(`c${i}`, { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR })
@@ -1801,10 +1811,10 @@ test('one ps answers for every quiet session at once, a list within the minute a
     ps[100 + i] = BEGAN
   }
   const w = world(on, { files, ps })
-  await start($)
+  await startHeadless($)
   for (let i = 0; i < 5; i++) expect((await listed($)).open.length).toBe(41)
   expect(looksOf(w)).toBe(1)
-  expect(w.asksOfPs).toEqual([['/usr/bin/env', 'LC_ALL=C', 'TZ=UTC0', '/bin/ps', '-o', 'pid=,lstart=', '-p', ['1', ...Object.keys(ps)].join(',')]])
+  expect(w.asksOfPs).toEqual([['/usr/bin/env', 'LC_ALL=C', 'TZ=UTC0', '/bin/ps', '-o', 'pid=,lstart=', '-p', ['1', ...Object.keys(ps), '40'].join(',')]])
   await w.clock.advance(3 * MIN)
   expect(looksOf(w)).toBe(1)
   await listed($)
@@ -1863,7 +1873,238 @@ test("a call to a mod whose start failed just after the Mac wakes goes on with t
 })
 
 test("this session's own quiet record is not written over while what is running cannot be read (#5990)", withConsumer, async ($, on) => {
-  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: '{ half' }, ps: running })
+  const w = world(on, { files: { ...OWN_QUIET, [`${PROCESSES}/41.json`]: '{ half' }, ps: running, isUnrecorded: true })
   await start($)
   expect(w.own()).toMatchObject({ startedAt: 80 * MIN, edits: ['/repo/old.ts'] })
+  const told = w.logs.filter(t => t.startsWith(TOLD))
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('41.json names no session')
+})
+
+for (const [what, files, why] of [
+  ['there and empty', {}, 'name no running process for session s1, which is the one asking'],
+  ['holding only names the registry does not know', { [`${PROCESSES}/s1.json`]: processOf('s1'), [`${PROCESSES}/41.0a1b.key`]: '0a1b' }, 'name no running process for session s1, which is the one asking'],
+  ["holding another session's record and not this one's", { [`${PROCESSES}/41.json`]: processOf('older') }, 'name no running process for session s1, which is the one asking'],
+] as const) {
+  test(`with the folder of Claude Code's process records ${what}, no quiet session is archived or called closed, and the debug log says why once (#6115)`, withConsumer, async ($, on) => {
+    const w = world(on, { files: { ...quietRecords, [`${DIR}/shut.json`]: recOf('shut', { closedAt: NOW - 2 * HOUR, lastSeen: NOW - 2 * HOUR }), ...files }, ps: running, isUnrecorded: true })
+    await start($)
+    expect(['brief', 'long', 'week', 'shut'].map(id => whereIs(w, id))).toEqual(['sessions', 'sessions', 'sessions', 'archive'])
+    expect(ids((await listed($)).open)).toEqual(['brief', 'long', 's1', 'week'])
+    const told = w.logs.filter(t => t.startsWith(TOLD))
+    expect(told.length).toBe(1)
+    expect(told[0]).toContain(why)
+  })
+}
+
+test('a session stamped just now that no process record names leaves the quiet ones in doubt, at a start and in a list (#6115)', withConsumer, async ($, on) => {
+  const w = world(on, { files: { ...quietRecords, [`${DIR}/newer.json`]: recOf('newer', { lastSeen: NOW - MIN }) } })
+  await start($)
+  expect(whereIs(w, 'long')).toBe('sessions')
+  expect(ids((await listed($)).open)).toEqual(['brief', 'long', 'newer', 's1', 'week'])
+  expect(w.logs.filter(t => t.startsWith(TOLD) && t.includes('for session newer, which the session registry saw within the last 5 minutes')).length).toBe(1)
+})
+
+test("this session's own quiet record is not written over while no process record names it (#6115)", withConsumer, async ($, on) => {
+  const w = world(on, { files: OWN_QUIET, isUnrecorded: true })
+  await start($)
+  expect(w.own()).toMatchObject({ startedAt: 80 * MIN, edits: ['/repo/old.ts'] })
+})
+
+test('a session begun since the last look is looked for again, never read as unrecorded from what was remembered (#6115)', withConsumer, async ($, on) => {
+  const w = world(on, { files: quietRecords, ps: running })
+  await start($)
+  expect(ids((await listed($)).closed)).toEqual(['brief'])
+  expect(looksOf(w)).toBe(1)
+  w.touch(`${DIR}/newer.json`, recOf('newer', { lastSeen: NOW }))
+  w.touch(`${PROCESSES}/41.json`, processOf('newer'))
+  const l = await listed($)
+  expect(ids(l.open)).toEqual(['newer', 's1'])
+  expect(ids(l.closed)).toEqual(['brief'])
+  expect(looksOf(w)).toBe(2)
+})
+
+const UNRECORDED = "Claude Code's own records of running sessions do not show this one"
+for (const [what, files, why] of [
+  ['the folder of them is empty', {}, `${PROCESSES} holds no file named for a process number`],
+  ['they name only other sessions', { [`${PROCESSES}/41.json`]: processOf('older') }, `none of the 1 in ${PROCESSES} names it with its process running`],
+  ['they hold the session under another key', { [`${PROCESSES}/41.json`]: '{"session":"s1"}' }, `${PROCESSES}/41.json names no session`],
+] as const) {
+  test(`a session Claude Code's process records do not show says so in the transcript, once, two minutes after it starts, where ${what} (#6115)`, withConsumer, async ($, on) => {
+    const w = world(on, { files, ps: running, isUnrecorded: true })
+    await start($)
+    await w.clock.advance(MIN + 1)
+    expect(w.transcript).toEqual([])
+    await w.clock.advance(MIN + 1)
+    expect(w.transcript.length).toBe(1)
+    expect(w.transcript[0]).toContain(UNRECORDED)
+    expect(w.transcript[0]).toContain(why)
+    await start($)
+    await w.clock.advance(10 * MIN)
+    expect(w.transcript.length).toBe(1)
+  })
+}
+
+test("a session its process records do not show says so even where that it was said cannot be saved, and the failed save is logged as one (#6115)", withConsumer, async ($, on) => {
+  let isFull = false
+  const w = world(on, { isUnrecorded: true, writeFails: () => isFull })
+  await start($)
+  isFull = true
+  await w.clock.advance(2 * MIN + 1)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain(UNRECORDED)
+  expect(w.logs.filter(l => l.includes('could not be saved')).length).toBe(1)
+  expect(w.logs.filter(l => l.includes('could not be asked'))).toEqual([])
+})
+
+test("a mod loaded afresh in a session that has said Claude Code's records do not show it does not say it again (#6115)", withConsumer, async ($, on) => {
+  const said = recOf('s1', { lastSeen: NOW - MIN, extra: { 'session-registry': { saidUnrecorded: true } } })
+  const w = world(on, { files: { [`${DIR}/s1.json`]: said }, isUnrecorded: true })
+  await start($)
+  await w.clock.advance(5 * MIN)
+  expect(w.transcript).toEqual([])
+})
+
+test("a look that throws between two that find this session unrecorded is logged and does not keep the line back (#6115)", withConsumer, async ($, on) => {
+  let id = () => 's1'
+  const w = world(on, { isUnrecorded: true, id: () => id() })
+  await start($)
+  await w.clock.advance(MIN + 1)
+  id = noId
+  await w.clock.advance(MIN)
+  expect(w.logs.filter(l => l.includes('could not be asked')).length).toBe(1)
+  expect(w.transcript).toEqual([])
+  id = () => 's1'
+  await w.clock.advance(MIN)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain(UNRECORDED)
+})
+
+test("a look that throws every time is made five times and no more, and says nothing in the transcript (#6115)", withConsumer, async ($, on) => {
+  let id = () => 's1'
+  const w = world(on, { isUnrecorded: true, id: () => id() })
+  await start($)
+  id = noId
+  await w.clock.advance(10 * MIN)
+  expect(w.logs.filter(l => l.includes('could not be asked')).length).toBe(5)
+  expect(w.transcript).toEqual([])
+})
+
+test("a session whose process record is there says nothing, and one written a minute late says nothing either (#6115)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true, ps: running })
+  await start($)
+  await w.clock.advance(MIN + 1)
+  expect(looksOf(w)).toBe(1)
+  w.touch(`${PROCESSES}/41.json`, processOf('s1'))
+  await w.clock.advance(10 * MIN)
+  expect(looksOf(w)).toBe(2)
+  expect(w.transcript).toEqual([])
+})
+
+test("a session whose process record is there is looked for once and says nothing (#6115)", withConsumer, async ($, on) => {
+  const w = world(on)
+  await start($)
+  await w.clock.advance(10 * MIN)
+  expect(looksOf(w)).toBe(1)
+  expect(w.transcript).toEqual([])
+})
+
+test("a headless session never looks for its own process record, since nobody reads what it would say (#6115)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true })
+  await startHeadless($)
+  await w.clock.advance(10 * MIN)
+  expect(looksOf(w)).toBe(0)
+  expect(w.transcript).toEqual([])
+})
+
+test("a look for this session's own process record that could not be made says nothing in the transcript (#6115)", withConsumer, async ($, on) => {
+  const w = world(on, { files: { [`${PROCESSES}/41.json`]: processOf('older') }, ps: { exitCode: 1, stdout: '' }, isUnrecorded: true })
+  await start($)
+  await w.clock.advance(10 * MIN)
+  expect(looksOf(w)).toBe(5)
+  expect(w.transcript).toEqual([])
+})
+
+const FOLDER_GONE = `Claude Code's folder of records of running sessions, ${PROCESSES}, is not there`
+type LookFinds = 'gone' | 'not in it' | 'there' | 'no ps' | 'EIO: the disk did not answer' | 'EACCES' | 'ENOTDIR'
+const FAR_PAST_LAST_LOOK = 10 * MIN
+for (const [what, finds, said] of [
+  ['is gone at both of the first two looks', ['gone', 'gone'], { at: 2, line: FOLDER_GONE }],
+  ['is gone at one look and back at the next', ['gone', 'there'], null],
+  ['is gone at one look and the four after it fail', ['gone', 'EIO: the disk did not answer', 'no ps', 'EIO: the disk did not answer', 'no ps'], null],
+  ['is gone at two looks with a failed one between', ['gone', 'EIO: the disk did not answer', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is gone at two looks with one between that ps did not answer', ['gone', 'no ps', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is there without the session at one look and gone at the next two', ['not in it', 'gone', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is gone at one look and there without the session at the next two', ['gone', 'not in it', 'not in it'], { at: 3, line: UNRECORDED }],
+  ['is there without the session, then gone, then there with it', ['not in it', 'gone', 'there'], null],
+  ['may not be read at any look', ['EACCES', 'EACCES', 'EACCES', 'EACCES', 'EACCES'], null],
+  ['is a file at every look', ['ENOTDIR', 'ENOTDIR', 'ENOTDIR', 'ENOTDIR', 'ENOTDIR'], null],
+] as [string, LookFinds[], { at: number; line: string } | null][]) {
+  test(`what a session says at its start where Claude Code's folder of process records ${what} (#6157)`, withConsumer, async ($, on) => {
+    const opts: WorldOpts = { isUnrecorded: true, ps: running }
+    const w = world(on, opts)
+    await start($)
+    await w.clock.advance(1)
+    const linesAfterEachLook: number[] = []
+    for (const found of finds) {
+      delete w.files[`${PROCESSES}/41.json`]
+      opts.ps = found === 'no ps' ? { exitCode: 1, stdout: '' } : running
+      if (found === 'there') w.touch(`${PROCESSES}/41.json`, processOf('s1'))
+      else if (found === 'no ps') w.touch(`${PROCESSES}/41.json`, processOf('older'))
+      else if (found === 'gone') w.failList(PROCESSES, 'ENOENT')
+      else if (found !== 'not in it') w.failList(PROCESSES, found)
+      await w.clock.advance(MIN)
+      linesAfterEachLook.push(w.transcript.length)
+    }
+    await w.clock.advance(FAR_PAST_LAST_LOOK)
+    expect(linesAfterEachLook).toEqual(finds.map((_, i) => (said !== null && i + 1 >= said.at ? 1 : 0)))
+    expect(w.transcript.length).toBe(said === null ? 0 : 1)
+    if (said !== null) expect(w.transcript[0]).toContain(said.line)
+    expect(looksOf(w)).toBe(finds.length)
+  })
+}
+
+test("a session that said Claude Code's folder of process records is gone names what follows and what to do, and does not say it again when its start fires again (#6157)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true })
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
+  await start($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain('sleep mode hands out no new issues')
+  expect(w.transcript[0]).toContain('If the next new session says this too, ask it to file an issue on claude-config.')
+  expect(w.own()).toMatchObject({ extra: { 'session-registry': { saidUnrecorded: true } } })
+  await start($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(w.transcript.length).toBe(1)
+  expect(looksOf(w)).toBe(2)
+})
+
+test("a mod loaded afresh in a session that has said its line does not say Claude Code's folder of process records is gone (#6157)", withConsumer, async ($, on) => {
+  const said = recOf('s1', { lastSeen: NOW - MIN, extra: { 'session-registry': { saidUnrecorded: true } } })
+  const w = world(on, { files: { [`${DIR}/s1.json`]: said }, isUnrecorded: true })
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
+  await start($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(looksOf(w)).toBe(2)
+  expect(w.transcript).toEqual([])
+})
+
+test("a headless session says nothing where Claude Code's folder of process records is gone (#6157)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true })
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
+  await startHeadless($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(looksOf(w)).toBe(0)
+  expect(w.transcript).toEqual([])
+})
+
+test("a look that fails between two that find this session unrecorded does not keep the line back (#6115)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true })
+  await start($)
+  await w.clock.advance(MIN + 1)
+  w.failList(PROCESSES, 'EIO: the disk did not answer')
+  await w.clock.advance(MIN)
+  expect(w.transcript).toEqual([])
+  await w.clock.advance(MIN)
+  expect(w.transcript.length).toBe(1)
 })

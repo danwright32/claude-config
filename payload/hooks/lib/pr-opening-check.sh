@@ -9,19 +9,17 @@ num_or(){ case "$1" in ''|*[!0-9]*) printf '%s' "$2" ;; *) printf '%s' "$1" ;; e
 DEADLINE="$(num_or "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" 1800)"
 BEAT="$(num_or "${PR_OPENING_CHECK_BEAT_SECONDS:-}" 30)"
 POLL="$(num_or "${PR_OPENING_CHECK_POLL_SECONDS:-}" 2)"
-# The seconds of suites, as the runner records each one's time, that one second of a run gets
-# through here, taken below what was measured so a busy Mac still fits. A run takes on suites
-# costing SUITES_AT_ONCE times its deadline. Measure it again when the runner's budget changes.
+deadline_named=""; case "${PR_OPENING_CHECK_DEADLINE_SECONDS:-}" in ''|*[!0-9]*) ;; *) deadline_named=1 ;; esac
+ceiling_named=""; case "${PR_OPENING_CHECK_SUITE_SECONDS:-}" in ''|*[!0-9]*) ;; *) ceiling_named=1 ;; esac
 SUITES_AT_ONCE=3
+UNTIMED_SUITE_SECONDS=60
+COMPARE_SECONDS=1800
 SUITE_CEILING="$(num_or "${PR_OPENING_CHECK_SUITE_SECONDS:-}" $(( DEADLINE * SUITES_AT_ONCE )))"
 RECORD_KEEP_DAYS=14
 PASS_STANDS_SECONDS=86400
 # How long a run waits for a held lock. A lock is held for one read and one write of the record,
 # and for stopping what a killed run left.
 LOCK_SECONDS=150
-# A process group with no first process left is known only by its number, which the system hands
-# out again. So one is stopped only while the run that named it began no longer ago than a run
-# lasts, and ten minutes.
 LEADERLESS_SECONDS=$(( DEADLINE + 600 ))
 # The watcher beside each job: the seconds between its looks, and how many looks it gives what
 # the job left running to end when asked before it kills its group. About five seconds in all.
@@ -203,7 +201,8 @@ reap_left(){
   # Whether a group the record names is still this run's to signal, asked afresh before each
   # signal: a number that named this run's group at one look can name another's at the next.
   left_ours(){   # $1 = a group the loaded record names
-    local began age
+    local began age LEADERLESS_SECONDS="$LEADERLESS_SECONDS" lasts
+    lasts="$(whole_above_zero "$(field lasts)")" && LEADERLESS_SECONDS=$(( lasts + 600 ))
     began="$(awk -F'\t' -v g="$1" '$1 == "group" && $2 == g { print $3; exit }' <<< "$rbody")"
     age=$(( $(now) - $(num_or "$(field started)" 0) ))
     group_ours "$1" "$began" "$age"
@@ -817,6 +816,8 @@ if [ "$verb" = verdict ]; then
     running)
       if alive; then
         printf 'The opening check of %s is still running, %s so far.\n' "$short" "$(dur $(( $(now) - started )))"
+        in_line="$(field waiting)"
+        [ -z "$in_line" ] || printf 'It is in line for its turn and has started no suite yet: %s\n' "$in_line"
         exit 3
       fi
       # The run is gone. What it left is stopped and its record written again as stopped, under
@@ -854,11 +855,12 @@ fi
 # ---------------------------------------------------------------------------------------------
 # run
 # ---------------------------------------------------------------------------------------------
-t0="$(date +%s)"
+check_t0="$(date +%s)"
 ci_t0="$(clock)"
 started="$(now)"
-elapsed(){ dur $(( $(date +%s) - t0 )); }
+elapsed(){ dur $(( $(date +%s) - check_t0 )); }
 say(){ printf 'pr-opening-check: [%s] %s\n' "$(elapsed)" "$*"; }
+dl_t0="$ci_t0"; waited=0; deadline_why=""
 work=""; runner_pid=""; direct_pids=""; rec_mine=""; lock=""; lock_held=""
 live=""         # the record's lines for what is running now: the clones' folder, each group started
 # Whether a job this shell started is still running, by the shell's own table of its jobs. The
@@ -1009,13 +1011,14 @@ stop_started(){   # everything this run started and has not waited on
   stop_group "$runner_pid"; runner_pid=""
   for p in $direct_pids; do stop_group "$p"; direct_drop "$p"; done
 }
-write_record(){   # $1 = the state; the lines after it come on stdin
+compare_seconds(){ if [ "$DEADLINE" -lt "$COMPARE_SECONDS" ]; then printf '%s' "$DEADLINE"; else printf '%s' "$COMPARE_SECONDS"; fi; }
+write_record(){
   {
     printf 'state\t%s\n' "$1"
     printf 'branch\t%s\nbase\t%s\t%s\nstarted\t%s\nended\t%s\n' "$branch" "$base" "$base_sha" "$started" "$(now)"
-    printf 'pid\t%s\t%s\n' "$$" "$my_began"
+    printf 'pid\t%s\t%s\nlasts\t%s\n' "$$" "$my_began" "$(( DEADLINE + waited + $(compare_seconds) ))"
     cat
-  } | ar_opening_pass_record "$key" "$head"
+  } | ar_opening_pass_record "$key" "$recorded_head"
 }
 # A group this run started, kept in the record while it runs so that a later run can stop it if
 # this one is killed where it can stop nothing itself.
@@ -1024,8 +1027,10 @@ note_group(){   # $1 = the job's pid, which is its group's id
   began="$(ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ')"; began="${began# }"
   live+="group"$'\t'"$1"$'\t'"$began"$'\n'
 }
+line_leave(){ ! declare -F full_run_slot_release > /dev/null || full_run_slot_release; }
 cleanup(){
   stop_started
+  line_leave
   # A run that ends any other way than by writing its result says so in the record it began.
   if [ -n "$rec_mine" ]; then
     rec_mine=""
@@ -1064,6 +1069,12 @@ named(){
   printf '%s' "${said:-$1}"
 }
 fail_add(){ local nm; nm="$(named "$1")"; failures+="$nm"$'\t'"$2"$'\n'; say "FAILED: $nm: $2"; }
+again=""
+again_add(){ again+="$(named "$1")"$'\n'; fail_add "$1" "$2"; }
+bound_words(){
+  if [ -n "$deadline_named" ]; then printf 'the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets'
+  else printf 'its deadline%s' "$deadline_why"; fi
+}
 parts_unfinished(){
   [ -n "$parts_map" ] || return 0
   awk -F'\t' '
@@ -1305,7 +1316,7 @@ ci_trial_run(){
   ci_origin_holds
   say "TRIAL: this repository's own CI ($ci_names), on origin/$base plus $short as the merge line starts it. Nothing is recorded: a trial is never read by the gate as a pass."
   ci_check
-  [ -z "$stopped" ] || fail_add "the trial" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub"
+  [ -z "$stopped" ] || fail_add "the trial" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. The run goes on at GitHub"
   [ -z "$work" ] || rm -rf "$work"
   if [ -n "$failures" ]; then
     say "TRIAL FAILED: $(printf '%s' "$failures" | cut -f1 | names_of) did not pass on origin/$base plus $short. What each said is in the lines above. Nothing is recorded."
@@ -1341,6 +1352,7 @@ short="${head:0:7}"
 key="$(ar_repo_key "$top")" || key=""
 [ -n "$key" ] || cannot "the repository at $top could not be keyed, so nowhere to record the result is known."
 rec="$(ar__opening_pass_file "$key" "$head")"
+recorded_head="$head"
 out_dir="$AR_STATE_DIR/opening-check-output/$key"
 has_checks=""; needed "$top" && has_checks=1
 has_ci=""; ci_plan=""; ci_files=""; ci_names=""; ci_origin=""
@@ -1428,11 +1440,14 @@ find "${rec%/*}" -mindepth 1 -maxdepth 1 -type d -name '*.lock.break' -mtime "+$
 what="the lessons review"
 [ -n "$has_checks" ] && [ -z "$already" ] && what="the whole repository checks and the lessons review"
 [ -n "$has_ci" ] && [ -z "$already" ] && what="this repository's own CI (${ci_names:-no workflow of which a pull request of this branch would start})${ci_names:+, on origin/$base plus $short as the merge line starts it,} and the lessons review"
-say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}): $what. It ends its own run after $(dur "$DEADLINE")."
+ends="It ends its own run after $(dur "$DEADLINE")."
+[ -z "$has_checks" ] || [ -n "$already$deadline_named" ] || ends="It sets how long it may run once it has picked its suites, from the time each was last recorded at, and never under $(dur "$DEADLINE")."
+say "STARTED: checking $branch at $short against origin/$base (${base_sha:0:7}): $what. $ends"
 [ -z "$merged" ] || say "origin/$base was brought into $branch with a merge commit, so the head is now $short (it was ${before:0:7}). Push it before the pull request opens."
 [ -z "$reaped" ] || say "It stopped what an earlier run of this repository left running when it was killed, and removed the clones that run made."
 
-out_of_time(){ [ $(( $(date +%s) - t0 )) -ge "$DEADLINE" ]; }
+out_of_time(){ [ $(( $(clock) - dl_t0 )) -ge "$DEADLINE" ]; }
+report_grace(){ if [ "$DEADLINE" -ge 600 ]; then printf 150; else printf 0; fi; }
 failures=""     # one line a failed check: <name><TAB><why>
 unread=""       # the names of those among them whose exit could not be read, one a line
 main_red=""     # one line a suite failing on the base too: <path><TAB><base><TAB><its commit>
@@ -1505,18 +1520,68 @@ head_deal(){
   k="$(grep -c . "$work/chosen" || true)"; k="${k:-0}"
   runner_deal_from "$work/chosen" "$work/deal"
 }
-# THE CEILING. A run stopped at its deadline counts nothing, so suites that cannot fit are refused
-# before any starts rather than run until stopped. Their cost is the sum of the seconds the
-# runner's own deal records for each, and a cost past SUITE_CEILING is refused naming it and the
-# deadline that would fit, never cut down to what fits.
+deadline_for(){ printf '%s' "$(( ($1 * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))"; }
+deadline_fit(){
+  local shared alone
+  shared="$(deadline_for "$1")"; alone="$(deadline_for "$(( longest * SUITES_AT_ONCE ))")"
+  if [ "$shared" -gt "$alone" ]; then printf '%s' "$shared"; else printf '%s' "$alone"; fi
+}
+deadline_pick(){
+  local read_out whole dealt untimed each most fit least="$DEADLINE"
+  cost=""; longest=0
+  [ -z "$deadline_named" ] || deadline_why=", set by PR_OPENING_CHECK_DEADLINE_SECONDS"
+  read_out="$(awk -F'\t' -v alone="$UNTIMED_SUITE_SECONDS" '
+    FILENAME == ARGV[1] { if ($0 != "") mine[$0] = 1; next }
+    NF >= 2 && $1 ~ /^[0-9]+$/ {
+      num = ($3 ~ /^[0-9]+$/); timed = (num && $4 != "median")
+      if (timed) any = 1
+      if (!($2 in mine)) next
+      if (num) dealt += $3
+      if (timed) { s += $3; if ($3 + 0 > most) most = $3 + 0 }
+      else { untimed++; if (num) median = $3; else unread = 1 }
+    }
+    END { each = (any && !unread && median > 0) ? median : alone; if (untimed && each > most) most = each; printf "%d %d %d %d %d\n", s + untimed * each, dealt, untimed, each, most }' "$work/chosen" "$work/deal.all" 2>/dev/null)"
+  read -r whole dealt untimed each most <<< "$read_out"
+  case "$whole:$dealt:$untimed:$each:$most" in
+    *[!0-9:]*|:*|*::*|*:)
+      [ -n "$deadline_named" ] || deadline_why=", since the times its suites were last recorded at could not be read"
+      return 0 ;;
+  esac
+  cost="$dealt"; longest="$most"
+  [ -z "$deadline_named" ] || return 0
+  fit="$(deadline_fit "$whole")"
+  [ "$fit" -le "$DEADLINE" ] || DEADLINE="$fit"
+  [ -n "$ceiling_named" ] || { cost="$whole"; SUITE_CEILING=$(( DEADLINE * SUITES_AT_ONCE )); }
+  deadline_why=", worked out from the $(dur "$whole") its suites were last recorded at on this Mac, the longest of them $(dur "$longest"), and never under $(dur "$least")"
+  [ "$untimed" -eq 0 ] || deadline_why+=" ($untimed of them with no recorded time, counted at ${each}s each)"
+}
+LINE_LIMIT_MARGIN=600
+line_wanted(){ [ "$k" -gt "$k_listed" ]; }
+line_why=""
+line_take(){
+  local took=0
+  if ! { . "$LIB_DIR/merge-turn.sh" && . "$LIB_DIR/full-run-slot.sh"; } 2>/dev/null; then
+    say "lib/merge-turn.sh or lib/full-run-slot.sh is missing beside this check, so it goes ahead without waiting its turn and may run beside another large run."
+    return 0
+  fi
+  full_run_slot_settings || { line_why="$FULL_RUN_SLOT_ERR, so how long to wait in it is not known and nothing was run"; return 1; }
+  FULL_RUN_SLOT_WHY="This check runs $k suites, more than the $k_listed the push gate lists, so it takes its turn with this Mac's other large runs (claude-config#5726). None of its suites is running yet, and none of this wait counts against its own deadline."
+  FULL_RUN_SLOT_REMEDY="Run this check again once that run ends; one suite run by itself records no pass for $short"
+  full_run_slot_say(){
+    line_why="$1"
+    say "IN LINE: $1"
+    printf '%swaiting\t%s\n' "$live" "$1" | write_record running || true
+  }
+  full_run_slot_take "$top, for the opening check of $branch at $short" "$(( DEADLINE + $(compare_seconds) + LINE_LIMIT_MARGIN ))" || took=$?
+  waited="$FULL_RUN_SLOT_WAITED"; dl_t0=$(( dl_t0 + waited ))
+  [ "$took" -eq 0 ]
+}
 ceiling_said=""
 over_ceiling(){
-  local cost need top
-  cost="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") mine[$0] = 1; next } NF >= 3 && ($2 in mine) && $3 ~ /^[0-9]+$/ { s += $3 } END { print s + 0 }' "$work/chosen" "$work/deal.all" 2>/dev/null)"
-  case "$cost" in ''|*[!0-9]*) return 1 ;; esac
+  local need top
+  [ -n "$cost" ] || return 1
   [ "$cost" -gt "$SUITE_CEILING" ] || return 1
-  # The deadline that would fit: the cost over SUITES_AT_ONCE, a quarter more, in whole minutes.
-  need=$(( (cost * 5 / 4 / SUITES_AT_ONCE + 59) / 60 * 60 ))
+  need="$(deadline_fit "$cost")"
   [ "$need" -gt "$DEADLINE" ] || need=$(( DEADLINE + 600 ))
   top="$(awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") added[$0] = 1; next } ($1 in added) { f = $2; sub(/^runs with .*, a part of the same suite, which /, "", f) }
     ($1 in added) && f ~ /^(names|reaches) / { sub(/^[a-z]+ /, "", f); sub(/ through .*/, "", f); sub(/, which .*/, "", f); sub(/ by the pattern .*/, "", f); sub(/ by its mark$/, "", f); n[f]++ }
@@ -1618,8 +1683,11 @@ touched_add(){   # $1 = the clone, $2 = the runner's listing
   cat "$work/chosen" "$d/added" | LC_ALL=C sort -u > "$d/all" && mv "$d/all" "$work/chosen" || { touched_why="the suites picked could not be added to the ones the gate lists"; return 1; }
 }
 runner_start(){
-  local runner="$1/payload/hooks/run-all-tests.sh"
-  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL ${WITHOUT_OWN_SETTINGS[@]+"${WITHOUT_OWN_SETTINGS[@]}"} \
+  local runner="$1/payload/hooks/run-all-tests.sh" ends=()
+  if [ "${5:-}" = timed ] && [ "$(report_grace)" -gt 0 ]; then
+    ends=(HOOK_TESTS_DEADLINE="$(( dl_t0 + DEADLINE + $(report_grace) ))" HOOK_TESTS_BACKSTOP_RESERVE="$(report_grace)")
+  fi
+  (cd "$1" && in_own_group_exit "$4" env -u HOOK_TESTS_DEAL ${WITHOUT_OWN_SETTINGS[@]+"${WITHOUT_OWN_SETTINGS[@]}"} ${ends[@]+"${ends[@]}"} \
     HOOK_TESTS_ROOT="$1" HOOK_TESTS_DEALT="$2" HOOK_TESTS_PART=1 HOOK_TESTS_PARTS=2 HOOK_TESTS_SLOT=0 \
     HOOK_TESTS_UNMEASURED_FILE="$2.still" bash "$runner") > "$3" 2>&1 </dev/null &
   runner_pid=$!
@@ -1633,25 +1701,34 @@ finished_in(){
   [ -n "$n" ] || n="$(grep -c -E '^  (ok|FAIL|NOT RUN|UNMEASURED) ' "$1" 2>/dev/null || true)"
   printf '%s' "${n:-0}"
 }
-# Waits for the runner, saying it is alive every BEAT. Returns 1 when the deadline came first.
-runner_wait(){   # $1 = its output, $2 = how many suites, $3 = what is running, for the line
-  local said now
+first_reading_in(){
+  awk '/^run-all-tests progress: [0-9]+ of [0-9]+ suite\(s\) finished, .* exited [1-9][0-9]*$/ {
+      m = split($0, w, " "); if (++n <= 10) names = names (n == 1 ? "" : ", ") w[m - 2]
+    }
+    END { if (n) printf "First reading, not the verdict: %d ended in an error so far (%s%s), before any rerun.", n, names, (n > 10 ? " and " (n - 10) " more" : "") }' "$1" 2>/dev/null
+}
+runner_wait(){
+  local said now reading="" told="" ends_at="$4"
   said="$(date +%s)"
+  [ "$4" != branch ] || ends_at=$(( dl_t0 + DEADLINE + $(report_grace) ))
   while job_running "$runner_pid"; do
-    if out_of_time; then return 1; fi
+    [ "$(clock)" -lt "$ends_at" ] || return 1
     now="$(date +%s)"
-    if [ $(( now - said )) -ge "$BEAT" ]; then
-      say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished."
-      said="$now"
+    [ "$4" != branch ] || reading="$(first_reading_in "$1")"
+    if [ $(( now - said )) -ge "$BEAT" ] || [ "$reading" != "$told" ]; then
+      say "STILL RUNNING: $3, $(finished_in "$1") of $2 finished.${reading:+ $reading}"
+      said="$now"; told="$reading"
     fi
     "$SLEEP" "$POLL"
   done
   return 0
 }
 
-# What the runner's report says of one suite. It names a suite by its file name, on a result line
-# two spaces in; what a failed suite said of its failures follows, ten spaces in, up to the next
-# result line: each FAIL line the suite printed, then a line saying how many it left out, if any.
+late_in(){
+  awk -v nm="$2" -v never="(not run: the run's backstop had fired before it started)" '
+    index($0, "run-all-tests: BACKSTOP: " nm " was still running ") == 1 { print "running"; exit }
+    /^  FAIL / && $2 == nm && index($0, never) { print "unstarted"; exit }' "$1" 2>/dev/null
+}
 failed_names(){   # $1 = the runner's output -> <status><TAB><suite's file name><TAB><its line>
   awk '/^  (FAIL|UNMEASURED) / { print $1 "\t" $2 "\t" $0 } /^  NOT RUN / { print "NOT RUN\t" $3 "\t" $0 }' "$1" 2>/dev/null
 }
@@ -1725,7 +1802,7 @@ elif [ -n "$has_checks" ]; then
   # A file of this run's own, so a second run of the head never writes into what a session is
   # reading of the first.
   mkdir -p "$out_dir" 2>/dev/null
-  kept="$out_dir/$head.$t0.$$.out"; : > "$kept" 2>/dev/null || kept="$work/kept.out"
+  kept="$out_dir/$head.$check_t0.$$.out"; : > "$kept" 2>/dev/null || kept="$work/kept.out"
   wt="$work/head"
   if ! clone_at "$wt" "$head"; then
     fail_add "the clone" "no clone of $short could be made to run the checks in"
@@ -1840,11 +1917,13 @@ BAD
       fail_add "the push gate's listing" "payload/hooks/scanners-before-push.sh at $short did not list its whole repository suites (exit $list_rc: $(tr '\n' ' ' < "$work/list.head.err" | cut -c1-400)), so none was run"
     elif ! head_deal; then
       fail_add "the suite runner" "payload/hooks/run-all-tests.sh at $short could not deal the $k suites chosen ($(tail -n 3 "$work/deal.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)), so none was run"
-    elif over_ceiling; then
+    elif deadline_pick; over_ceiling; then
       fail_add "the suites chosen" "$ceiling_said"
+    elif line_wanted && ! line_take; then
+      again_add "this Mac's line for large runs" "$line_why"
     else
       n_direct="$(printf '%s' "$direct" | grep -c . || true)"
-      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short."
+      say "Running $k whole repository suites ($k_listed the push gate lists, $touched_n more picked for what this branch changes: suites it changes, suites that name a file it changes, suites that reach one through what they source or become, suites that run a suite it changes through a pattern of names, and suites marked to run when a folder it changes does, each with every part of its suite where that is run in parts)${n_direct:+ and $n_direct script(s) the pull request workflows run} on a clone of $short. It ends its own run after $(dur "$DEADLINE")$deadline_why. Suites that fail are run again on origin/$base, for up to $(dur "$(compare_seconds)") more."
       i=0
       while IFS=$'\t' read -r d_path d_args; do
         [ -n "$d_path" ] || continue
@@ -1859,10 +1938,10 @@ BAD
       done <<DIRECT
 $direct
 DIRECT
-      runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit"
+      runner_start "$wt" "$work/deal" "$kept" "$work/runner.exit" timed
       note_group "$runner_pid"
       printf '%s' "$live" | write_record running || say "The record could not be told what this run started, so a later run could not stop it if this one were killed."
-      if ! runner_wait "$kept" "$k" "the whole repository suites on $short"; then
+      if ! runner_wait "$kept" "$k" "the whole repository suites on $short" branch; then
         stopped="the whole repository suites ($(finished_in "$kept") of $k had finished$(parts_unfinished "$kept"))"
       else
         wait "$runner_pid" 2> "$work/runner.exit.wait"
@@ -1909,6 +1988,10 @@ NEED
               fail_add "$p" "it could not be run or measured here ($why), which is not a pass. If this Mac is busy, run the check again"
               continue
             fi
+            case "$(late_in "$kept" "$nm")" in
+              running) again_add "$p" "it was still running at this check's deadline of $(dur "$DEADLINE") and was stopped there, so it is not counted as passed"; continue ;;
+              unstarted) again_add "$p" "it was not started before this check's deadline of $(dur "$DEADLINE"), so it is not counted as passed"; continue ;;
+            esac
             if unreadable "$kept" "$nm" "$wt" "on the branch"; then
               fail_add "$p" "$why ($not_read, and it is held against the branch whatever origin/$base does)"
               continue
@@ -1919,33 +2002,43 @@ NEED
 $bad_lines
 BAD
           base_out="$work/base.out"; : > "$base_out"
-          bt="$work/base"; base_ran=""
-          if [ -s "$work/compare" ] && ! out_of_time; then
-            if clone_at "$bt" "$base_sha"; then
-              # Only the suites the base's tree holds: one the branch adds cannot be red on main.
+          bt="$work/base"; base_ran=""; uncompared=""
+          if [ -s "$work/compare" ]; then
+            if ! clone_at "$bt" "$base_sha"; then uncompared="no clone of ${base_sha:0:7} could be made to run it in"
+            else
               : > "$work/base.have"
               while IFS=$'\t' read -r p nm why; do [ -f "$bt/$p" ] && printf '%s\n' "$p" >> "$work/base.have"; done < "$work/compare"
               kb="$(grep -c . "$work/base.have" || true)"; kb="${kb:-0}"
-              if [ "$kb" -gt 0 ] && runner_deal "$bt" "$work/base.have" "$work/base.deal"; then
-                say "Running the $kb suite(s) that failed again on origin/$base itself (${base_sha:0:7}), to tell a red main from a red branch."
+              if [ "$kb" -eq 0 ]; then :
+              elif ! runner_deal "$bt" "$work/base.have" "$work/base.deal"; then uncompared="the runner there could not deal the suites that failed"
+              else
+                compare_t0="$(clock)"; compare_ends=$(( compare_t0 + $(compare_seconds) )); compare_own=" This comparison has up to $(dur "$(compare_seconds)") of its own, past the deadline if it needs it."
+                [ "$compare_ends" -gt $(( dl_t0 + DEADLINE )) ] || { compare_ends=$(( dl_t0 + DEADLINE )); compare_own=""; }
+                say "Running the $kb suite(s) that failed again on origin/$base itself (${base_sha:0:7}), to tell a red main from a red branch.$compare_own"
                 runner_start "$bt" "$work/base.deal" "$base_out" "$work/base-runner.exit"
                 note_group "$runner_pid"
                 printf '%s' "$live" | write_record running || true
-                if runner_wait "$base_out" "$kb" "the failed suites on origin/$base itself"; then
-                  wait "$runner_pid" 2>/dev/null; runner_pid=""; base_ran=1
+                if runner_wait "$base_out" "$kb" "the failed suites on origin/$base itself" "$compare_ends"; then
+                  wait "$runner_pid" 2>/dev/null; base_ran=1
                 else
-                  stopped="the failed suites run again on origin/$base itself"
+                  stop_group "$runner_pid"
+                  uncompared="its run there had not finished in the $(dur $(( compare_ends - compare_t0 ))) this comparison had"
                 fi
+                runner_pid=""
               fi
             fi
           fi
           while IFS=$'\t' read -r p nm why; do
             [ -n "$p" ] || continue
-            base_st=""
-            [ -n "$base_ran" ] && grep -qxF "$p" "$work/base.have" 2>/dev/null && base_st="$(status_in "$base_out" "$nm")"
+            base_st=""; why_not="$uncompared"
+            if [ -f "$work/base.have" ] && ! grep -qxF "$p" "$work/base.have"; then why_not=""
+            elif [ -n "$base_ran" ]; then
+              base_st="$(status_in "$base_out" "$nm")"
+              [ -n "$base_st" ] || why_not="its run there gave no result for it"
+            fi
             case "$base_st" in
               FAIL) ;;
-              ''|ok) fail_add "$p" "$why"; continue ;;
+              ''|ok) fail_add "$p" "$why${why_not:+ (it was not compared with origin/$base: $why_not)}"; continue ;;
               *) fail_add "$p" "$why (its run on origin/$base itself could not be run or measured, so it could not be shown to fail there too)"; continue ;;
             esac
             if unreadable "$base_out" "$nm" "$bt" "on origin/$base itself"; then
@@ -1993,7 +2086,7 @@ MISSING
 $still
 STILL
       fi
-      # The scripts the workflows run, each by its own exit.
+      [ -n "$stopped" ] || line_leave
       j=0
       while [ "$j" -lt "$i" ]; do
         j=$((j + 1))
@@ -2020,8 +2113,9 @@ STILL
   fi
   if [ -n "$stopped" ]; then
     stop_started
-    fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
+    again_add "the opening check" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. Everything it started was stopped, and not one check is counted as passed. If this Mac is busy, run it again"
   fi
+  line_leave
   if [ -n "$failures" ]; then
     { printf '%s' "$failures" | sed 's/^/failed	/'; printf 'output\t%s\n' "$kept"; } | write_record failed \
       || say "The result could not be recorded."
@@ -2037,7 +2131,7 @@ if [ -n "$has_ci" ] && [ -n "$already" ]; then
 elif [ -n "$has_ci" ]; then
   ci_check
   [ -z "$stopped" ] \
-    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets, while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, whether or not that run has ended by then, and starts another only where a sweep canceled that one while it was still going, or took its tree a day after it was built"
+    || fail_add "the opening check" "STOPPED after $(dur "$DEADLINE"), $(bound_words), while waiting on $stopped. The run goes on at GitHub and nothing is counted as passed. Run this again: it reads the ahead run the merge line's script already started for $short, whether or not that run has ended by then, and starts another only where a sweep canceled that one while it was still going, or took its tree a day after it was built"
   if [ -n "$failures" ]; then
     printf '%s' "$failures" | sed 's/^/failed	/' | write_record failed || say "The result could not be recorded."
   else
@@ -2050,9 +2144,13 @@ fi
 # --- 4. the lessons review of the head ---
 review_state="passed"
 while [ "$review_rc" = 3 ]; do
-  if out_of_time; then review_state="running"; break; fi
+  if out_of_time; then
+    review_ask
+    [ "$review_rc" != 3 ] || review_state="running"
+    break
+  fi
   now_s="$(date +%s)"
-  if [ $(( now_s - ${review_beat:-$t0} )) -ge "$BEAT" ]; then
+  if [ $(( now_s - ${review_beat:-$check_t0} )) -ge "$BEAT" ]; then
     say "STILL RUNNING: the lessons review of $branch at $short."
     review_beat="$now_s"
   fi
@@ -2079,7 +2177,9 @@ if [ -n "$failures" ]; then
   came=""
   [ -z "$failed_only" ] || came="$(printf '%s\n' "$failed_only" | grep -c .) failed: $(printf '%s\n' "$failed_only" | names_of)"
   [ -z "$unread" ] || came="${came:+$came; and }$(printf '%s' "$unread" | grep -c .) could not be read: $(printf '%s' "$unread" | names_of)"
-  next_step="Fix each with a new commit, then run this again: the record is for the exact head."
+  next_step="Fix each with a new commit${again:+, except those that ran out of time or never ran ($(printf '%s' "$again" | names_of))}, then run this again: the record is for the exact head."
+  [ "$(printf '%s' "$failed_only" | grep -c .)" -gt "$(printf '%s' "$again" | grep -c .)" ] \
+    || next_step="Run this again: what failed here ran out of time or never ran, so it needs no commit."
   [ -n "$failed_only" ] || next_step="Run this again: a check whose exit could not be read needs no change, only another run."
   if [ -n "$has_ci" ]; then
     next_step="Do what each line above says (a job that failed for this branch's own reason is fixed with a new commit, pushed), then run this again: the record is for the exact head."
@@ -2095,7 +2195,7 @@ case "$review_state" in
     printf '%s\n' "$review_said" ;;
   running)
     rc=1
-    say "STOPPED: the lessons review of $branch at $short was still running after $(dur "$DEADLINE"), the bound PR_OPENING_CHECK_DEADLINE_SECONDS sets. It goes on running; the gate at gh pr create asks for it again." ;;
+    say "STOPPED: the lessons review of $branch at $short was still running after $(dur "$DEADLINE"), $(bound_words). It goes on running; the gate at gh pr create asks for it again." ;;
   "no review")
     say "The lessons review of $branch at $short did not finish as a review (it is recorded as $review_outcome), which is neither a pass nor findings, so it is not held against the branch here. The merge gate asks for it again." ;;
   *)

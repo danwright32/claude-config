@@ -654,30 +654,39 @@ const atomsOf = (spelling: string, caseless = false): Atom[] => {
 // Every character a file name can hold that tells patterns apart: printable ASCII, and one beyond it.
 const ALPHABET = [...Array.from({ length: 0x7e - 0x20 + 1 }, (_, k) => String.fromCharCode(0x20 + k)).filter(c => c !== '/'), 'é']
 
-// Whether two patterns share a name: a walk over both at once, where a `*` matches nothing or takes
-// one character from the other side, and two single places agree on some character.
-const overlap = (a: readonly Atom[], b: readonly Atom[]): boolean => {
-  const seen = new Map<number, boolean>()
-  const walk = (i: number, j: number): boolean => {
-    const key = i * (b.length + 1) + j
-    const had = seen.get(key)
-    if (had !== undefined) return had
-    seen.set(key, false)
-    const x = a[i]
-    const y = b[j]
-    let r = false
-    if (!x && !y) r = true
-    else if (x && 'star' in x && walk(i + 1, j)) r = true
-    else if (y && 'star' in y && walk(i, j + 1)) r = true
-    else if (x && y) {
-      if ('star' in x) r = walk(i, j + 1)
-      else if ('star' in y) r = walk(i + 1, j)
-      else r = ALPHABET.some(c => x.one(c) && y.one(c)) && walk(i + 1, j + 1)
+type Place = { atom?: Atom; next: readonly Place[] }
+const NAME_ENDS: readonly Place[] = [{ next: [] }]
+
+const placesOf = (spelling: string, next: readonly Place[]): readonly Place[] =>
+  atomsOf(spelling).reduceRight<readonly Place[]>((after, atom) => [{ atom, next: after }], next)
+
+const overlap = (starts: readonly Place[], look: readonly Atom[], counted?: Counted): boolean => {
+  const seen = Array.from({ length: look.length + 1 }, () => new Set<Place>())
+  const open: [Place, number][] = []
+  const visit = (places: readonly Place[], j: number) => {
+    const had = seen[j] as Set<Place>
+    for (const place of places) {
+      if (had.has(place)) continue
+      had.add(place)
+      open.push([place, j])
     }
-    seen.set(key, r)
-    return r
   }
-  return walk(0, 0)
+  visit(starts, 0)
+  for (let at = open.pop(); at; at = open.pop()) {
+    if (counted) counted.steps++
+    const [place, j] = at
+    const x = place.atom
+    const y = look[j]
+    if (!x && !y) return true
+    if (x && 'star' in x) {
+      visit(place.next, j)
+      if (y) visit([place], j + 1)
+    } else if (y && 'star' in y) {
+      visit([place], j + 1)
+      if (x) visit(place.next, j)
+    } else if (x && y && ALPHABET.some(c => x.one(c) && y.one(c))) visit(place.next, j + 1)
+  }
+  return false
 }
 
 const LOOK_ATOMS = LOOK_NAMES.map(n => atomsOf(n, true))
@@ -713,29 +722,25 @@ const alternatives = (name: string): string[] => {
   return [...bars, name.length].map((end, k) => name.slice(k ? (bars[k - 1] as number) + 1 : 0, end))
 }
 
-// A brace spelling's groups (#1773), read as every name each can spell, so a group is never a reason
-// to hold a name the shell or a program reads in any of these ways: `(a|b)` and bash's `@(a|b)` as
-// each alternative, `?(a)` as nothing or it, `!(a)`, `*(a)` and `+(a)` as `*` (wider than they are,
-// never narrower), a group ending the name also as nothing (zsh's qualifier, `*.css(N)`), a bar
-// outside any group as splitting the name into alternatives, and every group and bar also as the
-// characters written, as a script that globs nothing receives a quoted argument. A parenthesis that
-// closes nothing, or is never closed, is itself. Null for zsh's globbing flags (`(#i)`, `(#a1)`),
-// which change how the rest matches, and past MAX_SPELLINGS spellings. Until #1773 every group was
-// read by no rule, so a code snippet a script was handed (`'if (a || b) {'`) was held as a name that
-// may be a screen file.
-const groupSpellings = (name: string, bars = true): string[] | null => {
+type Spelt = { ways: number; starts: readonly Place[] }
+
+const eitherOf = (readings: readonly (() => Spelt | null)[]): Spelt | null => {
+  let ways = 0
+  const starts: Place[] = []
+  for (const read of readings) {
+    const spelt = read()
+    if (!spelt) return null
+    ways += spelt.ways
+    if (ways > MAX_SPELLINGS) return null
+    starts.push(...spelt.starts)
+  }
+  return { ways, starts }
+}
+
+const groupSpellings = (name: string, next: readonly Place[] = NAME_ENDS, bars = true): Spelt | null => {
   if (/\(#/.test(name)) return null
-  const out: string[] = []
-  const add = (xs: readonly string[] | null): boolean => {
-    if (!xs) return false
-    out.push(...xs)
-    return out.length <= MAX_SPELLINGS
-  }
-  if (bars && topLevel(name, 0, (c, d) => c === '|' && d === 0).length) {
-    if (!add(groupSpellings(name, false))) return null
-    for (const alt of alternatives(name)) if (!add(groupSpellings(alt))) return null
-    return out
-  }
+  if (bars && topLevel(name, 0, (c, d) => c === '|' && d === 0).length)
+    return eitherOf([() => groupSpellings(name, next, false), ...alternatives(name).map(alt => () => groupSpellings(alt, next))])
   const opens = topLevel(name, 0, (c, d) => c === '(' && d === 0)
   for (const open of opens) {
     const close = topLevel(name, open + 1, (c, d) => c === ')' && d === 0)[0]
@@ -745,21 +750,20 @@ const groupSpellings = (name: string, bars = true): string[] | null => {
     const head = name.slice(0, open - prefix.length)
     const body = name.slice(open + 1, close)
     const rest = name.slice(close + 1)
-    const parts: (string[] | null)[] = [[`${prefix}(${body})`]]
-    if (prefix === '!' || prefix === '*' || prefix === '+') parts.push(['*'])
-    else {
-      if (prefix === '?' || (prefix === '' && rest === '')) parts.push([''])
-      for (const alt of alternatives(body)) parts.push(groupSpellings(alt))
-    }
-    const tails = groupSpellings(rest)
+    const tails = groupSpellings(rest, next)
     if (!tails) return null
-    for (const p of parts) {
-      if (!p) return null
-      for (const x of p) if (!add(tails.map(t => head + x + t))) return null
+    const as = (text: string) => (): Spelt => ({ ways: 1, starts: placesOf(text, tails.starts) })
+    const readings: (() => Spelt | null)[] = [as(`${prefix}(${body})`)]
+    if (prefix === '!' || prefix === '*' || prefix === '+') readings.push(as('*'))
+    else {
+      if (prefix === '?' || (prefix === '' && rest === '')) readings.push(as(''))
+      for (const alt of alternatives(body)) readings.push(() => groupSpellings(alt, tails.starts))
     }
-    return out
+    const group = eitherOf(readings)
+    if (!group || group.ways * tails.ways > MAX_SPELLINGS) return null
+    return { ways: group.ways * tails.ways, starts: placesOf(head, group.starts) }
   }
-  return [name]
+  return { ways: 1, starts: placesOf(name, next) }
 }
 
 /**
@@ -1036,7 +1040,7 @@ export const inScriptTemp = (text: string, name: string, program: string, words:
  * a command a test suite hands its own helper as text (`run 'bash -c "echo \$(sort ok.sh | bash)"'`)
  * was read as a name a command's output fills in, and held as one that may be any screen file.
  */
-export const patternMayBeLook = (word: string, asWritten = false): 'look' | 'not' | 'unread' => {
+export const patternMayBeLook = (word: string, asWritten = false, counted?: Counted): 'look' | 'not' | 'unread' => {
   const base = word.split('/').pop() ?? ''
   // A name ending inside a command substitution (`$(git ls-files 'src/*.tsx')`) is its output, not
   // its own text, and is read by no rule, as before #1773, when its parenthesis alone made it
@@ -1045,14 +1049,9 @@ export const patternMayBeLook = (word: string, asWritten = false): 'look' | 'not
   if (!asWritten && ((word.includes('$(') && /[()]/.test(base)) || nameFromOutput(word))) return 'unread'
   const braced = spellings(base)
   if (!braced) return 'unread'
-  const all: string[] = []
-  for (const b of braced) {
-    const spelt = groupSpellings(b)
-    if (!spelt) return 'unread'
-    all.push(...spelt)
-    if (all.length > MAX_SPELLINGS) return 'unread'
-  }
-  return all.some(s => LOOK_ATOMS.some(l => overlap(atomsOf(s), l))) ? 'look' : 'not'
+  const spelt = eitherOf(braced.map(b => () => groupSpellings(b)))
+  if (!spelt) return 'unread'
+  return LOOK_ATOMS.some(look => overlap(spelt.starts, look, counted)) ? 'look' : 'not'
 }
 
 /**
@@ -1472,6 +1471,19 @@ const linesTouched = (text: string, at: number, end: number): Span => {
   return [from, nl < 0 ? text.length : nl]
 }
 
+const outsideSpans = (text: string, [from, to]: Span, inOrder: readonly Span[], counted?: Counted): string => {
+  let out = ''
+  let at = from
+  for (const [start, end] of inOrder) {
+    if (counted) counted.steps++
+    if (start >= to) break
+    if (end <= at) continue
+    out += text.slice(at, start)
+    at = end
+  }
+  return out + text.slice(at, to)
+}
+
 /**
  * Whether changing a mod's hook file (isModHook) from `before` to `after` changes only logic, by what
  * the file draws (#1138): every line the change touches (changedSpan, ending where the change ends,
@@ -1481,7 +1493,7 @@ const linesTouched = (text: string, at: number, end: number): Span => {
  * judged so. A size held in a constant whose name says nothing of it (`const MAX = 40`) is a gap this
  * reading leaves, as a mod's `.ts` files, never held, leave every one.
  */
-export const modHookLogicOnly = (before: string, after: string): boolean => modHookReading(before, after)?.verdict === 'logic'
+export const modHookLogicOnly = (before: string, after: string, counted?: Counted): boolean => modHookReading(before, after, counted)?.verdict === 'logic'
 
 /**
  * How the lines a change to a mod's hook file touches read (#1138, #1823): 'drawn' where they hold a
@@ -1490,7 +1502,7 @@ export const modHookLogicOnly = (before: string, after: string): boolean => modH
  * equal where the change only adds to the other text). Undefined for no change, or a text the reader
  * cannot follow.
  */
-const modHookReading = (before: string, after: string): { verdict: 'logic' | 'words' | 'drawn'; lines: [Span, Span] } | undefined => {
+const modHookReading = (before: string, after: string, counted?: Counted): { verdict: 'logic' | 'words' | 'drawn'; lines: [Span, Span] } | undefined => {
   if (before === after) return undefined
   const span = changedSpan(before, after)
   let verdict: 'logic' | 'words' | 'drawn' = 'logic'
@@ -1504,8 +1516,7 @@ const modHookReading = (before: string, after: string): { verdict: 'logic' | 'wo
     const [from, to] = linesTouched(text, span.at, end)
     lines.push([from, to])
     if (spans.jsx.some(([a, b]) => a < to && from < b)) verdict = 'drawn'
-    let shown = ''
-    for (let i = from; i < to; i++) if (!spans.comments.some(([a, b]) => a <= i && i < b)) shown += text[i]
+    const shown = outsideSpans(text, [from, to], spans.comments, counted)
     if (MOD_LOOK_LITERAL.test(shown)) verdict = 'drawn'
     if (verdict === 'logic')
       for (const w of shown.match(/[A-Za-z]+/g) ?? [])
@@ -1669,7 +1680,7 @@ const appReading = (text: string): AppReading | null => {
  *   (both one added and one taken away), since that may change a component.
  * Identifiers and logic can still decide which element renders; the issue allows those.
  */
-export const logicOnlyChange = (before: string, after: string): boolean => {
+export const logicOnlyChange = (before: string, after: string, counted?: Counted): boolean => {
   if (before === after) return false
   const was = appReading(before)
   const now = appReading(after)
@@ -1683,8 +1694,7 @@ export const logicOnlyChange = (before: string, after: string): boolean => {
     const over = ([a, b]: Span) => a < to && from < b
     if (r.spans.jsx.some(over)) return false
     if (r.spans.strings.some((s, k) => !r.module.has(k) && over(s))) return false
-    let shown = ''
-    for (let i = from; i < to; i++) if (!r.spans.comments.some(([a, b]) => a <= i && i < b)) shown += text[i]
+    const shown = outsideSpans(text, [from, to], r.spans.comments, counted)
     if (shown.includes('`') || shown.includes('${') || MOD_LOOK_LITERAL.test(shown)) return false
     for (const w of shown.match(/[A-Za-z]+/g) ?? [])
       for (const part of w.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ')) if (APP_LOOK_WORDS.has(part) || APP_LOOK_WORDS.has(w.toLowerCase())) return false
@@ -2421,61 +2431,12 @@ export type ScriptIo = {
   read: (path: string) => Promise<string>
   /** The files a line writes, by mod-kit's one write reader (`$.modkit.writes`), given the folder it starts in. */
   writes: (command: string, cwd: string) => Promise<{ files: readonly { word: string; path?: string }[] }>
+  checkedAfter?: (c: RunCommand, run: { word: string }, path: string, folder: string | undefined, line: string) => Promise<boolean>
 }
 
 /** A script file read for what its own code writes, or why one that is there could not be read. */
 export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }) & { added?: true }
 
-/**
- * Each script file a command runs whose own text is read for what it writes (#2847, #2855), with its
- * text, its language and the folder it runs in (absent where a cd before it cannot be followed), or
- * why one that is there could not be read:
- * - a python or node script, and each local module it imports, transitively, up to MODULES_MAX, read
- *   in the script's language and the folder the script runs in, where its code's names land;
- * - a shell script (`bash x.sh`, `./x.sh`, `source x.sh`), and the scripts it runs in turn, up to
- *   SHELL_DEPTH, its variables read from its own text;
- * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
- * - a script the same command writes first from a heredoc, read as the text it writes.
- * More readings are added after those, each script they reach marked `added` so that nothing lets
- * a line run by it (#5762, #5759, #5755, #5800), and each read in turn until a round queues nothing
- * more: every command mod-kit gives as a second reading; the command behind a word left standing
- * in front (behindLeftStanding), read as a line of its own with what the line's earlier heredocs
- * wrote; each shell script a line names where what the line runs cannot be tied down (named:
- * NAMED_PIECES_MAX names, NAMED_FOLDERS_MAX folders, NAMED_LOOKUPS_MAX lookups, NAMED_SCRIPTS_MAX
- * scripts a call); and the whole line read once more for each word a for loop writes out for a variable one
- * of its commands holds (loopFills), with the word written in place of the variable wherever the
- * line names it (filledLine). The filled line is read from its start as the same words typed
- * are, so a cd back, a file written from a heredoc, a pipe and a redirect before or around the
- * filled command count as they do there, and a file a shell, python or node is fed on its
- * standard input there is read as the script it is (fedScript). A /bin/bash -n check stays a
- * check in the filled line only where it stays one as the filled line is typed and the line as
- * it was typed holds the same words as a check that stayed one (stayedAsTyped), as a loop
- * mod-kit itself writes out does: a check only the filling spells is read as a run, which
- * #5709's rows ask for, a check getting the verdict of the same line without its -n. Only the
- * scripts the filled line runs are read from it: what its commands write themselves is read by
- * mod-kit's write reader from the line as typed alone, but where a loop word that is an option
- * stands where a shell takes its script in the command as typed, which makes the shell read a
- * text: the filled line is then given whole as a shell text (FILLED_COMMAND). A command holding two loop variables is read for each pair of their words, up to
- * LOOP_FILLS_MAX for one command, and a line is read once for one filling however many commands
- * hold the variable, up to ADDED_READS_MAX readings and ADDED_TEXT_MAX characters of filled
- * lines in all. The fillings of the command as typed are counted first, in the order its
- * commands stand, then those of each script it runs, whose line is the script's whole text: each
- * reading reads the whole line, so the characters bound what a long line or a long script costs
- * (about 3 microseconds of processor time a character, measured 2026-12-26). Past any of the
- * three the loop word is not filled in, and the first reading of the line stands alone.
- * A script the command names through a variable it never sets cannot be found, and since #3214 is
- * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
- * script named through a variable set another way (a command's output, two values), a pattern or
- * a command's output, a relative name where the folder is unknown, and one not there where it
- * was placed are not read by their path; in the command itself each makes the line one whose
- * scripts are looked up by name (named). One a shell script the command runs names through a
- * variable that script's text never sets, one larger than SCRIPT_MAX, and one run by its own name
- * with no python, node or shell extension are not read. A
- * relative name where the folder is unknown because the command went back to an earlier folder
- * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
- * `word` says which file, and for a module or a script a shell script runs, which script brought it
- * in.
- */
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
@@ -2526,7 +2487,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         }
       }
   }
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string> }) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string>; filledFrom?: string }) => {
     const written = new Map<string, string>(from?.written ?? [])
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
@@ -2555,9 +2516,12 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
     let wentBack = from?.back === true
     const read = async (c: RunCommand) => {
-      const run = runOf(c, stays(c))
+      const ran = runOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
-      const path = run ? scriptPath(run.word, from?.whole ?? line, folder, home, self) : undefined
+      const ranPath = ran ? scriptPath(ran.word, from?.whole ?? line, folder, home, self) : undefined
+      const asTyped = !typed && !from && !adding ? line : from?.filledFrom
+      const run = ran && ranPath !== undefined && topLine && asTyped !== undefined && (await io.checkedAfter?.(c, ran, ranPath, folder, asTyped)) ? undefined : ran
+      const path = run ? ranPath : undefined
       const fillings = fillsOf(loops, c)
       if (c.unread !== undefined || runsABareShell(c) || setsAStartupFile(c) || emulatesWithText(c) || fedUnreadably(c) || namesAStartupFile(c)) loose()
       if (run && (OWN_INPUT.test(run.word) || c.xargs === true || c.found !== undefined || (path === undefined && fillings.length === 0))) loose()
@@ -2580,7 +2544,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         ;(depth === 1 ? fills : deeper).push({
           text: filled.length,
           read: async () => {
-            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose })
+            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose, ...(topLine && !from ? { filledFrom: line } : {}) })
             if (filling.fedAText && !seen.has(`\n\n${filled}`)) {
               seen.add(`\n\n${filled}`)
               give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
@@ -5956,8 +5920,7 @@ const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'bui
 // 0.31.0). mod-kit's reader looks past `rtk` and `rtk proxy` and names these as the program.
 const RTK_RUNS_TEXT: ReadonlySet<string> = new Set(['err', 'test', 'summary'])
 
-/** One word as a shell reads it back whole, whatever it holds. */
-const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
+export const quotedWord =(word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 
 /**
  * #3990: the text a command runs that its own words do not name as a program, for the guard to read
@@ -6922,9 +6885,11 @@ export const settledTypedSaid = (typed: string): string =>
   'Take what he typed as the feedback for the next design round and act on it, answering anything it asks; ' +
   'ask him whether the design is settled only once he has seen that round.'
 
-/** Dan's Not a look change, kept with the refused call (#1010): what it let through, and why. */
-export const notLookWhy = (files: readonly string[]): string =>
-  `Dan answered "${NOT_LOOK}" to "${SKIP_QUESTION}": this edit to ${listed(files)} does not change the look, so it went ahead with no design round.`
+export const notLookWhy = (files: readonly string[], foundAfterARun?: string): string => {
+  const edit = files.length ? [`this edit to ${listed(files)} does not change the look, so it went ahead with no design round`] : []
+  const found = foundAfterARun === undefined ? [] : [`the change to ${foundAfterARun} found after a test run does not change the look${edit.length ? ' either' : ''}, so it stays as the run left it`]
+  return `Dan answered "${NOT_LOOK}" to "${SKIP_QUESTION}": ${[...edit, ...found].join(', and ')}.`
+}
 
 /** The design rounds skill's closing question as Dan reads it. */
 export const settledQuestion = (subjects: readonly DesignRoundSubject[]): string =>

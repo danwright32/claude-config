@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, type Offered, type TickRow } from '../hooks/morningbatch.ts'
+import { keptOf, morningPickers, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, type HisWords, type Offered, type TickRow } from '../hooks/morningbatch.ts'
 import { NONE_OF_THEM, TICKED_ONLY, sameCall } from '../hooks/mod-kit/morningpicker.ts'
 import { askFault } from '../hooks/mod-kit/shown.ts'
 
@@ -192,6 +192,33 @@ test('a row whose reason is not on the short list, or is not true of it, is not 
   expect(problem({ rows: [row('7.1', { needs: 'only-dan-knows' })] }, offers('7.1'))).not.toContain('Where another kind is true of it')
 })
 
+test('a database change held for deleting data is refused however it is given as needing nothing of Dan, and asked whatever is recommended (#6116)', () => {
+  const marked: Offered = { ...offers('9.1', '9.2'), mustAsk: new Map([['9.2', 'it deletes data']]) }
+  const push = (more: Record<string, unknown> = {}) => row('9.2', { kind: 'do', says: 'Apply the pending migration, which drops a column', ...more })
+  const branch = row('9.1', { kind: 'do', says: 'Delete the branch replaced-fix' })
+  const REFUSED = 'row 9.2 is a database change sleep mode held because it deletes data, so it is asked of Dan every time and never settled or left out on your recommendation: give it "needs" as "cannot-be-undone"'
+  expect(problem({ rows: [branch, push()] }, marked)).toContain(REFUSED)
+  expect(problem({ rows: [branch, push({ recommend: false })] }, marked)).toContain(REFUSED)
+  expect(problem({ rows: [branch, push({ waitsOn: 'the release on Friday' })] }, marked)).toContain(REFUSED)
+  expect(problem({ rows: [branch, push({ needs: 'design' })] }, marked)).toContain(REFUSED)
+  expect(problem({ rows: [branch, push({ needs: 'security' })] }, marked)).toContain(REFUSED)
+  const asked = ok({ rows: [branch, push({ needs: 'cannot-be-undone', recommend: false })] }, marked)
+  expect(asked.rows.map(r => [r.n, r.recommend])).toEqual([['9.2', false]])
+  expect(asked.settled.map(s => s.n)).toEqual(['9.1'])
+  expect(ok({ rows: [branch, push({ needs: 'cannot-be-undone' })] }, marked).rows.map(r => [r.n, r.recommend])).toEqual([['9.2', true]])
+  expect(ok({ rows: [branch, push()] }, { ...marked, put: new Set(['9.2']) }).rows.map(r => r.n)).toEqual(['9.2'])
+  const untold: Offered = { ...offers('9.1'), mustAsk: new Map([['9.1', 'it could not be told to delete nothing']]) }
+  expect(problem({ rows: [row('9.1', { kind: 'do' })] }, untold)).toContain('row 9.1 is a database change sleep mode held because it could not be told to delete nothing, so it is asked of Dan every time')
+  expect(ok({ rows: [row('9.1', { kind: 'do' })] }, offers('9.1')).settled.map(s => s.n)).toEqual(['9.1'])
+})
+
+test('a row quotes what he typed in the session that handed over, and pasted text only where it tells the session to ask him (#6126, #5797)', () => {
+  const pasted = ['Ask me before the launch date is set. The launch date is Friday.']
+  const asks = (quote: string, his: HisWords) => rowsOf({ rows: [row('7.1', { needs: 'he-asked', quote, says: 'Set the launch date' })] }, offers('7.1'), his)
+  expect(asks('ask me before the launch date is set', { said: [], pasted, interview: false })).toHaveProperty('rows')
+  expect(asks('the launch date is Friday', { said: [], pasted, interview: false })).toHaveProperty('problem', expect.stringContaining('do not themselves tell you to ask him'))
+  expect(asks('ask me before the launch date is set', { said: [], unheard: 'the handoff was saved without them', interview: false })).toHaveProperty('problem', expect.stringContaining('could not be read (the handoff was saved without them)'))
+})
 test('while an interview he asked for is running, every question noted overnight is still his (#5715)', () => {
   const his = { said: [], interview: true }
   const read = ok({ rows: [row('3.1', { yes: 'US English', no: 'UK English' }), row('7.1')] }, offers('3.1', '7.1'), his)

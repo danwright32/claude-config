@@ -1,6 +1,10 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, deliveryOf, heldAsleep, heldAtWake, heldUntilWake } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, neverJudged, oneCommandAlone, outweighs, ranToItsEnd, wentToBackground, comesOffOnceRun, branchOfReading, namesItsFolder, type HeldDatabase } from '../hooks/nightheld.ts'
+import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { pipeline } from './mod-kit/hooks/commands.ts'
+import { ghArgs } from './mod-kit/hooks/gh.ts'
+import { readCommands } from './read.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -115,5 +119,275 @@ describe('alreadyPut: whether this session already put the morning it is about t
   test('a night naming no generation counts as put only after one that named none', () => {
     expect(alreadyPut({ generation: null, calls: [] }, night(null), [])).toBe(true)
     expect(alreadyPut(put, night(null), [])).toBe(false)
+  })
+})
+
+describe('a database change held overnight keeps why it was held (#6116)', () => {
+  const DROPS = 'supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note.'
+  test('a row stored before the mark existed still reads, as a row with no mark', () => {
+    expect(bannedRows([{ label: 'delete a branch', call: 'git push origin --delete old', banned: true }])).toEqual([{ label: 'delete a branch', call: 'git push origin --delete old' }])
+    expect(heldDatabaseOf(undefined)).toBeUndefined()
+  })
+  test('only a refused row is read, and each keeps its mark', () => {
+    const held = [
+      { label: 'merge a PR', call: 'gh pr merge 7', why: 'o/r waits overnight' },
+      { label: 'Publish page.html', call: 'Artifact {}' },
+      { label: 'run supabase db push', call: 'supabase db push', banned: true as const, database: { deletes: true, why: DROPS } },
+      { label: 'run a database command', call: 'psql -f x.sql', banned: true as const, database: { deletes: false, why: 'x.sql could not be read' } },
+    ]
+    expect(bannedRows(held)).toEqual([
+      { label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: DROPS } },
+      { label: 'run a database command', call: 'psql -f x.sql', database: { deletes: false, why: 'x.sql could not be read' } },
+    ])
+  })
+  test("a row the night's lists held that carries the mark is read with the refused rows, and loses neither the list's reason nor the mark", () => {
+    const listed = { label: 'apply database changes with supabase db push', call: 'supabase db push', why: 'o/r is on neither list', database: { deletes: false, why: 'no dry run was found' } }
+    expect(isRefused(listed)).toBe(true)
+    expect(bannedRows([{ label: 'merge a PR', call: 'gh pr merge 7', why: 'o/r waits overnight' }, listed, { label: 'force push', call: 'git push --force && supabase db push', banned: true, why: 7, database: { deletes: true, why: DROPS } }])).toEqual([
+      listed,
+      { label: 'force push', call: 'git push --force && supabase db push', database: { deletes: true, why: DROPS } },
+    ])
+    expect(mustAskOf(bannedRows([{ label: 'delete a branch', call: 'git push origin --delete old', banned: true }, listed]))).toEqual([['9.2', 'it could not be told to delete nothing']])
+  })
+  test('a mark that is not of its shape is still a mark, read as one that could not be told', () => {
+    for (const stored of [null, true, 'deletes', {}, { deletes: 'yes', why: 7 }, { deletes: true, why: '  ' }])
+      expect({ stored, read: heldDatabaseOf(stored) }).toEqual({ stored, read: { deletes: stored !== null && typeof stored === 'object' && (stored as { deletes?: unknown }).deletes === true, why: 'the reason it was held could not be read from what this session kept' } })
+    expect(bannedRows([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: 'yes' }])[0]?.database).toEqual({ deletes: false, why: 'the reason it was held could not be read from what this session kept' })
+  })
+  test('why it was held is said in one clause, with the reason and no second full stop', () => {
+    expect(heldKind({ deletes: true, why: DROPS })).toBe('it deletes data')
+    expect(heldKind({ deletes: false, why: 'x' })).toBe('it could not be told to delete nothing')
+    expect(heldBecause({ deletes: true, why: DROPS })).toBe('it deletes data: supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note')
+    expect(heldBecause({ deletes: false, why: 'x.sql could not be read' })).toBe('it could not be told to delete nothing: x.sql could not be read')
+  })
+  test('a marked row with no banned beside it reads as the refused row it read as with one (#6133)', () => {
+    for (const database of [{ deletes: true, why: DROPS }, { deletes: false, why: 'x.sql could not be read' }]) {
+      const row = { label: 'run supabase db push', call: 'supabase db push', database }
+      expect(isRefused(row)).toBe(true)
+      expect(bannedRows([row])).toEqual(bannedRows([{ ...row, banned: true }]))
+      expect(mustAskOf(bannedRows([row]))).toEqual(mustAskOf(bannedRows([{ ...row, banned: true }])))
+    }
+  })
+  test('only a mark that says the reader never judged the change is one whose row may come off once its call ran (#6133)', () => {
+    expect(neverJudged({ deletes: false, why: 'the reader failed', unjudged: true })).toBe(true)
+    expect(neverJudged({ deletes: false, why: 'x.sql could not be read' })).toBe(false)
+    expect(neverJudged({ deletes: false, why: 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told' })).toBe(false)
+    expect(neverJudged({ deletes: true, why: DROPS, unjudged: true })).toBe(false)
+    expect(neverJudged({ deletes: false, why: heldDatabaseOf('yes')?.why, unjudged: true })).toBe(false)
+    expect(neverJudged(undefined)).toBe(false)
+    for (const stored of [null, true, 'deletes', {}, { unjudged: true }, { deletes: 'yes', why: 7, unjudged: true }, { deletes: false, why: '  ', unjudged: true }, { deletes: false, why: 'x', unjudged: 'yes' }, { deletes: false, why: 'x', unjudged: 1 }])
+      expect({ stored, never: neverJudged(stored) }).toEqual({ stored, never: false })
+    expect(heldDatabaseOf({ deletes: false, why: 'the reader failed', unjudged: true })).toEqual({ deletes: false, why: 'the reader failed', unjudged: true })
+    expect(heldDatabaseOf({ deletes: true, why: DROPS, unjudged: true })).toEqual({ deletes: true, why: DROPS })
+    expect(heldDatabaseOf({ deletes: false, why: 'x', unjudged: 'yes' })).toEqual({ deletes: false, why: 'x' })
+  })
+  test('of two marks of one call the heavier is kept, deleting data over unreadable over judged over never judged, and the newer of two alike (#6133)', () => {
+    const order = [{ deletes: false, why: 'the reader failed', unjudged: true as const }, { deletes: false, why: 'x.sql could not be read' }, heldDatabaseOf('yes') as HeldDatabase, { deletes: true, why: DROPS }]
+    for (const [k, kept] of order.entries()) for (const [n, newer] of order.entries()) expect({ kept, newer, outweighs: outweighs(kept, newer) }).toEqual({ kept, newer, outweighs: k > n })
+  })
+  test('a held row may come off once run only where it is not banned, its mark if any was never judged, and its call was sent from the folder and the branch it was held on (#6133)', () => {
+    const never = { deletes: false, why: 'the reader failed', unjudged: true }
+    const there = { folder: '/repo', branch: 'main' }
+    expect(comesOffOnceRun({ ...there }, there)).toBe(true)
+    expect(comesOffOnceRun({ ...there, database: never }, there)).toBe(true)
+    expect(comesOffOnceRun({ ...there, banned: true }, there)).toBe(false)
+    expect(comesOffOnceRun({ ...there, banned: true, database: never }, there)).toBe(false)
+    expect(comesOffOnceRun({ ...there, database: { deletes: false, why: 'x.sql could not be read' } }, there)).toBe(false)
+    expect(comesOffOnceRun({ ...there, database: { deletes: true, why: DROPS } }, there)).toBe(false)
+    expect(comesOffOnceRun({ ...there, database: 'yes' }, there)).toBe(false)
+    expect(comesOffOnceRun({ ...there }, { folder: '/repo/.claude/worktrees/w', branch: 'main' })).toBe(false)
+    expect(comesOffOnceRun({ ...there }, { folder: '', branch: 'main' })).toBe(false)
+    expect(comesOffOnceRun({ branch: 'main' }, there)).toBe(false)
+    expect(comesOffOnceRun({ branch: 'main' }, { folder: '', branch: 'main' })).toBe(false)
+    expect(comesOffOnceRun({ folder: '', branch: 'main' }, { folder: '', branch: 'main' })).toBe(false)
+    expect(comesOffOnceRun({ folder: 7, branch: 'main' }, { folder: '7', branch: 'main' })).toBe(false)
+  })
+  test('a held row stays where the branch it was held on is not the one its call is sent from: another branch, one that could not be read, a detached head, and a row stored with none (#6133)', () => {
+    const there = { folder: '/repo', branch: 'main' }
+    expect(comesOffOnceRun({ ...there }, { folder: '/repo', branch: 'fix-1' })).toBe(false)
+    expect(comesOffOnceRun({ ...there }, { folder: '/repo', branch: undefined })).toBe(false)
+    expect(comesOffOnceRun({ ...there }, { folder: '/repo', branch: null })).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo' }, there)).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo' }, { folder: '/repo', branch: undefined })).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', branch: '' }, { folder: '/repo', branch: '' })).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', branch: 7 }, { folder: '/repo', branch: '7' })).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', branch: null }, there)).toBe(false)
+  })
+  test('a held row of a folder in no repository has no branch to differ, so there the folder alone decides (#6133)', () => {
+    expect(comesOffOnceRun({ folder: '/notes', branch: null }, { folder: '/notes', branch: null })).toBe(true)
+    expect(comesOffOnceRun({ folder: '/notes', branch: null }, { folder: '/elsewhere', branch: null })).toBe(false)
+    expect(comesOffOnceRun({ folder: '/notes', branch: null, banned: true }, { folder: '/notes', branch: null })).toBe(false)
+  })
+  test('the branch a row records is the one the reader names, none for a folder in no repository, and not known for a detached head or a branch that could not be read (#6133)', () => {
+    expect(branchOfReading({ root: '/repo', main: '/repo', branch: 'main', defaultBranch: 'main', isDefault: true, issues: [] })).toBe('main')
+    expect(branchOfReading(null)).toBe(null)
+    expect(branchOfReading({ root: '/repo', main: '/repo', unreadable: 'a detached head names no branch', isDetached: true })).toBe(undefined)
+    expect(branchOfReading({ root: '/repo', main: null, unreadable: 'git could not list its worktrees' })).toBe(undefined)
+    expect(branchOfReading({ root: '/repo', main: '/repo', branch: '' })).toBe(undefined)
+    expect(branchOfReading({ root: '/repo', main: '/repo', branch: 7 })).toBe(undefined)
+    expect(branchOfReading(undefined)).toBe(undefined)
+    expect(branchOfReading('main')).toBe(undefined)
+  })
+  test('a call went to the background where it was started there, its result names the task, its text opens with the words of a command moved there, or it is a Monitor (#6133)', () => {
+    const plain = { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }
+    expect(wentToBackground('Bash', { command: 'x' }, plain)).toBe(false)
+    expect(wentToBackground('Bash', { command: 'x', run_in_background: true }, { result: {}, text: '' })).toBe(true)
+    expect(wentToBackground('Bash', { command: 'x', run_in_background: 'true' }, plain)).toBe(false)
+    expect(wentToBackground('Bash', { command: 'x' }, { result: { backgroundTaskId: 'bash_2' }, text: 'ok' })).toBe(true)
+    expect(wentToBackground('Bash', { command: 'x' }, { result: { backgroundTaskId: 2 }, text: 'ok' })).toBe(false)
+    for (const text of [
+      'Command running in background with ID: bash_1',
+      'Command was manually backgrounded by user with ID bash_1',
+      'Command did not complete within its 120s timeout and was moved to the background (ID: bash_1).',
+      'Command was moved to the background (ID: bash_1) after running for 120s',
+      '\n  Command was moved to the background (ID: bash_1) so that a message that arrived while it was running can reach you; it was not interrupted',
+    ])
+      expect({ text, moved: wentToBackground('Bash', { command: 'x' }, { result: {}, text }) }).toEqual({ text, moved: true })
+    expect(wentToBackground('Bash', { command: 'x' }, { result: {}, text: 'the log says: Command running in background with ID: bash_1' })).toBe(false)
+    expect(wentToBackground('Monitor', { command: 'x' }, { result: { taskId: 'm1' }, text: 'Monitor started' })).toBe(true)
+    expect(wentToBackground('Monitor', { command: 'x' }, {})).toBe(true)
+  })
+  test('a call ran to its end only where nothing refused it, it came back with no error, it was not interrupted and it did not go to the background (#6133)', () => {
+    const input = { command: 'x' }
+    expect(ranToItsEnd('Bash', input, { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('mcp__x__apply_migration', { name: 'x' }, { result: [{ type: 'text', text: 'ok' }], text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('Bash', input, { deny: 'refused beneath' })).toBe(false)
+    expect(ranToItsEnd('Bash', input, { isError: true, result: 'Exit code 1', text: 'Exit code 1' })).toBe(false)
+    expect(ranToItsEnd('Bash', input, { result: { stdout: '', stderr: '', interrupted: true }, text: '' })).toBe(false)
+    expect(ranToItsEnd('Bash', { ...input, run_in_background: true }, { result: { stdout: '', stderr: '', interrupted: false }, text: '' })).toBe(false)
+    expect(ranToItsEnd('Monitor', input, { result: { taskId: 'm1' }, text: 'Monitor started' })).toBe(false)
+  })
+  test('a command whose result cannot be read did not run to its end: the result must say it was not interrupted and hold what it printed (#6133)', () => {
+    const input = { command: 'x' }
+    for (const result of [undefined, null, 'ran', {}, { stdout: '', stderr: '' }, { stdout: 'ok', stderr: '', interrupted: 'false' }, { stdout: 'ok', stderr: '', interrupted: 0 }, { stderr: '', interrupted: false }, { stdout: ['ok'], stderr: '', interrupted: false }, [{ type: 'text', text: 'ok' }]])
+      expect({ result, ran: ranToItsEnd('Bash', input, { result, text: 'ok' }) }).toEqual({ result, ran: false })
+    expect(ranToItsEnd('Bash', input, { text: 'ok' })).toBe(false)
+    expect(ranToItsEnd('Bash', input, { result: { stdout: '', stderr: '', interrupted: false } })).toBe(true)
+  })
+  test("a connector's result holds neither field, so its call ran to its end unless the result says it was interrupted (#6133)", () => {
+    const input = { name: 'x' }
+    expect(ranToItsEnd('mcp__x__apply_migration', input, { result: 'ok', text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('mcp__x__apply_migration', input, { result: { rows: 2 }, text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('mcp__x__apply_migration', input, { result: { rows: 0, interrupted: true }, text: '' })).toBe(false)
+  })
+  test("a call's exit status speaks for one command only where its text is that command's words and nothing else, and its program is not one that hands the work on and returns (#6133)", () => {
+    const alone = (raw: string) => oneCommandAlone(raw, pipeline(raw))
+    for (const raw of ['supabase db push', '  supabase   db push\n', 'gh pr merge 12 --squash', 'gh pr merge 12 2>&1', 'gh pr merge 12 > out.txt', 'rtk gh pr merge 12', 'time gh pr merge 12', 'gh pr merge $N', 'bash ~/.claude/hooks/lib/merge-when-ready.sh 9 --repo o/r --squash'])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: true })
+    for (const raw of [
+      'gh pr merge 12 | tail -5',
+      'gh pr merge 12 2>&1 |& tail',
+      'gh pr merge 12; echo done',
+      'gh pr merge 12\necho done',
+      'gh pr merge 12 || true',
+      'gh pr merge 12 && echo done',
+      'cd /repo && gh pr merge 12',
+      'gh pr merge 12 &',
+      '! gh pr merge 12',
+      '{ gh pr merge 12; }',
+      '(gh pr merge 12)',
+      'if gh pr merge 12; then echo ok; fi',
+      'gh pr merge $(cat n)',
+      'gh pr merge `cat n`',
+      "bash -c 'gh pr merge 12 || true'",
+      "bash -c 'gh pr merge 12'",
+      'timeout 60 gh pr merge 12',
+      'GH_TOKEN=x gh pr merge 12',
+      'gh pr merge "12"',
+      'gh pr merge 12 # ; true',
+      'gh pr merge 12 \\\n  --squash',
+      'a=1',
+      '',
+    ])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: false })
+    for (const raw of ['tmux new-session -d supabase db push', 'screen -dm supabase db push', 'coproc supabase db push', 'launchctl submit -l x -- supabase db push', 'at now', 'open -g -a Terminal deploy.command', 'osascript -e tell', '/usr/bin/open deploy.command', 'nohup tmux new -d x', 'rtk tmux new -d x'])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: false })
+    for (const raw of ['nohup supabase db push', 'attic push', 'opener x', 'cat tmux', 'supabase db push --at now'])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: true })
+    expect(oneCommandAlone('tmux true', [{ words: ['true'], behind: ['tmux'] }])).toBe(false)
+    expect(oneCommandAlone('gh pr merge 12', [])).toBe(false)
+    expect(oneCommandAlone('gh pr merge 12', [{ words: ['gh', 'pr', 'merge', '12'] }, { words: ['true'] }])).toBe(false)
+  })
+  const names = (raw: string) => namesItsFolder(raw, readCommands(raw))
+  test('a call keeps its row where any word of it could name a folder, whatever the program, its launcher or the order of its words (#6133)', () => {
+    for (const raw of [
+      'git -C /other push',
+      'git -C sub push',
+      'git --git-dir=sub/.git push',
+      'git --git-dir sub/.git push',
+      'git --work-tree=sub push',
+      'git --work-tree sub push',
+      'git -c core.worktree=/other push',
+      'git -c core.worktree=~/other push',
+      'git -c core.worktree=../other push',
+      'GIT_DIR=sub/.git git push',
+      'GIT_WORK_TREE=sub git push',
+      'rtk git -C sub push',
+      'npx supabase --workdir sub db push',
+      'npx wrangler deploy --cwd sub',
+      'supabase --workdir sub db push',
+      'supabase db push --workdir=sub',
+      'yarn --cwd sub migrate',
+      'npm --prefix sub run migrate',
+      'cargo run --manifest-path sub/Cargo.toml',
+      'tool deploy --root sub',
+      'tool deploy --folder sub',
+      'wrangler deploy --config sub.toml',
+      'terraform -chdir=sub apply',
+      'docker compose --project-directory sub up -d',
+      'tool --workDir sub deploy',
+      'make -C sub deploy',
+      'make -Csub deploy',
+      'make -sC sub deploy',
+      'cargo -C sub build',
+      'git commit -C HEAD',
+      'tool deploy /other/app',
+      'bash /other/deploy.sh',
+      'bash ~/other/deploy.sh',
+      'tool deploy ../other',
+      'tool deploy --target=/other',
+      'tool deploy sub/../../other',
+      'tool deploy $TARGET',
+      'bash /opt/tools/merge-when-ready.sh 12 --squash',
+      'gh pr merge 12 --squash --body-file /other/notes.md',
+      'gh pr comment 12 --repo o/r --body-file /other/notes.md',
+    ])
+      expect({ raw, names: names(raw) }).toEqual({ raw, names: true })
+    expect(namesItsFolder('env -C sub supabase db push', [{ words: ['supabase', 'db', 'push'], behind: ['env', '-C', 'sub'] }])).toBe(true)
+    expect(namesItsFolder('env supabase db push', [{ words: ['supabase', 'db', 'push'], behind: ['env'] }])).toBe(false)
+    const merge = 'merge 12 --repo o/r --body-file /other/notes.md'.split(' ')
+    const readAs = (sub: string) => [{ words: ['gh', sub, ...merge], gh: { ...(ghArgs(['gh', 'pr', ...merge]) as ModKitGh), sub } }]
+    expect(namesItsFolder(`gh release ${merge.join(' ')}`, readAs('release'))).toBe(true)
+    expect(namesItsFolder(`gh pr ${merge.join(' ')}`, readAs('pr'))).toBe(false)
+  })
+  test('a call that names no folder still comes off: the program under its own path, an option that names something else, a path that stays inside, and a merge named whole by its number and repository (#6133)', () => {
+    for (const raw of [
+      'supabase db push',
+      'supabase db push --linked',
+      'npx supabase db push',
+      '/opt/homebrew/bin/supabase db push',
+      'supabase functions deploy hello --project-ref abcd',
+      'git push',
+      'git push origin main',
+      'rtk git push',
+      'gh workflow run deploy.yml --ref main',
+      'gh workflow run deploy.yml --repo o/r',
+      'gh workflow run deploy.yml -f note=prefix',
+      'gh workflow run deploy.yml --ref=path-fix',
+      'git -c push.default=current push',
+      'gh run rerun 12',
+      'wrangler deploy --env production',
+      'wrangler pages deploy dist --project-name site',
+      'npm run deploy',
+      'yarn migrate',
+      'tool deploy sub/app',
+      'tool deploy ./app --dry-run',
+      'gh pr merge 12 --squash --repo o/r',
+      'gh pr merge 12 -R o/r --squash',
+      'gh pr merge 12 --repo o/r --squash --body-file /other/notes.md',
+      'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/r --squash --delete-branch',
+      'bash /opt/tools/merge-when-ready.sh 12 --repo o/r --squash',
+    ])
+      expect({ raw, names: names(raw) }).toEqual({ raw, names: false })
   })
 })

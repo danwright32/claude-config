@@ -1,4 +1,5 @@
 import { CLOSES, OPENS } from './nightbans.ts'
+import { KEPT_AND_ASKED, type HeldDatabase } from './nightheld.ts'
 import { databaseChange, dbToolRefusal, type Cmd } from './nobuild.ts'
 
 export const READER_MS = 7_000
@@ -14,9 +15,8 @@ const UNREAD_TOOLS: Record<string, { what: string; does: string }> = {
   rebase_branch: { what: 'rebase a database branch with rebase_branch', does: "it runs production's newer migrations on a branch," },
   run_notebook: { what: 'run a saved notebook with run_notebook', does: 'it runs the statements saved in a notebook,' },
 }
-const KEPT = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
 
-export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean }
+export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean; unjudged?: true }
 
 const base = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 
@@ -30,6 +30,8 @@ export const asksReader = (tool: string, raw: string, commands: readonly Cmd[]):
   if (tool.startsWith('mcp__')) return NIGHT_TOOLS.has(serverTool(tool) ?? '')
   return raw !== '' && (CLIENT.test(raw) || commands.some(c => c.words.some(w => CLIENT.test(w))))
 }
+
+export const namesClient = (tool: string, raw: string): boolean => asksReader(tool, raw.replace(/\\\n|\$(?=["'])|["'\\]/g, ''), [])
 
 export const unreadChange = (tool: string): DatabaseRefusal | undefined => {
   const unread = UNREAD_TOOLS[serverTool(tool) ?? '']
@@ -85,7 +87,11 @@ export const readerPayload = (call: { tool: string; raw: string; args: Record<st
   })
 }
 
-export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false })
+export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false, unjudged: true })
+
+export const markOf = (r: DatabaseRefusal): HeldDatabase => ({ deletes: r.deletes === true, why: r.why, ...(r.unjudged === true && r.deletes !== true ? { unjudged: true as const } : {}) })
+
+export const heldMark = (r: DatabaseRefusal | undefined): HeldDatabase | undefined => (r ? markOf(r) : undefined)
 
 export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string }): DatabaseRefusal | undefined => {
   if (r.exitCode !== 0) return readerFailed(r.stderr.trim().split('\n').pop()?.trim() || `it ended with exit code ${r.exitCode}`)
@@ -100,7 +106,8 @@ export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string
   if (a.verdict === 'pass') return undefined
   if (a.verdict !== 'refuse') return readerFailed('its answer could not be read')
   if (typeof a.what !== 'string' || !a.what.trim() || typeof a.why !== 'string' || !a.why.trim()) return { what: 'run a database command', why: 'the reader of what it deletes gave no reason', deletes: false, retry: false }
-  return { what: a.what, why: a.why, deletes: a.deletes === true, retry: a.retry === true && a.deletes !== true }
+  const retry = a.retry === true && a.deletes !== true
+  return { what: a.what, why: a.why, deletes: a.deletes === true, retry, ...(retry ? { unjudged: true as const } : {}) }
 }
 
 const sentence = (why: string) => why.trim().replace(/[.\s]+$/, '')
@@ -111,7 +118,7 @@ export const databaseDeny = (r: DatabaseRefusal, kept: boolean): string => {
     return `Refused: sleep mode is on, and this did not ${r.what} yet: ${sentence(r.why)}. Nothing waits for Dan while that can settle it: do as it says, and ${again}, leave it for the morning.`
   }
   const waits = r.deletes ? 'A database change that deletes data waits for Dan.' : 'A database change that cannot be told to delete nothing waits for Dan.'
-  const next = kept ? `${KEPT} Leave it for the morning and carry on with other work` : ' Leave it for the morning, note it for the morning report, and carry on with other work'
+  const next = kept ? `${KEPT_AND_ASKED} Leave it for the morning and carry on with other work` : ' Leave it for the morning, note it for the morning report, and carry on with other work'
   return `Refused: sleep mode is on, and this did not ${r.what}: ${sentence(r.why)}. ${waits}${next}; do not make the change another way.`
 }
 

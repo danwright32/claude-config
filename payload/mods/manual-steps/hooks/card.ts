@@ -1,4 +1,5 @@
 import type { StepsCard, StepsEmptied, StepsFinish, StepsStep } from '../types/index.d.ts'
+import { asksTheSame, onlyAsks } from './asking.ts'
 
 // The steps card's data (#614, docs/mods-design.md "Manual steps"): what a handover must carry, and
 // the lines the card is drawn as. Pure, so the band (through mod-kit) and the side pane draw the
@@ -161,10 +162,44 @@ export const fold = (into: StepsCard, from: StepsCard): StepsCard => {
  */
 export const DROPPED_AFTER_MS = 2 * 60_000
 
-/** The index of the step to do next: the first not yet finished. */
 export const nextStep = (card: StepsCard): number | undefined => {
   const i = card.steps.findIndex(s => !s.finished)
   return i < 0 ? undefined : i
+}
+
+export const QUESTION_HEADING = 'A question for you'
+
+export const isQuestionRow = (s: StepsStep): boolean => s.isQuestion === true
+
+export const wholeTitle = (s: StepsStep): string => s.wholeQuestion ?? s.title
+
+export const openStep = (card: StepsCard): number | undefined => {
+  const i = card.steps.findIndex(s => !s.finished && !isQuestionRow(s))
+  return i < 0 ? undefined : i
+}
+
+export const stepsOnly = (card: StepsCard): StepsCard => ({ ...card, steps: card.steps.filter(s => !isQuestionRow(s)) })
+
+export const settled = (card: StepsCard): StepsCard | null => {
+  if (openStep(card) !== undefined) return card
+  const steps = card.steps.filter(s => isQuestionRow(s) && !s.finished)
+  return steps.length ? { heading: QUESTION_HEADING, steps } : null
+}
+
+export const isAskedByStep = (card: StepsCard | null, question: string): boolean => card !== null && card.steps.some(s => !isQuestionRow(s) && asksTheSame(s, question))
+
+export const putBack = (prior: StepsCard | null, now: StepsCard | null): StepsCard | null => {
+  if (!prior) return null
+  const asked = new Set(now?.steps.filter(isQuestionRow).map(wholeTitle))
+  const steps = prior.steps.filter(s => !isQuestionRow(s) || asked.has(wholeTitle(s)) || isAskedByStep(now, wholeTitle(s)))
+  return nextStep({ ...prior, steps }) === undefined ? null : { ...prior, steps }
+}
+
+export const withStep = (card: StepsCard, added: StepsStep, heading: string): StepsCard => {
+  if (isQuestionRow(added)) return { ...card, steps: [...card.steps, added] }
+  const at = card.steps.findIndex(isQuestionRow)
+  const steps = at < 0 ? [...card.steps, added] : [...card.steps.slice(0, at), added, ...card.steps.slice(at)]
+  return { ...card, heading: openStep(card) === undefined ? heading : card.heading, steps }
 }
 
 /**
@@ -176,7 +211,7 @@ export const nextStep = (card: StepsCard): number | undefined => {
 export const keptOf = (card: StepsCard | null | undefined): StepsCard | null => {
   if (!card) return null
   const { isCarried: _carried, isPinnedAway: _away, ...rest } = card
-  const steps = rest.steps.filter(s => !s.isSessionOnly).map(({ isSent: _sent, heldAt: _held, toldAt: _told, ...s }) => s)
+  const steps = rest.steps.filter(s => !s.isSessionOnly).map(({ isSent: _sent, heldAt: _held, toldAt: _told, passedOn: _quote, ...s }) => s)
   return steps.some(s => !s.finished) ? { ...rest, steps } : null
 }
 
@@ -249,8 +284,10 @@ export const finish = (card: StepsCard, n: number, verdict: StepsVerdict, at?: n
   if (!(VERDICTS as readonly string[]).includes(verdict)) return { refusal: `"${String(verdict)}" is not one of ${VERDICTS.join(', ')}.` }
   const step = Number.isInteger(n) ? card.steps[n - 1] : undefined
   if (!step) return { refusal: `There is no step ${n}; the card has ${card.steps.length}.` }
+  if (isQuestionRow(step))
+    return { refusal: `Step ${n} is a question to Dan, not a step, so nothing is recorded on it. It leaves the card when Dan answers it, in a message or in a picker that asks it.` }
   if (step.finished) return { refusal: `Step ${n} is already finished (${finishOf(step).text}).` }
-  const open = nextStep(card)
+  const open = openStep(card)
   if (verdict !== 'withdrawn' && open !== undefined && open !== n - 1) {
     const o = card.steps[open]
     // #1239: Done can be pressed on any step, but steps are recorded in order (Dan, 2026-10-15). A
@@ -327,32 +364,17 @@ export const carriedIn = (card: StepsCard): StepsCard => ({
   steps: card.steps.map(s => (s && typeof s === 'object' && !(typeof s.pinnedBy === 'string' && s.pinnedBy) ? { ...s, pinnedBy: EARLIER_SESSION } : s)),
 })
 
-/**
- * What is recorded when Claude's verdict finishes the last open step of `card` (#3864), for a mod
- * that acts on a card worked through: when, and how many of its steps were done in this session
- * and were this session's own. Counted: a step Claude checked or took on Dan's word. Not counted:
- * one taken off undone, one found done when it was pinned or finished in an earlier session, one
- * another mod added (that mod finishes it, not Claude), and one another session pinned, which
- * includes one marked as an earlier session's whether or not this session's id is known. A step
- * that names no session is counted, and so is one naming a session while this session's id is not
- * known: whose it is cannot be told, and it was done here.
- */
 export const emptiedBy = (card: StepsCard, session: string | undefined, at: number): StepsEmptied => {
   const isDoneHere = (s: StepsStep) => (s.finished === 'checked' || s.finished === 'per-you') && !s.isEarlier && !s.isAdded
   const isOwn = (s: StepsStep) => !s.pinnedBy || (s.pinnedBy !== EARLIER_SESSION && (session === undefined || s.pinnedBy === session))
   return { at, done: card.steps.filter(s => isDoneHere(s) && isOwn(s)).length }
 }
 
-/**
- * `card`, just pinned through the steps tool, with every unfinished step another mod added to `prior`
- * (#1107) kept at its end: pinning replaces the card, and those steps are not Claude's to drop. One
- * the new card already holds, by its title, is not listed twice.
- */
 export const keepAdded = (card: StepsCard, prior: StepsCard | null | undefined): StepsCard => {
   if (!prior || !Array.isArray(prior.steps)) return card
-  const titles = new Set(card.steps.map(s => s.title))
-  const kept = prior.steps.filter(s => s && s.isAdded && !s.finished && !titles.has(s.title)).map(({ isSent: _sent, ...s }) => s)
-  return kept.length ? { ...card, steps: [...card.steps, ...kept] } : card
+  const titles = new Set(card.steps.map(wholeTitle))
+  const kept = prior.steps.filter(s => s && s.isAdded && !s.finished && !titles.has(wholeTitle(s)) && !(isQuestionRow(s) && isAskedByStep(card, wholeTitle(s)))).map(({ isSent: _sent, ...s }) => s)
+  return kept.length ? { ...card, steps: [...card.steps, ...kept.filter(s => !isQuestionRow(s)), ...kept.filter(isQuestionRow)] } : card
 }
 
 // A finished step's line (#886): its title, then how and when it finished. Grey, struck through, only
@@ -411,6 +433,17 @@ export const pressed = (element: string, open: number | undefined): { action: Ca
 
 /** The prompt Done sends for step `i` (0 based), and the words the card says to type where it cannot be clicked. */
 export const donePrompt = (i: number): string => `step ${i + 1} done`
+
+const OPENS_A_REPORT = /^steps?\s/i
+const BETWEEN_REPORTS = /\s*[\n,;.]\s*(?:and\s+)?(?=steps?\s)|\s+and\s+(?=steps?\s)/i
+const REPORT = /^steps?\s+(\d+(?:(?:\s*,\s*and\s+|\s*,\s*|\s+and\s+)\d+)*)\s+(?:is\s+|are\s+)?done[.!]*$/i
+
+export const stepsReported = (text: string): number[] => {
+  const said = text.trim()
+  if (!OPENS_A_REPORT.test(said)) return []
+  const reports = said.split(BETWEEN_REPORTS).map(part => REPORT.exec(part)?.[1])
+  return reports.every(named => named !== undefined) ? reports.flatMap(named => (named?.match(/\d+/g) ?? []).map(Number)) : []
+}
 
 // What Done says where it cannot be clicked: the very prompt a press sends, so Claude reads a typed
 // one and a pressed one alike (#939).
@@ -505,14 +538,22 @@ export const paneColumns = (card: StepsCard, drawn: DrawnAt = { now: Date.now() 
   return Math.min(MAX_PANE_COLUMNS, RULE + Math.max(...cardLines(card, drawn).map(width)))
 }
 
-/** What the next session's Claude reads about steps carried over from an earlier one in this project. */
-export const carriedNote = (card: StepsCard): string => {
-  const left = card.steps.map((s, i) => ({ s, n: i + 1 })).filter(x => !x.s.finished)
+const askingNote = (step: StepsStep, n: number): string[] => {
+  if (!onlyAsks(step)) return []
+  const { title, url, location, clicks, value } = step
+  return [
+    step.isAskPassed
+      ? `  step ${n} only asks Dan, and it passed when it was pinned: pinned again with exactly these fields, and "checked" beside them, no reason is asked for. ${JSON.stringify({ title, url, location, clicks, value })}`
+      : `  step ${n} only asks Dan, and nothing kept says it passed: pin it again only with a true reason as its "needs", and its "quote" where that kind takes one. Otherwise do what you recommend, list it under "Decided for you", and leave it off the card, or where that leaves no step to pin, pin it alone with "checked" already-done, which needs no reason and clears it.`,
+  ]
+}
+
+export const carriedNote = (card: StepsCard): string | null => {
+  const left = card.steps.map((s, i) => ({ s, n: i + 1 })).filter(x => !x.s.finished && !isQuestionRow(x.s))
+  if (left.length === 0) return null
   return [
     `Manual steps carried over from an earlier session in this project, not yet shown to Dan: "${card.heading}".`,
-    ...left.map(({ s, n }) => `- step ${n}: ${s.title} (${s.url ?? s.location})`),
-    // The tool is the only way out: a card whose every step is already-done is not pinned and the
-    // kept steps are cleared, where saying so in a reply would leave them to come back (#708).
+    ...left.flatMap(({ s, n }) => [`- step ${n}: ${s.title} (${s.url ?? s.location})`, ...askingNote(s, n)]),
     'Before they are shown, check each against the current state, then pin them again with the manual-steps steps tool, checked set for each: already-done for one you find done. Do that even when every one is done, since that is what clears the kept steps; otherwise they come back at every session start here.',
   ].join('\n')
 }

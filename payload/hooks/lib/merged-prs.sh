@@ -1,9 +1,3 @@
-# merged-prs.sh: whether a branch's work has landed, read from its merged pull request
-# (claude-config#1198, #1199). Sourced, never run: by check-stale-worktrees.sh, which removes the
-# agent worktrees whose work has landed, and by claude-sync, which stops telling a finished
-# worktree to pull. One reading for both, so the tool that removes a worktree and the tool that
-# calls it finished cannot disagree about which ones are finished (L261).
-#
 # WHY A MERGED PR AND NOT ANCESTRY. This repo squash merges, so no merged branch is ever an
 # ancestor of main and every local way of asking reports every branch as unmerged (L642).
 #
@@ -82,4 +76,47 @@ pr_landing(){
 $list
 EOF
   printf '%s\t%s\n' "$verdict" "$num"
+}
+
+merged_heads(){
+  local dir="$1" list="$2" out b oid n line
+  [ -n "$list" ] || return 0
+  out="$(printf '%s\n' "$list" | awk -F '\t' '{ print $2 "^{commit}" }' | git -C "$dir" cat-file --batch-check 2>/dev/null)" || return 1
+  [ "$(printf '%s\n' "$list" | grep -c '')" = "$(printf '%s\n' "$out" | grep -c '')" ] || return 1
+  while IFS=$'\t' read -r b oid n <&3 && IFS= read -r line <&4; do
+    case "$line" in
+      "$oid commit "*) printf 'here\t%s\t%s\n' "$oid" "$n" ;;
+      *) printf 'absent\t%s\t%s\n' "$oid" "$n" ;;
+    esac
+  done 3<<LIST 4<<OUT
+$list
+LIST
+$out
+OUT
+}
+
+pr_held(){
+  local dir="$1" head="$2" heads="$3" n m st oid num at="" absent=0
+  [ -n "$head" ] || { printf 'unread\t0\t\n'; return 0; }
+  n="$(git -C "$dir" rev-list --count "$head" --not --remotes 2>/dev/null)" || n=""
+  case "$n" in
+    ""|*[!0-9]*) printf 'unread\t0\t\n'; return 0 ;;
+    0) printf 'remote\t0\t\n'; return 0 ;;
+  esac
+  set --
+  while IFS=$'\t' read -r st oid num; do
+    case "$st" in
+      here) set -- "$@" "$oid"; [ "$oid" = "$head" ] && [ -z "$at" ] && at="$num" ;;
+      absent) absent=$((absent + 1)) ;;
+    esac
+  done <<HEADS
+$heads
+HEADS
+  [ $# -gt 0 ] || { printf 'unheld\t%s\t%s\n' "$n" "$absent"; return 0; }
+  m="$(git -C "$dir" rev-list --count "$head" --not --remotes "$@" 2>/dev/null)" || m=""
+  case "$m" in
+    ""|*[!0-9]*) printf 'unread\t0\t\n' ;;
+    0) printf 'held\t%s\t%s\n' "$n" "$at" ;;
+    *) printf 'unheld\t%s\t%s\n' "$m" "$absent" ;;
+  esac
 }

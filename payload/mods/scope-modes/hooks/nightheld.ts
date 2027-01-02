@@ -1,4 +1,7 @@
+import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { gitEnvNamed, type ReadCmd } from './gitplace.ts'
 import { MODE_DEF } from './modes.ts'
+import { mergeRunOf } from './winddown.ts'
 import { PRIVATE_PAGE } from './mod-kit/deliver.ts'
 import { overnightData } from './overnightdata.ts'
 
@@ -78,3 +81,105 @@ export const heldAtWake = (held: readonly HeldDelivery[]): string => {
     overnightData({ holds: 'the calls this session made overnight that were held until Dan woke', offer: 'delivered to Dan as each call was made; none is offered through a picker', lines: held.map(h => h.call) }),
   ].join('\n')
 }
+
+export type HeldDatabase = { deletes: boolean; why: string; unjudged?: true }
+export type HeldRefused = HeldDelivery & { why?: string; database?: HeldDatabase }
+type StoredHeld = { label: string; call: string; why?: unknown; banned?: unknown; database?: unknown }
+
+const MARK_UNREAD = 'the reason it was held could not be read from what this session kept'
+
+export const heldDatabaseOf = (stored: unknown): HeldDatabase | undefined => {
+  if (stored === undefined) return undefined
+  const mark = stored !== null && typeof stored === 'object' ? (stored as { deletes?: unknown; why?: unknown; unjudged?: unknown }) : {}
+  const why = typeof mark.why === 'string' ? mark.why.trim() : ''
+  if (typeof mark.deletes !== 'boolean' || !why) return { deletes: mark.deletes === true, why: MARK_UNREAD }
+  return { deletes: mark.deletes, why, ...(mark.unjudged === true && !mark.deletes && why !== MARK_UNREAD ? { unjudged: true as const } : {}) }
+}
+
+export const neverJudged = (stored: unknown): boolean => heldDatabaseOf(stored)?.unjudged === true
+
+const weight = (mark: HeldDatabase): number => (mark.deletes ? 3 : mark.why === MARK_UNREAD ? 2 : mark.unjudged ? 0 : 1)
+
+export const outweighs = (kept: HeldDatabase, newer: HeldDatabase): boolean => weight(kept) > weight(newer)
+
+export type HeldBranch = string | null
+
+const branchKept = (stored: unknown): HeldBranch | undefined => (stored === null || (typeof stored === 'string' && stored !== '') ? stored : undefined)
+
+export const branchOfReading = (reading: unknown): HeldBranch | undefined =>
+  reading === null ? null : typeof reading === 'object' ? branchKept((reading as { branch?: unknown }).branch ?? undefined) : undefined
+
+export const comesOffOnceRun = (row: { banned?: unknown; database?: unknown; folder?: unknown; branch?: unknown }, sentFrom: { folder: string; branch: HeldBranch | undefined }): boolean => {
+  const heldOn = branchKept(row.branch)
+  return (
+    !row.banned &&
+    (row.database === undefined || neverJudged(row.database)) &&
+    typeof row.folder === 'string' &&
+    row.folder !== '' &&
+    row.folder === sentFrom.folder &&
+    heldOn !== undefined &&
+    heldOn === sentFrom.branch
+  )
+}
+
+type Returned = { deny?: unknown; isError?: unknown; result?: unknown; text?: unknown }
+
+const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
+
+const resultOf = (r: Returned): { backgroundTaskId?: unknown; interrupted?: unknown; stdout?: unknown } => (typeof r.result === 'object' && r.result !== null ? r.result : {})
+
+export const wentToBackground = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
+  tool === 'Monitor' || input.run_in_background === true || typeof resultOf(r).backgroundTaskId === 'string' || MOVED_TO_BACKGROUND.test(String(r.text ?? '').trimStart())
+
+const endedUninterrupted = (tool: string, r: Returned): boolean => {
+  const result = resultOf(r)
+  return tool === 'Bash' ? result.interrupted === false && typeof result.stdout === 'string' : result.interrupted !== true
+}
+
+export const ranToItsEnd = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
+  !r.deny && !r.isError && endedUninterrupted(tool, r) && !wentToBackground(tool, input, r)
+
+const HANDS_THE_WORK_ON: ReadonlySet<string> = new Set(['tmux', 'screen', 'coproc', 'launchctl', 'at', 'open', 'osascript'])
+const programName = (word: string | undefined): string => (word ?? '').split('/').pop() ?? ''
+
+export const oneCommandAlone = (raw: string, commands: readonly { words: string[]; behind?: string[] }[]): boolean => {
+  const [only, ...more] = commands
+  if (only === undefined || more.length > 0) return false
+  const behind = only.behind ?? []
+  if ([...behind, only.words[0]].some(word => HANDS_THE_WORK_ON.has(programName(word)))) return false
+  return raw.trim().split(/\s+/).join(' ') === [...behind, ...only.words].join(' ')
+}
+
+const COULD_NAME_A_FOLDER: readonly RegExp[] = [
+  /^--?[^=]*(?:dir|cwd|prefix|root|tree|folder|path|config)/i,
+  /^-[A-Za-z0-9]*C/,
+  /(?:^|=)(?:\/|~|\.\.)/,
+  /\/\.\.(?:\/|$)/,
+  /\$/,
+]
+type MayMerge = ReadCmd & { gh?: ModKitGh; mergeHelper?: ModKitGh }
+const mergeNamedWhole = (c: MayMerge): boolean => mergeRunOf(c.mergeHelper ?? (c.gh?.sub === 'pr' && c.gh.act === 'merge' ? c.gh : undefined))?.repo !== undefined
+
+export const namesItsFolder = (raw: string, commands: readonly MayMerge[]): boolean =>
+  gitEnvNamed(raw, commands) ||
+  commands.some(c => !mergeNamedWhole(c) && [...(c.behind ?? []), ...c.words.slice(1)].some(word => COULD_NAME_A_FOLDER.some(names => names.test(word))))
+
+export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined
+
+export const bannedRows = (held: readonly StoredHeld[]): HeldRefused[] =>
+  held.filter(isRefused).map(h => {
+    const database = heldDatabaseOf(h.database)
+    const why = typeof h.why === 'string' ? h.why.trim() : ''
+    return { label: h.label, call: h.call, ...(why ? { why } : {}), ...(database ? { database } : {}) }
+  })
+
+export const NOT_TOLD = 'it could not be told to delete nothing'
+
+export const KEPT_AND_ASKED = ' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend, so there is no need to note it or keep it anywhere else.'
+
+export const heldKind = (d: HeldDatabase): string => (d.deletes ? 'it deletes data' : NOT_TOLD)
+
+export const heldBecause = (d: HeldDatabase): string => `${heldKind(d)}: ${d.why.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')}`
+
+export const mustAskOf = (banned: readonly HeldRefused[]): [string, string][] =>
+  banned.flatMap((b, k): [string, string][] => (b.database ? [[`9.${k + 1}`, heldKind(b.database)]] : []))

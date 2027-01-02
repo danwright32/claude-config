@@ -2,6 +2,7 @@ import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/ind
 import { EDITORS, hasFlag, type Cmd } from './nobuild.ts'
 import { GIT_PUSHES, gitEnvNamed, gitEnvSpelled, gitGlobals, gitPlace, type GitRead } from './gitplace.ts'
 import { connectorBan, expandCommands, ghBan, sendBan, serviceBan, withoutRedirects } from './nightbans.ts'
+import { KEPT_AND_ASKED } from './nightheld.ts'
 import { awakeDirOf, sleepDir } from './sleep.ts'
 import type { Spare } from './branchmerged.ts'
 import { runsCommand } from './commandtools.ts'
@@ -363,7 +364,7 @@ const besideSpare = (sub: string, args: readonly string[]): boolean => {
 }
 const PROGRAMS_BESIDE_SPARE: ReadonlySet<string> = new Set(['(', ')', 'cd', 'echo', 'printf', 'true', ':', 'grep', 'head', 'tail', 'wc', 'sort'])
 const SORT_WRITES = /^(?:-[a-zA-Z]*o|--o)/
-const typedAsItRuns = (c: Cmd): boolean => (c.behind ?? []).every(b => b === 'rtk') && !c.proxied && c.unread === undefined && !c.program
+export const typedAsItRuns = (c: Cmd): boolean => (c.behind ?? []).every(b => b === 'rtk') && !c.proxied && c.unread === undefined && !c.program
 const mayShareSpare = (c: Cmd): boolean => {
   if (!typedAsItRuns(c)) return false
   if (c.git) return besideSpare(c.git.sub ?? '', withoutRedirects(c.git.args))
@@ -473,7 +474,7 @@ const hidden = (call: OvernightCall): string | undefined => {
   if (ENV_SPLIT.test(call.raw)) return 'env splits a string into a command'
   return call.commands.some(c => name(c.words[0]) === 'eval' && c.words.slice(1).some(w => /\bgh\b/.test(w))) ? 'eval runs text naming gh' : undefined
 }
-const otherHost = (call: OvernightCall): string | undefined => {
+export const otherHost = (call: Pick<OvernightCall, 'ghHost'>): string | undefined => {
   if (!call.ghHost) return undefined
   const host = call.ghHost.trim().toLowerCase()
   if (host === 'github.com') return undefined
@@ -542,6 +543,16 @@ export const readableWay = (what: string): string | undefined =>
   what === MARK_UNNAMED || what === HOOKS_UNNAMED
     ? 'It was refused because the files it changes could not be named, not for what it does. You may send it again written so that every file it changes is a plain path in the command itself (in code, written out where the file is opened; in the shell, no variable the command does not set, no output of another command, no pattern and no whole folder), or make the change with the Edit or Write tool; either is then judged by the file it changes. Do it no other way.'
     : undefined
+
+const KEPT_FOR_MORNING = ' This session keeps it and takes it up when sleep mode ends, asking Dan only if it needs him, so there is no need to note it or keep it anywhere else.'
+
+export const overnightDeny = (what: string, kept: boolean | 'asked' = false): string =>
+  `Refused: sleep mode is on and Dan bans this while he sleeps, so this did not ${what}.${kept === 'asked' ? KEPT_AND_ASKED : kept ? KEPT_FOR_MORNING : ''} ${readableWay(what) ?? 'Do not look for another way to do it; it waits for the morning.'} Carry on with work that does not need it, or skip this issue.`
+
+export const modeCheckFailed = (modes: string, asleep: boolean, why: string): string =>
+  asleep
+    ? `Blocked overnight: ${modes} is on and its check of this call failed (${why}), so the call did not run. Try it again once; if it fails the same way, leave it for the morning and note it.`
+    : `Blocked: ${modes} is on and its check of this call failed (${why}), so the call did not run. Try it again; if it fails the same way, tell Dan.`
 
 // ---- the awake marks (#4498) ----
 

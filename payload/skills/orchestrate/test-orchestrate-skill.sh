@@ -124,6 +124,87 @@ check "#2490 agents never put a worktree in the temp folder" "$(has "$RULES" 'Ne
 check "#3028 agent rules say a refused command is final" "$(has "$RULES" 'A refused command is final.')"
 check "#3028 agent rules name every other way a refusal is never retried" "$(has "$RULES" 'never retried in pieces, as a test file, through another tool or by another agent')"
 check "#3028 agent rules say to stop and report the refusal" "$(has "$RULES" 'stop and report the refusal')"
+check "#6116 the fourth exception is a refusal sleep mode itself words, told by how it starts, and followed as often as it says" "$(has "$RULES" 'The fourth: a refusal sleep mode itself words, one that starts "Refused: sleep mode is on", "Blocked overnight:" or "Refused (scope modes, at the permission prompt): Dan is asleep", is followed in two cases: told to send the same command again, send it each time it says so, after the wait it names; told what to do first or how to write the command, do that once, and if refused again report it under item 6 (claude-config#5964, #6116).')"
+check "#6116 the fourth exception reaches no other refusal, and an override or a skip flag is never a way to send the call again" "$(has "$RULES" 'This exception reaches no other refusal, and an override or a skip flag is never a way to send the call again.')"
+check "#6116 a hold of the gate that has a builder read the project's rules is followed as its own text says, a repeated hold's stop included" "$(has "$RULES" 'A `HELD (builder-project-rules-gate.sh)` message needs no decision: do as it says, its stop on a repeated hold included.')"
+check "#6116 that gate still words its holds under the name the agent rules give, and still says when to stop" "$(gate="$DIR/../../hooks/builder-project-rules-gate.sh"; [[ "$(grep -c -F -- 'echo "HELD (builder-project-rules-gate.sh): ' "$gate" 2>/dev/null)" -ge 5 ]] && grep -q -F -- 'if it is held again with these same words, stop editing and say so in your hand back' "$gate" && echo ok || echo "the gate's holds are no longer worded that way")"
+check "#6116 no exception covers every refusal that says how to send the call again" "$(grep -F -q -- 'a refusal that itself says how to send the call again' "$RULES" && echo 'the exception for any gate is still there' || echo ok)"
+SLEEP_HOOKS="$DIR/../../mods/scope-modes/hooks"
+SLEEP_HELPER="$DIR/../../hooks/lib/merge-sleep-mode.sh"
+MERGE_HELPER="$DIR/../../hooks/lib/merge-when-ready.sh"
+SEND_AGAIN_CASES="$DIR/../../mods/scope-modes/tests/sendagain.test.ts"
+SAYS_AGAIN='[Ss]end it again|[Ss]end (the|that|the same) (command|call) again|[Rr]un the same command again|[Tt]ry it again|refusal is not final|Send it in one of those two forms|do as it says|name it, as the first argument'
+HELPER_CASES="  { at: 'merge-sleep-mode.sh', words: 'is not known. Nothing was merged. Run the same command again once that can be read or sleep mode is off.', worded: 'sleep' },
+  { at: 'merge-sleep-mode.sh', words: 'Run the same command again once that can be asked or sleep mode is off.', worded: 'sleep' },
+  { at: 'merge-sleep-mode.sh', words: 'or sleep mode is off, or have it approved first.', worded: 'bypass' },
+  { at: 'merge-sleep-mode.sh', words: 'or run the same command again once sleep mode is off.', worded: 'bypass' },"
+sleep_openings() {
+  sed -n '/^export const SLEEP_OPENINGS = \[$/,/^\]/p' "$SLEEP_HOOKS/sendagain.ts" 2>/dev/null | sed -n "s/^  '\(.*\)',\$/\1/p"
+}
+openings_quoted() {
+  local n=0 missing='' opening openings
+  openings="$(sleep_openings)"
+  while IFS= read -r opening; do
+    [[ -n "$opening" ]] || continue
+    n=$((n + 1))
+    grep -F -q -- "\"$opening\"" "$RULES" || missing="$missing [$opening]"
+  done <<< "$openings"
+  if [[ $n -lt 3 ]]; then echo "only $n openings were read from the mod's sendagain.ts"
+  elif [[ -n "$missing" ]]; then echo "not quoted in the agent rules:$missing"
+  else echo ok; fi
+}
+CASE_FIELDS="s/^  { at: '\([^']*\)', words: '\([^']*\)'.*/\1|\2/p"
+says_again_uncovered() {
+  local n=0 helped=0 hit file line at words found hits cases
+  hits="$(cd "$SLEEP_HOOKS" && grep -E -- "$SAYS_AGAIN" *.ts | grep -v -E '^[^:]+:[[:space:]]*(//|\*|/\*)' | grep -v -F 'never send it again' | grep -v '^sendagain\.ts:')
+$(grep -E -- "$SAYS_AGAIN" "$SLEEP_HELPER" 2>/dev/null | grep -v -E '^[[:space:]]*#' | sed 's/^/merge-sleep-mode.sh:/')"
+  cases="$(sed -n "$CASE_FIELDS" "$1")
+$(sed -n "$CASE_FIELDS" <<< "$2")"
+  while IFS= read -r hit; do
+    [[ -n "$hit" ]] || continue
+    file="${hit%%:*}"
+    line="${hit#*:}"
+    n=$((n + 1))
+    [[ "$file" != merge-sleep-mode.sh ]] || helped=$((helped + 1))
+    found=''
+    while IFS='|' read -r at words; do
+      [[ -n "$at" && -n "$words" ]] || continue
+      if [[ "$at" == "$file" && "$line" == *"$words"* ]]; then found=1; break; fi
+    done <<< "$cases"
+    [[ -n "$found" ]] || echo "$file: ${line:0:140}"
+  done <<< "$hits"
+  [[ $((n - helped)) -ge 10 ]] || echo "only $((n - helped)) hook lines that say to send a call again were found"
+  [[ $helped -ge 4 ]] || echo "only $helped lines of the merge helper's sleep mode file that say to run the command again were found"
+}
+helper_cases_worded() {
+  local n=0 at words worded line opening openings opens stops
+  openings="$(sleep_openings)"
+  stops="$(grep -F -- 'stop 1 "' "$SLEEP_HELPER" 2>/dev/null)"
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    n=$((n + 1))
+    opens=''
+    while IFS= read -r opening; do
+      [[ -n "$opening" && "${line#*stop 1 \"}" == "$opening"* ]] && opens=1
+    done <<< "$openings"
+    [[ -n "$opens" ]] || echo "a stop of the merge helper's sleep mode file opens with none of sleep mode's openings: ${line:0:120}"
+  done <<< "$stops"
+  [[ $n -ge 3 ]] || echo "only $n stops were read from the merge helper's sleep mode file"
+  while IFS='|' read -r at words worded; do
+    [[ -n "$words" ]] || continue
+    line="$(grep -F -- "$words" "$SLEEP_HELPER" 2>/dev/null)"
+    case "$worded" in
+      sleep) [[ "$line" == *'stop 1 "'* ]] || echo "not one of the file's own stops: $words" ;;
+      bypass) [[ "$line" != *'stop 1 "'* && ( "$line" == BY_SLEEP_AGAIN=* || "$line" == *'bypass_refuse "'* ) ]] || echo "not handed to the helper's bypass refusal: $words" ;;
+      *) echo "a case names neither kind of wording: $words" ;;
+    esac
+  done <<< "$(sed -n "s/^  { at: '[^']*', words: '\([^']*\)', worded: '\([^']*\)'.*/merge-sleep-mode.sh|\1|\2/p" <<< "$HELPER_CASES")"
+  grep -q -F -- 'bypass_refuse(){ stop 1 "Stopped: GitHub refused the merge of ' "$MERGE_HELPER" 2>/dev/null || echo "the helper's bypass refusal no longer opens as the helper's own, so whether a sleeping session may follow it has to be decided again"
+}
+check "#6116 the agent rules quote every opening the mod takes as sleep mode's own" "$(openings_quoted)"
+check "#6116 every sleep mode line that says to send a call again has its case, in the mod's sendagain test or beside this check" "$(uncovered="$(says_again_uncovered "$SEND_AGAIN_CASES" "$HELPER_CASES")"; [[ -z "$uncovered" ]] && echo ok || echo "no case for: $uncovered")"
+check "#6116 a line that says to send a call again and has no case is found, in the mod's hooks and in the merge helper's sleep mode file" "$(uncovered="$(says_again_uncovered /dev/null '')"; [[ "$uncovered" == *'deploynight.ts: '* && "$uncovered" == *'nightdatabase.ts: '* && "$uncovered" == *'merge-sleep-mode.sh: '* ]] && echo ok || echo 'a line with no case was not reported')"
+check "#6116 each stop the merge helper's sleep mode file words itself opens as sleep mode's own, and what it hands to the bypass refusal stays the helper's" "$(said="$(helper_cases_worded)"; [[ -z "$said" ]] && echo ok || echo "$said")"
 # claude-config#3173: the Slack drafts gate names one route in some of its refusals, the no network
 # wrapper, and Dan decided on 2026-11-18 that a command run under it passes. The rules say a
 # refusal that names that route may be run again that way, and only then.

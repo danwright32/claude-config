@@ -39,6 +39,18 @@ check() { if [[ "$2" == "ok" ]]; then pass=$((pass + 1)); else fail=$((fail + 1)
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/own-slack-wording.XXXXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+whole() {
+  local skill
+  skill="$(dirname "$1")"
+  mkdir -p "$WORK/whole/$(basename "$skill")"
+  local to="$WORK/whole/$(basename "$skill")/SKILL.md"
+  rm -f "$to.why"
+  if ! python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$skill" > "$to" 2> "$to.err"; then
+    cat "$to.err" "$to" | tail -1 > "$to.why"
+    : > "$to"
+  fi
+  echo "$to"
+}
 named() { echo "$(basename "$(dirname "$1")")/$(basename "$1")"; }
 flat() { tr '\n' ' ' < "$1" | tr -s ' ' > "$WORK/flat"; }
 says() {
@@ -47,6 +59,7 @@ says() {
   grep -qF -- "$2" "$WORK/flat" && echo ok || echo "$(named "$1") lacks '$2'"
 }
 old_rule_gone() {
+  [ -s "$1.why" ] && { echo "$(named "$1") could not be put back together with the parts beside it: $(cat "$1.why")"; return 0; }
   [ -s "$1" ] || { echo "$(named "$1") is missing or empty"; return 0; }
   flat "$1" || { echo "$(named "$1") could not be read"; return 0; }
   local words
@@ -79,6 +92,14 @@ check "words broken over two lines are still read" "$(says "$WORK/new-rules.md" 
 check "a rules file with no sentence of the rule of 2026-11-30 passes" "$(old_rule_gone "$WORK/new-rules.md")"
 check "a missing file is never read as saying the words" "$(caught "$(says "$WORK/none.md" 'x')")"
 check "a missing file is never read as free of the old rule" "$(caught "$(old_rule_gone "$WORK/none.md")")"
+mkdir -p "$WORK/parts"
+printf '%s\n' '## Rules' '' '**Read [part.md](part.md) before you start.**' '' 'The end.' > "$WORK/parts/SKILL.md"
+no_part="$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")"
+check "a skill pointing at a part that is not there is never read as free of the old rule" "$(caught "$no_part")"
+check "it is said in the words of what refused it, never as a missing SKILL.md" "$([[ "$no_part" == *"part.md: SKILL.md points at it and it could not be read"* ]] && echo ok || echo "$no_part")"
+printf '%s\n' '# Part' '' 'Part of [SKILL.md](SKILL.md).' '' "$OLD_TITLE" > "$WORK/parts/part.md"
+in_part="$(old_rule_gone "$(whole "$WORK/parts/SKILL.md")")"
+check "the rule of 2026-11-30 in a part moved beside a skill is caught, by its own words" "$([[ "$in_part" == *"still says '$OLD_TITLE'"* ]] && echo ok || echo "$in_part")"
 
 check "the global rules carry the rule as the item under the alert rule" "$(rule_placed "$RULES")"
 grep -F -m 1 -- "$TITLE" "$RULES" > "$WORK/rule.md" 2>/dev/null
@@ -109,7 +130,8 @@ for words in \
   'list the message under "Decided for you"' \
   'a customer, an email, a text, a screen' \
   'A Slack message he sends himself, and one to a named person' \
-  'the approval of a changelog announcement stays his' \
+  'A changelog announcement is such a draft' \
+  'nobody approves its wording before the merge (claude-config#6204)' \
   'Everything about a message code posts that is not its wording' \
   'No guard refuses such a picker' \
   'Dan asks to see' \
@@ -129,7 +151,7 @@ for words in \
   'A Slack round that is run ends like any other'; do
   check "the design-rounds skill says: $words" "$(says "$ROUNDS" "$words")"
 done
-check "the design-rounds skill holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$ROUNDS")"
+check "the design-rounds skill holds no sentence of the rule of 2026-11-30" "$(old_rule_gone "$(whole "$ROUNDS")")"
 
 for words in \
   'is settled only where its `sentTo` is our own Slack' \
@@ -137,7 +159,7 @@ for words in \
   'the wording of a message code posts only to our own Slack is the session'; do
   check "the bigger-is-better skill says: $words" "$(says "$BIGGER" "$words")"
 done
-check "the bigger-is-better skill's standing answer rests on no review that is gone" "$(old_rule_gone "$BIGGER")"
+check "the bigger-is-better skill's standing answer rests on no review that is gone" "$(old_rule_gone "$(whole "$BIGGER")")"
 
 for words in \
   'a message code posts only to our own Slack is worded by the builder' \

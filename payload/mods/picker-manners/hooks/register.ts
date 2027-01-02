@@ -2,8 +2,9 @@ import type { EngineCreateResult, EngineInterface, Register } from 'claude-code'
 import { cutCall, watchesOnly } from './mod-kit/hold.ts'
 import { errorText } from './mod-kit/skew.ts'
 import type {} from '../types/index.d.ts'
-import { interviewRunning } from './mod-kit/needsdan.ts'
-import { asksQuiet, asksToBeInterviewed, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, servedFrom, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, withoutNeeds, withOwnCall, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
+import { heardOf, interviewRunning, servedFrom, textsFrom, type Heard } from './mod-kit/needsdan.ts'
+import { afterMissed, askAgainNote, isWanted, lastAsked, missedFrom, type MissedEvent, type RefusedFor } from './missed.ts'
+import { asksQuiet, asksToBeInterviewed, choseOf, eachFault, heldToReadable, isInterview, issuesNamedIn, leftOffIssues, MORNING_CHANGED, morningUnread, needsFault, onlyPrints, owedLeftOff, ownCall, ownRepoIssues, PREFILLED, prefilled, programOf, quoteServed, refusal, startsJob, toolSaidFrom, toolWordsFrom, toolWordsSpent, typedIn, unreadRefusal, wholeOf, withoutNeeds, withOwnCall, withPasted, withSaid, withServed, withToolSaid, type OwnCall, type RanCommand } from './pickers.ts'
 import { bareIssuesIn, etDateOf, issueRefsIn, leavesUnanswered, questionWords, withQuestion } from './mod-kit/openquestions.ts'
 import { askAnyAccount, type GhRun } from './mod-kit/ghaccounts.ts'
 import { allowanceLib, allowanceRun, throughAllowance } from './mod-kit/ghallowance.ts'
@@ -35,6 +36,8 @@ import { morningId, sameCall } from './mod-kit/morningpicker.ts'
 const quietRef = { plugin: 'picker-manners', key: 'quiet' } as const
 
 const saidRef = { plugin: 'picker-manners', key: 'said' } as const
+const pastedRef = { plugin: 'picker-manners', key: 'pasted' } as const
+const missedRef = { plugin: 'picker-manners', key: 'missed' } as const
 const quotedRef = { plugin: 'picker-manners', key: 'quoted' } as const
 const toolSaidRef = { plugin: 'picker-manners', key: 'toolSaid' } as const
 const interviewRef = { plugin: 'picker-manners', key: 'interview' } as const
@@ -68,16 +71,58 @@ const dansWords = async ($: EngineInterface, origin: { readonly kind?: string } 
   }
 }
 
+let toldNotMissed = false
+const missedFailed = ($: EngineInterface, err: unknown): void => {
+  if (toldNotMissed) return
+  toldNotMissed = true
+  $.ui.log(`Picker manners could not keep which question was refused (${errorText(err, 'picker-manners')}), so asking where the picker is may not bring that question back in this session.`)
+}
+const keepMissed = async ($: EngineInterface, events: readonly MissedEvent[]): Promise<string | undefined> => {
+  try {
+    const missed = missedFrom((await $.state.get(missedRef)).value)
+    const now = events.reduce(afterMissed, missed)
+    if (now !== missed) await $.state.set(missedRef, now)
+    return askAgainNote(missed, now)
+  } catch (err) {
+    missedFailed($, err)
+    return undefined
+  }
+}
+const wantedNow = async ($: EngineInterface, one: unknown): Promise<boolean> => {
+  const { asked, whole } = wholeOf(one)
+  try {
+    return isWanted(missedFrom((await $.state.get(missedRef)).value), asked, whole)
+  } catch (err) {
+    missedFailed($, err)
+    return false
+  }
+}
+const refusedOf = (because: RefusedFor, questions: readonly unknown[]): MissedEvent => ({ kind: 'refused', because, questions: questions.map(one => wholeOf(one).asked) })
+
 let toldNotKept = false
-const keepSaid = async ($: EngineInterface, text: string): Promise<void> => {
+const keepSaid = async ($: EngineInterface, text: string): Promise<string | undefined> => {
   try {
     const said = (await $.state.get(saidRef)).value ?? []
     const now = withSaid(said, text)
     if (now !== said) await $.state.set(saidRef, now)
+    const pasted = textsFrom((await $.state.get(pastedRef)).value)
+    const more = withPasted(pasted, text)
+    if (more !== pasted) await $.state.set(pastedRef, more)
   } catch (err) {
-    if (toldNotKept) return
-    toldNotKept = true
-    $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+    if (!toldNotKept) {
+      toldNotKept = true
+      $.ui.log(`Picker manners could not keep what you typed (${errorText(err, 'picker-manners')}), so a question that quotes you may be refused in this session.`)
+    }
+  }
+  return keepMissed($, [{ kind: 'typed', text }])
+}
+
+const heardNow = async ($: EngineInterface): Promise<Heard> => {
+  const [said, pasted] = [(await $.state.get(saidRef)).value, (await $.state.get(pastedRef)).value]
+  try {
+    return heardOf(said, pasted, (await $.state.get({ plugin: 'handoff', key: 'carried' } as never)).value)
+  } catch (err) {
+    return heardOf(said, pasted, { missing: errorText(err, 'picker-manners') })
   }
 }
 
@@ -288,7 +333,8 @@ const ownDialog = async ($: EngineInterface, call: Record<string, unknown>): Pro
 const withEachReason = async ($: EngineInterface, call: Record<string, unknown>, why: string): Promise<string> => {
   const metadata = call.metadata as { source?: unknown } | undefined
   if (morningId(metadata?.source) !== undefined || (await interviewNow($)) === 'running' || (await ownDialog($, call))) return why
-  const faults = eachFault((call.questions as readonly unknown[] | undefined) ?? [], metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($))
+  const heard = await heardNow($)
+  const faults = eachFault((call.questions as readonly unknown[] | undefined) ?? [], metadata, heard.said, servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($), heard)
   return faults === undefined ? why : `${why} ${faults}`
 }
 
@@ -327,8 +373,15 @@ export const register: Register = on => {
       quiet: (await $.state.get(quietRef)).value ?? false,
       source: (e.metadata as { source?: string } | undefined)?.source,
     })
-    if (why) return { deny: (e.questions ?? []).length > 1 ? await withEachReason($, e as unknown as Record<string, unknown>, why) : why }
-    if (prefilled((e as { answers?: unknown }).answers)) return { deny: PREFILLED }
+    if (why) {
+      if ((e.questions ?? []).length < 2) return { deny: why }
+      await keepMissed($, [refusedOf('several', e.questions ?? [])])
+      return { deny: await withEachReason($, e as unknown as Record<string, unknown>, why) }
+    }
+    if (prefilled((e as { answers?: unknown }).answers)) {
+      await keepMissed($, [refusedOf('prefilled', e.questions ?? [])])
+      return { deny: PREFILLED }
+    }
     if (morningId((e.metadata as { source?: unknown } | undefined)?.source) !== undefined) {
       const fault = await morningFault($, e as unknown as Record<string, unknown>)
       if (fault !== undefined) return { deny: fault }
@@ -364,7 +417,10 @@ export const register: Register = on => {
       // and one for its reason past the rows every other picker is held to (#4178).
       const unread = askFault(e as unknown as Record<string, unknown>, [], biggerSpareRows(source, question))
       if (unread !== undefined) {
-        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) return { deny: unreadRefusal(unread, question, source) }
+        if (!(await ownDialog($, e as unknown as Record<string, unknown>))) {
+          await keepMissed($, [refusedOf('unread', e.questions ?? [])])
+          return { deny: unreadRefusal(unread, question, source) }
+        }
         ownUnread = true
       } else if (typeof source !== 'string') {
         // #4512: a session's own picker set in columns is asked as labeled lines, which is what
@@ -380,8 +436,10 @@ export const register: Register = on => {
       }
     }
     const interview = await interviewNow($)
-    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, (await $.state.get(saidRef)).value ?? [], servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($))
-    if (unstated !== undefined && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+    const heard = await heardNow($)
+    const unstated = interview === 'running' ? undefined : needsFault(e.questions ?? [], e.metadata, heard.said, servedFrom((await $.state.get(quotedRef)).value), await toolSaidNow($), heard)
+    if (unstated !== undefined && !(await wantedNow($, e.questions?.[0])) && !(await ownDialog($, e as unknown as Record<string, unknown>))) {
+      await keepMissed($, [refusedOf('reason', e.questions ?? [])])
       if (interview !== 'over') return { deny: unstated }
       await setInterview($, false)
       return { deny: `${unstated} ${INTERVIEW_OVER}` }
@@ -389,7 +447,7 @@ export const register: Register = on => {
     const r = await next(sent)
     if (interview === 'running' && !r.deny && heAnswered(r)) await interviewHeard($)
     if (interview !== 'running' && unstated === undefined && !r.deny) await keepServed($, e.questions ?? [], sent.questions ?? [], e.metadata, r)
-    // #1279: a question about an issue goes into that issue's Open questions.
+    if (!r.deny) await keepMissed($, choseOf(e.questions ?? [], (r as { result?: unknown }).result, sent.questions ?? []).map((one): MissedEvent => ({ kind: 'answered', question: wholeOf(one).asked, whole: wholeOf(one).whole })))
     const answers = (r as { result?: { answers?: Record<string, unknown> } }).result?.answers
     // A multi-select answer arrives as a list, and is an answer all the same (lessons review).
     const given = answers?.[question]
@@ -466,13 +524,13 @@ export const register: Register = on => {
   // (#1135). A plugin's prompt, a handoff's opening one included, a peer's or a notice is not his.
   on('prompt.submit', async ($, e, next) => {
     if (!(await dansWords($, e.origin))) return next(e)
-    await keepSaid($, e.text)
+    const askAgain = await keepSaid($, e.text)
     if (asksQuiet(e.text) && !(await $.state.get(quietRef)).value) {
       await $.state.set(quietRef, true)
       $.ui.invalidate('prompt.section')
       $.ui.log('Next issue pickers are off for this session; /pickers on brings them back.')
     }
-    return next(e)
+    return next(askAgain === undefined ? e : { ...e, context: [...(e.context ?? []), askAgain] })
   })
 
   on('prompt.section', { name: 'memory' }, async ($, e, next) => {
@@ -491,6 +549,8 @@ export const register: Register = on => {
   const jobStarting = new Set<string>()
   const ownCalls = new Map<string, OwnCall>()
   on('session.append', { door: 'response' }, async ($, e, next) => {
+    const reply = e.message.content.map(b => ((b as { type?: unknown }).type === 'text' ? String((b as { text?: unknown }).text ?? '') : '')).join('\n')
+    if (e.agentId === undefined && lastAsked(reply) !== undefined) await keepMissed($, [{ kind: 'said', reply }])
     for (const b of e.message.content) {
       const call = b as { type?: unknown; id?: unknown; name?: unknown; input?: object }
       if (call.type !== 'tool_use' || typeof call.id !== 'string') continue

@@ -823,7 +823,9 @@ test('a claim written over a live claim under another offer says so in its answe
   expect(passesKept(w).map(p => p.offer)).toEqual(['o2'])
 })
 
-test('a claim that replaces a live claim under another offer and sets aside a pass that does not read says both, the claim it replaced first', KIT, async ($, on) => {
+const SEARCHED = 5_000
+
+test('a claim that replaces a live claim under another offer and a pass that does not read names the claim in its answer, and Dan is shown the pass once it is removed', KIT, async ($, on) => {
   const w = await app($, on)
   await answered($, w, 'o1')
   await tool($, CLAIM, { offer: 'o1', path: FILE })
@@ -832,10 +834,13 @@ test('a claim that replaces a live claim under another offer and sets aside a pa
   await answered($, w, 'o2')
   const r = await tool($, CLAIM, { offer: 'o2', path: FILE })
   expect(r.deny).toBeUndefined()
-  expect(said(r)).toContain(
-    " It lasts until the guard sees this branch's pull request merge, or until it has gone 14 days without use. It replaces the claim under offer o1 that 12-faster-report in app was built under. The guard kept 1 pass for it that did not read as one (its kind is none a pass has), and this claim replaces it: its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
-  )
+  expect(r.result).toMatch(/ It lasts until the guard sees this branch's pull request merge, or until it has gone 14 days without use\. It replaces the claim under offer o1 that 12-faster-report in app was built under\.$/)
+  w.logs.length = 0
+  await w.clock.advance(SEARCHED)
   expect(w.store[elsewhere]).toBeUndefined()
+  expect(w.logs).toEqual([
+    "The bigger is better guard replaced 1 pass it kept that did not read as one (its kind is none a pass has) with a claim under Dan's pick; its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.",
+  ])
 })
 
 // ---- A Claude Code older than the store's versions ----
@@ -1135,14 +1140,10 @@ test('#4768: every decisions line that says a pass was replaced says it as a lis
   ])
   expect(replaced.filter(([kind]) => kind === 'claimed')).toEqual([
     ['claimed', [{ what: 'pass', kind: 'exempt' }]],
-    [
-      'claimed',
-      [
-        { what: 'pass', kind: 'claimed', offer: 'o1' },
-        { what: 'unread', why: 'its kind is none a pass has' },
-      ],
-    ],
+    ['claimed', [{ what: 'pass', kind: 'claimed', offer: 'o1' }]],
   ])
+  await w.clock.advance(SEARCHED)
+  expect(w.events().filter(l => l.kind === 'damaged-passes-removed')).toMatchObject([{ subject: `${APP}@12-faster-report`, replaced: [{ what: 'unread', why: 'its kind is none a pass has' }] }])
   for (const l of w.decisions()) expect(Object.keys(l)).not.toContain('replacedOffer')
 })
 

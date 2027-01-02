@@ -412,7 +412,20 @@ choices, from the plan Dan approved on #4036 on 2026-12-02 ("Approve as recommen
   2026-12-02 and 22 at 00:25 AM ET on 2026-12-03 (725 processes, load average 21.8), so 300 is about
   14 times ordinary. The measured climb on 2026-12-01 was about 33 new processes a second, so 300 to
   the 10,666 limit is about five minutes, and the threshold decides false alarms rather than how much
-  warning there is. The hourly log exists to replace this with a week's measurement (plan step 23).
+  warning there is. The hourly log then measured it (plan step 23): in about 450 hours on the
+  personal MacBook no readable command passed 161 copies, and Dan kept 300 on 2026-12-27.
+- **Processes that cannot be read are not one command** (Dan, 2026-12-27: "Keep 300, leave the unread
+  group out"). They were first grouped by program name, so that a runaway of half dead processes
+  would show. That group is many different commands: it reached 265 in those hours, near a false
+  alarm, and could hide the readable command under it. What this gives up is a warning at 300 for a
+  runaway whose copies cannot be read, which now warns only at half the limit. A poll that read
+  nothing cannot tell that a command has stopped, so it does not count toward ending a warning
+  unless the whole total is below half the threshold. Nor does a poll in which the highest count
+  plus the rise in unread processes since the warning began reaches half the threshold: on a live
+  Mac something is always readable while the runaway's own copies may not be. The rise is measured
+  from the fewest unread in any poll of the warning, so ones that left and others that came are not
+  taken for the same. What that gives up is that a warning can outlast its runaway while the unread
+  number stays high for another reason.
 - **Half the per user limit as well**, so a runaway spread over many different lines is not missed.
 - **Every 20 seconds.** Measured on 2026-12-03 at 00:38 AM ET while the load average was 113: 0.030 s
   of CPU per poll (median of 12, range 0.028 to 0.034), about 130 CPU seconds a day, and 29 MB
@@ -484,6 +497,80 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   What the job removes is otherwise unchanged. Counts now run `tools/record-copy.py` first, which
   reads the kinds from `transcript_files` here, refuses a window longer than the records reach, and
   copies the window to `~/.claude/state/record-copies`, so a recount reads the same set.
+- **One reader states the window with every count (#5949).** The copy above was a step a count could
+  skip, and three December counts did: each listed the folder itself and gave the age of its oldest
+  file, a plugin's log, as its window, 261 days over transcripts kept 30 and 14. So the listing moved
+  out of `tools/record-copy.py` into `hooks/lib/transcript_records.py`, which says how far back each
+  kind reaches whenever it is asked for files. A kind reaches as far as the nearer of its oldest
+  record and the last removal less 14 days, since an old file left behind proves nothing about the
+  ones that went with its age. The counting tools under `tools/` use it.
+- **The check on a script that lists the folder itself tells and never refuses (#5949).** A refusal
+  was to be built only if no harmless past script would have been stopped. Of 293 past scripts that
+  name the folder, the rule meets 239, and 15 of those are no count: copies of installed libraries
+  and of their tests, and searches for one record. Refusing would need those told apart, which the text of a
+  script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
+
+### A live session's scratchpad is guarded at the hand back (#4056)
+
+The daily removal above reaches only an ended session, and a session that orchestrates for days is
+never one: on 2026-12-01 such a session's scratchpad held 19 GB when the disk ran out. What it does
+is README "What an agent leaves in the scratchpad" and "The low free space warning". The choices:
+
+- **A separate guard from #3235, not a kind for disk-clean.** disk-clean judges a session from the
+  outside, after it has ended, by quiet and the registry; a live session's folders are being
+  written as it reads them, and only the session knows which are finished. The hand back is the
+  one moment both are known: the agent is done with its folder, and the session is about to read.
+- **The hand back report carries it, not a prompt hook.** A hand back that arrives while the
+  orchestrating session is busy is a queued message that runs no prompt hook (475 of 843 hand
+  backs in that session), so only the report itself reaches the session every time. A PreToolUse
+  hook could rewrite the report (`updatedInput`), but that was not measured to work on the hand
+  back tool, and a refusal there is (agent-leftovers-gate.sh has refused hand backs since #3561).
+  The cost is one extra round trip for an agent when there is something to say; below 100 MB in
+  its own folder and 2 GB in the scratchpad, and with the free space check answering neither 3 (under
+  the floor) nor 4 (falling fast toward zero), nothing is asked.
+- **Extended into agent-leftovers-gate.sh, as a second reader.** That gate already owns "what an
+  agent leaves behind at its hand back" for processes; a second hook on the same event would have
+  repeated its payload reading, sleep handling, spool and refusal count.
+- **A hand back it cannot read is let through, saying the check did not run.** The gate reports what
+  an agent left and stops nothing, and what makes a payload unreadable is not something the agent can
+  change, so a refusal there would take away the hand back with no remedy (#3561).
+- **Whose folder, when finished and which hand back are one question, answered from evidence.** The
+  first version took a folder an agent named in any command as its own, a hand back it let through as
+  the agent's end, and one count of refusals for the agent's whole life. The opening review found
+  what each cost: an agent that had only listed a folder was told to remove it, a folder was offered
+  as finished while a later hook sent its agent back, and a fix round was never asked. So a folder is
+  owned by a write or by being the one folder the brief names, it is finished by its agent's stop
+  while nobody at work names it, and the count belongs to one accepted hand back. Every doubt falls
+  on the side that leaves files alone: an unread command owns nothing, and an unread folder or an
+  agent with no recorded stop finishes nothing. The price is a folder nobody is asked about, which
+  still counts in the total and in what is not known to be finished.
+- **It never removes.** Who removes is who owns the files: the agent its own, the session the
+  finished folders of its own scratchpad (L9). The refusal names what to remove first.
+- **The warning rides on PostToolUse and PostToolUseFailure, not PreToolUse.** After a command
+  runs, nothing a hook does can hold that command up or refuse it, which is right for a notice on
+  every Bash call of every agent. The answer is reused for a minute, so the check's own readings
+  are not taken every few seconds. It is a hook of its own beside the prompt's: a prompt hook's
+  plain output is context and a tool call hook's is lost, so one script serving both could print
+  words that reach nobody, and the scan for that (`test-hook-notice.sh`) reads a script as a whole.
+- **An event says only what it measured, and reads the rest from a record.** Several events
+  describe one folder or one warning (a hand back, its retry, the stop after it, a later hand back;
+  a prompt and a tool call), and each is a process of its own that knows nothing of the others.
+  Written as if each were the only one, they contradict or repeat each other: a stop said a report
+  did not name a folder when a stop reads no report, and a tool call answered from a reading older
+  than the one a prompt had just acted on. So what each event leaves for the next has one home per
+  hook (the session's record in `lib/agent-scratch.py`, the hearers' records and the last reading
+  in `lib/free-space-answer.sh`), every event reads and writes it, and a sentence about something the
+  event did not measure is worded as what the record holds. Whether a report arrived is the one fact
+  the record cannot hold: this hook runs before the others on the same event, so a hand back it lets
+  through can still be refused, and the stop then kept quiet about a folder nobody had been told of.
+  So the stop reads the reports that were accepted from the agent's transcript, by the same rule for
+  naming a folder. It waits up to 3 seconds for an answer not yet written, since whether Claude Code
+  has written it by the time the stop runs was not measured.
+- **A reading that has to guess gives no owner.** The review of the first version found the same
+  fault in several programs: a `-` taken for a file, an option's value for a destination, a word only
+  the shell can finish for a path. Each made another agent's folder this one's, and the refusal then
+  told an agent to clear it. So one function decides which word is a place, each program lists the
+  options it knows, and an option outside the list gives nothing (L192).
 
 ### Keeping the test runner's boundary at one directory
 
@@ -2203,6 +2290,20 @@ name their own organisation. The merge gate has no override, and the push refusa
 though the push gate's own `SKIP_SCANNERS_CHECK=1` still skips everything it does; the merge gate
 reads the commit messages too, so a message pushed past the one is judged by the other. Both now
 match work repository names as well (#2111, below the #2105 record).
+
+A pull request of 100 commits or more used to be refused at the merge, since gh's one answer holds
+100 of its commits and the rest would pass unread. The only way through was to squash the branch
+and force push, which sleep mode refuses, so a finished pull request waited for morning (#5965).
+The gate now reads every commit, 100 to a request, from GitHub's REST comparison of the base and
+head commits the pull request names, and reads the pull request once more after the last page. Two
+commits name a list no push can change, so the pages cannot shift under the read, and the second
+read catches a head that moved meanwhile. The route was chosen by measurement on a public pull
+request of 1,370 commits (2026-12-31): the pull request's own commit list stops at 250 in REST and
+in GraphQL, where it still states the total of 1,370, GraphQL's comparison stopped short as well,
+and the REST comparison gave all 1,370 in 14 pages of about a second each. A list is passed only
+when the count read, the total every page states and the pull request's own count are one number of
+distinct commits at an unmoved head; anything else, a failed page and a spent read budget included,
+refuses in its own words. That budget is what bounds the length: about a thousand commits fit.
 
 So does a copy of the tool with no scanner beside it (#1621). #1568 let that send go ahead with a
 notice, on the reasoning that only a copy run outside its checkout lacks the scanner and several
@@ -5054,23 +5155,94 @@ is held whole") and `hooks/test-check-home-paths.sh` (the `--files0-from` cases)
 
 A pull request labelled `changelog/announce` carries a post that is drafted for agents once the
 change is live, and Dan's words for the label were "it should ask me before applying the label".
-The README says how he is asked and what counts. These are the choices behind it. Those marked as
-the builder's were made by the sessions that built it, not by Dan, and are his to change.
+From 2026-11-25 that was held as his approval of the wording before the merge. He removed it on
+2027-01-01 (#6204, by picker, "Remove it"): the announcement is only ever saved as a Slack draft
+that he sends himself, so he reads and edits the wording there, and a merge no longer waits for
+him. These are the choices behind what was built, then and now. Those marked as the builder's were
+made by the sessions that built it, not by Dan, and are his to change.
+
+What #6204 changed, so the rest of this section reads true:
+
+- **Nothing asks for his approval of the wording.** The merge gate no longer runs the library's
+  `check --claim`, and the label hook no longer looks an approval up or reads a picker about
+  wording. Sessions write the wording, the merge goes ahead, and nothing reaches anyone until he
+  presses send. A bullet below marked "(removed by #6204)" records a choice behind code that no
+  hook calls any more. That code is still in `lib/announce-approval.py` (`check`, `approvals()`,
+  the claim under a lock), left in place because #6204 removed the approval and
+  deleted no file, and a record written before still holds its `approved` lines and claims, which
+  `list` reads as before.
+- **The gate records the wording it let through, and an announcement it cannot record does not
+  merge.** One `used` line: the hash of the Announcement block as GitHub holds it at the merge, the
+  pull request and the issues it closes. The is it live card and the dev update draft an
+  announcement only when it is the wording on the latest such line for that pull request
+  (`lib/announce-compare.js`, which also still reads a claim line written before). Ruled out:
+  letting the merge through when the line cannot be written, which would merge an announcement
+  nothing could ever draft, with the remedy (a record that takes a line) always open.
+- **What the wording may hold is judged as before**, by the merge gate and, early, by the label
+  hook (`announcementRefusal`, #3846), and so is the check that a feature he said yes to announcing
+  does not finish under another label (#3669).
+- **A noticeable change says yes or no on telling agents.** Where the registry entry names an
+  announcements channel, a pull request under `changelog/visible` carries an `## Agents` heading
+  with one line, `No: <reason>`, and a yes is the announce label with its post. The rule is
+  `gateRefusal`'s alone: `parseEntry` also reads merged history, and a rule there would turn every
+  change merged before it into a gap in the dev update. A reason that says nothing is a short list
+  of placeholder words plus a reason holding no letter or digit (the builder's). No length floor
+  was set, because no real reason had been written to measure one against (L172).
+- **Sessions read the rule in one file, and no channel is said aloud (#6206).** The gate refuses at
+  the merge, the last moment to learn a post was owed, so the question is also asked at discovery or
+  planning and when the pull request is written. `skills/milestone/ANNOUNCING.md` holds it and every
+  other instruction points there, because the feature interview still said the wording needed his
+  approval after #6204 removed that. Its two examples are put to the gate by a test, since an example
+  is copied more faithfully than the rule beside it (L562). Until then the interview said nothing
+  where a repository named no channel, so a change to what people do in an app could ship with Dan
+  never hearing that nobody would be told; now that is one line to him. Whether a whole feature is
+  announced is still his answer (#3669).
+- **The answer is one line, read as GitHub shows the description** (review of #6204). The first
+  build joined every line under the heading into the reason, so a bare `No` passed whenever the
+  block was last: the session link every description here ends with became its reason. Now the
+  answer is the first line under the heading that is not blank, and only that line, and a reason
+  that is only a link or only a closing reference says nothing. Ruled out: reading on to the next
+  heading and dropping links, which still takes any sentence that follows (a test note, a
+  sign off) as the reason. The cost is known: a reason written on the line below its No is
+  refused, in words that say to put it on the same line. The heading is found only outside code
+  fences and HTML comments and needs its space, because a heading GitHub does not show answers
+  nothing a reader can see; a No in bold or behind a list mark is taken, and an HTML comment
+  between heading and answer is skipped, so a template's hint does not refuse an honest No. A
+  comment and a fence are told as GitHub tells them (second review of #6204): a comment that runs
+  over lines opens only where its opener starts the line, after at most three spaces, and an
+  opener later in a line counts only when its closer is on that same line, so a sentence that
+  names the opener hides no heading below it. A comment opened at the start of a line and never
+  closed still hides the rest. A line of backticks that holds another backtick after the run is
+  inline code, not a fence. Left as it is, and permissive: a closer followed by a heading on one
+  line reads as a heading, where GitHub shows none. This reading is the Agents block's alone:
+  Changelog and Announcement blocks are read as before.
+- **A refusal that points at the announce label says the post comes first** (review of #6204).
+  The label hook refuses the label on a description with no post, so "relabel, then write the
+  post" drew a second refusal.
+- **A line is written whenever the latest line of that pull request holds another hash** (review
+  of #6204). The first build wrote nothing for wording a pull request had recorded before, so
+  wording A, then B, then A left B as the latest: the wording that merged read as changed and was
+  never drafted. Within one wording the earlier rule stands: unread once, then the issues once.
+- **The override clears a missing yes or no** (the builder's). `ALLOW_UNTAGGED_MERGE=1` already lets
+  a pull request with no label at all through, so refusing the one that carries more of its record
+  would close nothing: the label would come off and the same command would merge it. The refusal
+  does not print the override, since its remedy, one line, is always open.
 
 - **The rule is held at the merge, and the label hook is only the early refusal.** Every session
   route to a merge passes `require-changelog-tag.sh`, which reads the pull request itself. A label
   can be put on by routes no hook can read (a name built at run time, a script, GitHub's own page),
   so guarding only the commands that add it was ruled out before anything was built.
   `announce-label-ask.sh` exists so the ordinary command is refused early, with the remedy, and the
-  label is not left sitting on wording nobody asked him about.
+  label is not left sitting on a post the merge would refuse.
 - **A deny, never an ask.** A permission prompt shows the command and not the wording, and sleep
   mode can answer one with Dan asleep, which is the reason `db-write-ask.sh` records for the same
-  choice. The only thing that clears either refusal is his answer in the picker.
-- **The file is hashed, never a hash the session gives.** A hash in the picker's metadata is not
+  choice. Until #6204 the only thing that cleared either refusal was his answer in the picker;
+  now it is wording the merge takes.
+- **The file is hashed, never a hash the session gives (removed by #6204).** A hash in the picker's metadata is not
   read at all. The library hashes the file he was shown, through `changelog-entry.js`'s one
   normalised form, and the merge gate hashes the block GitHub holds through the same function, so
   there is one normaliser and the two sides cannot drift (L370).
-- **"Opened in front of him" is read from the transcript.** The approval counts only when a Bash
+- **"Opened in front of him" is read from the transcript (removed by #6204).** The approval counts only when a Bash
   call that is nothing but a BBEdit open of the file finished before his answer, and nothing of the
   session's touched the file between the two. Any Bash command naming the file's name in that
   window voids the approval, a plain `cat` included, because a read cannot be told from a write
@@ -5081,8 +5253,10 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   `lib/db-apply-approval.py` by its path and calls its checks, so a picker that was prefilled,
   timed out, carried two questions or could not be read as written is refused by the same code that
   refuses it for a database change.
-- **The record is guarded by the hook that reads it.** An approval is a line in a file under
-  `~/.claude/state`, so a session that could append a line could approve its own wording. The label
+- **The record is guarded by the hook that reads it.** An approval was a line in a file under
+  `~/.claude/state`, so a session that could append a line could approve its own wording. Since
+  #6204 the lines that decide anything are the wording a pull request merged on and his answers
+  about announcing a feature, and a session that could append one could write either. The label
   hook is therefore registered for the edit tools as well as Bash (the issue says Bash), and
   refuses an edit under the record's folder and a shell command naming it that is not one only
   reading it (the builder's). A script that builds the path at run time is not seen.
@@ -5091,15 +5265,15 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   asks GitHub (the builder's). It carries each closed issue's milestone, which the later check
   that a feature Dan said yes to announcing does not finish under another label reads. Issues that
   cannot be read are recorded as unread with why, never as an empty list, and block nothing.
-- **One approval covers one pull request** (Dan, 2026-11-25, by picker: "One approval, one pull
-  request"). Ruled out: wording that stays approved for any later pull request, which would merge a
+- **One approval covers one pull request (removed by #6204)** (Dan, 2026-11-25, by picker: "One
+  approval, one pull request"). Ruled out: wording that stays approved for any later pull request, which would merge a
   second one unasked and draft the same post for agents twice. How it is counted is the builders':
   an approval is one picker of his, keyed by its session and its tool use id, so a line written
   twice is one approval and the same wording approved twice is two; the pull requests `used` lines
   name, in order, take them one each. So a `used` line with no approval behind it covers nothing,
   and a use recorded by hand can only refuse more. The count is read where it is judged and never
   stored, so nothing can drift from the lines (L559).
-- **The use is claimed under a lock, at the merge gate only.** The gate's question names the pull
+- **The use is claimed under a lock, at the merge gate only (removed by #6204).** The gate's question names the pull
   request and claims: holding the kernel's lock on the record file (`flock`, which a holder that
   dies releases, L409), the library reads the record again, decides, and writes the claim in the
   same hold. Without the lock two pull requests reaching the gate together both read "unused" and
@@ -5107,7 +5281,8 @@ the builder's were made by the sessions that built it, not by Dan, and are his t
   the same question without claiming, so an approval given before the pull request exists is still
   unused when the pull request reaches the merge. The claim is the last thing in the gate that can
   refuse, so a pull request refused for anything else has claimed nothing.
-- **A claim that cannot be written refuses the merge** (Dan, 2026-11-25, by picker: "Refuse the
+- **A claim that cannot be written refuses the merge (the claim was removed by #6204, and the
+  same answer now holds for the gate's `used` line)** (Dan, 2026-11-25, by picker: "Refuse the
   merge"). Ruled out: letting the merge through with a sentence saying the use was not recorded,
   which would leave the approval open to the next pull request carrying the same wording. This
   differs on purpose from a failed save of the approval itself, where his picker still counts for
@@ -5168,7 +5343,7 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   beside the record's state folder, so a file shaped like a transcript and kept anywhere else
   approves nothing; this one also covers the library reached without being named, and a hook run
   by hand. The merge gate's own call (`check --claim`) is unchanged, since it must write and was
-  left as it is for the phase being built beside this one. Ruled out: refusing to write when
+  left as it is for the phase being built beside this one (#6204 later removed that call). Ruled out: refusing to write when
   `CLAUDECODE` is set, which Claude Code sets in a Bash tool's shell (seen set to 1 there on
   2026-11-25) and is understood not to set in a hook's, which was not measured.
   A session started from inside another session's
@@ -5227,6 +5402,8 @@ for the review by picker, 2026-11-25: "Yes, attack it first"). The choices are t
   waits for the transcript to hold the line, whose wait holds up every picker Dan answers; and
   reading the source from the payload alone, which the measurement shows is not there. The notice
   that remains is for a note that could not be written, the one case where an approval is lost.
+  Since #6204 no hook judges a noted picker about wording, since nothing asks for one: a session
+  that still asks one leaves a note no judge settles, which later calls read back each time.
   Sessions are read back by their newest unjudged note and not their first, since a session's first
   note is now its first picker of any kind. What it costs: the record gains a line for every
   picker and one more once judged, and nothing shortens it (README, "What bounds it").
@@ -6780,11 +6957,13 @@ choices inside it, and why:
   with no group in it. Left saying running, it had every later reader test the same numbers for
   two weeks, long after the system could have handed them to something else. For the same
   reason a group with no first process left, which only its number names, is stopped only while
-  the run that named it began no longer ago than a run's deadline and ten minutes (a setting, not
-  measured), and group 0, group 1 and the reader's own group are never signaled. The suite reads
-  which groups would be signaled through a stand in that sends nothing, so the row for group 1
-  can fail without signaling every process of the user. Each group is judged again just before
-  it is killed, and a first process the reader may not signal counts as there, not as gone.
+  the run that named it began no longer ago than that run may last and ten minutes (a setting, not
+  measured). Since #5790 and #5726 its record says how long it may last: its deadline, its time in
+  line and the time its comparison with main has of its own. Group 0, group 1 and the reader's own
+  group are never signaled. The suite reads which groups would be signaled through a
+  stand in that sends nothing, so the row for group 1 can fail without signaling every process of
+  the user. Each group is judged again just before it is killed, and a first process the reader
+  may not signal counts as there, not as gone.
 - **A run signals a job only while the shell says it is running.** bash collects a child the
   moment it ends, not when the script waits on it, so a job's number is free for any process from
   then on. The first cut kept every workflow script's number until the run ended and signaled
@@ -7295,10 +7474,11 @@ whole, and a pass that says nothing of a part with no result. The choices:
 Measured on 2026-12-25 on the personal MacBook. The 16 parts past the first were recorded at 1,554
 to 2,682 seconds in the four opening check runs of that day that ran all 17, and at 2,960 by the
 runner's own deal, so a check that picks the suite runs 9 to 16 minutes longer at the three suites
-it runs at once. The whole suite is 3,090 of the 5,400 seconds the check takes on at its default
-deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less with each
-suite at the seconds the deal records today, and with the whole suite 1 does: 11 more would be
-refused at once with the deadline that fits, and run again with it.
+it runs at once. The whole suite was 3,090 of the 5,400 seconds the check then took on at its
+default deadline. Of the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less
+with each suite at the seconds the deal recorded that day, and with the whole suite 1 did: 11 more
+would have been refused at once with the deadline that fits, and run again with it. #5790 replaced
+that refusal: the check now works its deadline out from those seconds and runs them.
 
 Not covered:
 
@@ -7306,6 +7486,6 @@ Not covered:
   still a note and never a refusal. 12 of the 96 passes carried one, 7 for a reason no commit on
   the branch can clear.
 - The push gate runs what it lists and nothing here changes it.
-- The largest thing left alone: the ceiling. A branch that picks the suite now usually needs
-  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal names. Raising the default,
-  or running more than three suites at once, would remove that second run and was not asked for.
+- The largest thing left alone: the ceiling. A branch that picked the suite then usually needed
+  `PR_OPENING_CHECK_DEADLINE_SECONDS` raised to the number the refusal named. #5790 removed that
+  second run: the check now works its deadline out from the recorded time of the suites it picked.

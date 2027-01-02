@@ -1,7 +1,7 @@
 import type { EngineInterface, On } from 'claude-code'
 import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import type { IsItLiveOwed, IsItLiveThread } from '../types/index.d.ts'
-import { announcementDrafted, withAnnouncementLine } from './announcing.ts'
+import { announcementDrafted, announcementLine, announcementLineSaid } from './announcing.ts'
 import { MOD } from './card.ts'
 import { errorText } from './mod-kit/skew.ts'
 import {
@@ -252,10 +252,10 @@ export function registerDrafts(on: On): void {
   // before any merge; one linked later is recorded as pasted mid session (#2578). His prompts are
   // counted as far as the second, so isDans is asked of no later prompt without a link.
   on('prompt.submit', async ($, e, next) => {
-    const beneath = await next(e)
-    if (beneath.drop !== undefined) return beneath
-    // #3667: the session's first prompt also carries the line about announcements still owed.
-    const r = await withAnnouncementLine($, beneath)
+    const line = await announcementLine($)
+    const r = await next(line === '' ? e : { ...e, context: [...(e.context ?? []), line] })
+    if (r.drop !== undefined) return r
+    if (line !== '') await announcementLineSaid($)
     try {
       const found = threadsIn(String(e.text ?? ''))
       const typed = (await $.state.get(promptsRef)).value ?? 0
@@ -303,10 +303,6 @@ export function registerDrafts(on: On): void {
         await changeThreads($, ts => (ts.length ? ts : [{ ...t, from: 'read', at, step, ...mid }]))
         return done
       }
-      // #3667, the channel case: a draft to a channel with no thread, by anyone in the session, is
-      // judged as the draft of the announcement for agents that channel is owed (announcing.ts). It
-      // counts only when Slack's answer holds a draft_id and the draft is the approved wording, which
-      // draftSaved below does not ask: it reads any answer naming no error as saved.
       if (typeof input.channel_id === 'string' && (input.thread_ts === undefined || input.thread_ts === null || input.thread_ts === '')) {
         return await announcementDrafted($, { channel: input.channel_id, message: input.message }, done)
       }

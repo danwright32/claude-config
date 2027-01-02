@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A whole tree scan: a send touching these paths runs this suite (claude-config#809).
-# send-gate: scans skills/ agents/
+# send-gate: scans skills/ agents/ CLAUDE.md hooks/lib/changelog-entry.js
 # Plans and build issues carry a "Must always be true" list, and each rule names what keeps it true
 # (claude-config#3457).
 #
@@ -328,6 +328,65 @@ points "(control) loose words" loose/SKILL.md '## 3. Briefs' 'say so in the brie
 if [ "$fail" -eq $((before_fail + 1)) ]; then fail=$before_fail; check "the pointer check fails on loose words that point nowhere" ok
 else check "the pointer check fails on loose words that point nowhere" "it passed a section that names no home"; fi
 SKILLS="$SKILLS_REAL"
+
+ANNOUNCING="$SKILLS/milestone/ANNOUNCING.md"
+GATE="$SKILLS/../hooks/lib/changelog-entry.js"
+POINTER='~/.claude/skills/milestone/ANNOUNCING.md'
+if [ -f "$ANNOUNCING" ]; then check "the rule on telling agents has a home" ok; else check "the rule on telling agents has a home" "there is no $ANNOUNCING"; fi
+points "the feature interview asks about agents by the home" feature-discovery/SKILL.md \
+  '### Item 7, where the project announces to agents: ask whether this feature is announced' 'With no channel, do not put the picker'
+points "plan-lite asks about agents by the home" plan-lite/SKILL.md \
+  '### 1. Frame by grilling  (user)' 'whether agents should be told'
+points "plan-council asks about agents by the home" plan-council/SKILL.md \
+  '## 1. Frame the problem  (user)' 'whether agents should be told'
+points "a milestone's pull requests answer about agents by the home" milestone/SKILL.md \
+  '### 2. Build the plan JSON' 'whether agents should be told'
+points "next-issue checks the answer about agents before a merge" next-issue/SKILL.md \
+  '## 1. Settle the current work' 'whether agents should be told'
+points "the dev update says announcing does not depend on it" pennie-dev-update/SKILL.md \
+  '# /pennie-dev-update' 'Telling agents about a change does not depend on this skill'
+rules="$(section_of "$SKILLS/../CLAUDE.md" '## Workflow' | tr '\n' ' ' | tr -s ' ')"
+case "$rules" in *"$POINTER"*) check "the global rules point at the home" ok ;; *) check "the global rules point at the home" "the section '## Workflow' of CLAUDE.md does not name $POINTER" ;; esac
+
+copies="$(grep -r -l -F 'No: <reason>' "$SKILLS" "$AGENTS" "$SKILLS/../CLAUDE.md" --include='*.md' 2>/dev/null | grep -v -F "$ANNOUNCING" || true)"
+if ! grep -q -F 'No: <reason>' "$ANNOUNCING" 2>/dev/null; then check "the form of a no is spelled in the home only" "the home itself never spells it"
+elif [ -z "$copies" ]; then check "the form of a no is spelled in the home only" ok
+else check "the form of a no is spelled in the home only" "also spelled in: $(printf '%s' "$copies" | tr '\n' ' ')"; fi
+approves="$(grep -r -n -i -E 'wording of the post is a|say nothing about announcing' "$SKILLS" "$AGENTS" "$SKILLS/../CLAUDE.md" --include='*.md' 2>/dev/null || true)"
+if [ -z "$approves" ]; then check "no skill asks for the wording to be approved or stays silent with no channel" ok
+else check "no skill asks for the wording to be approved or stays silent with no channel" "$approves"; fi
+
+judged(){
+  local heading="$1" label="$2"
+  section_of "$ANNOUNCING" "$heading" 2>/dev/null | sed -n 's/^    //p; /^$/p' > "$TMP/announcing.md"
+  node -e '
+    const gate = require(process.argv[1]);
+    const body = require("fs").readFileSync(process.argv[2], "utf8");
+    const entry = gate.parseEntry({ labels: [process.argv[3]], body: body });
+    const refused = gate.gateRefusal(entry, body, { repo: "acme/widget", announceChannel: "C0000000000" });
+    process.stdout.write(refused ? refused.code : "taken");
+  ' "$GATE" "$TMP/announcing.md" "$label" 2>&1
+}
+for example in '### Yes|changelog/announce' '### No, but noticeable|changelog/visible'; do
+  said="$(judged "${example%%|*}" "${example##*|}")"
+  if [ "$said" = taken ]; then check "the merge gate takes the home's example: ${example%%|*}" ok
+  else check "the merge gate takes the home's example: ${example%%|*}" "it says $said"; fi
+done
+said="$(judged '### Yes' changelog/visible)"
+if [ "$said" = ANNOUNCEMENT_WITHOUT_LABEL ]; then check "the merge gate refuses the yes example under the other label" ok
+else check "the merge gate refuses the yes example under the other label" "it says $said"; fi
+said="$(node -e '
+  const gate = require(process.argv[1]);
+  const body = require("fs").readFileSync(process.argv[2], "utf8") + "\n\nhttps://claude.ai/code/session_example\n";
+  const post = gate.parseEntry({ labels: ["changelog/announce"], body: body }).announcement;
+  process.stdout.write(!post ? "no post was read" : post.includes("session_example") ? "the link is in the post" : "clean");
+' "$GATE" "$TMP/announcing.md" 2>&1)"
+if [ "$said" = clean ]; then check "a session link under the yes example stays out of the post" ok
+else check "a session link under the yes example stays out of the post" "$said"; fi
+if [ -f "$ANNOUNCING" ]; then
+  size="$(wc -c < "$ANNOUNCING" | tr -d ' ')"
+  if [ "$size" -le 6000 ]; then check "the announcing home is at most 6000 bytes" ok; else check "the announcing home is at most 6000 bytes" "it is $size"; fi
+fi
 
 echo "passed: $pass   failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

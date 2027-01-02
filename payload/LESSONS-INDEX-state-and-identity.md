@@ -5,6 +5,7 @@ clause saying what the failure looks like. Read the whole entry before a rule de
 anything: `~/claude-config-sync/claude-sync lesson L174`, or the entry in ~/.claude/LESSONS.md,
 which is NOT loaded into the session.
 
+- L1051. Show a late answer on the record it was asked about, never on whichever is open when it lands, or a refusal is read as being about another record.
 - L951. Compare two timestamps of different resolution at the coarser one and record what was counted, or a later event in the same unit is dropped.
 - L952. A verdict built from several separate reads of one record can mix its state before and after a change, so read every deciding field in one query.
 - L1046. An action pressed from a field that saves on leaving must wait for that save and stop if it fails, or it acts on the old value.

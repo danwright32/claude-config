@@ -1886,7 +1886,12 @@ class SkillDocTests(unittest.TestCase):
     def test_the_optional_serve_settings_and_their_refusals_are_documented(self):
         for phrase in ("areas-serve-incomplete", "areas-web-needs-serve", "every area is native"):
             self.assertIn(phrase, self.text)
-        self.assertNotIn("A run also still needs `url`, `serve` and `ready`", self.text)
+        folder = os.path.join(HERE, "..")
+        pages = sorted(name for name in os.listdir(folder) if name.endswith(".md"))
+        self.assertIn("run-folders.md", pages)
+        for name in pages:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                self.assertNotIn("A run also still needs `url`, `serve` and `ready`", f.read(), name)
 
     def test_maintain_names_who_decides(self):
         self.assertIn("the runner, not the builder", self.text)
@@ -1940,9 +1945,15 @@ class SkillDocTests(unittest.TestCase):
                        "the guide on the base branch decides the kind"):
             self.assertIn(phrase, text)
 
-    def test_the_model_check_section_does_not_spell_the_plan_list(self):
-        self.assertNotIn("Still possible:", self.text)
-        self.assertNotIn("Kept true by:", self.text)
+    def test_no_page_of_the_skill_spells_the_plan_list(self):
+        folder = os.path.join(HERE, "..")
+        pages = sorted(name for name in os.listdir(folder) if name.endswith(".md"))
+        self.assertIn("run-folders.md", pages)
+        for name in pages:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                page = f.read()
+            self.assertNotIn("Still possible:", page, name)
+            self.assertNotIn("Kept true by:", page, name)
 
 
 if __name__ == "__main__":

@@ -1,119 +1,23 @@
 #!/usr/bin/env bash
-#
-# free-space-nudge.sh: put check-free-space.sh on a real event (claude-config#363).
-#
-# A check nothing invokes fires only when somebody types the command, which for this one is the
-# occasion it adds nothing: a person typing it already suspects the disk. Built is not wired (L3).
-# The failure it exists to catch is silent by nature, and on 2026-09-10 the first sign of a full
-# disk inside Claude Code was an unrelated hook failing on a temp file it could not create.
-#
-# So it runs on UserPromptSubmit, the same shape project-list-nudge.sh and rule-files-changed.sh
-# use for the same reason (L175): there is no event inside the program for "the disk filled up",
-# so a prompt is the thing to hang it on.
-#
-# The verdict comes from check-free-space.sh rather than being worked out again here, so there is
-# one implementation of the question and no second one to drift beside it (L107). This file decides
-# only WHEN to speak.
-#
-# ONE notice per distinct answer per session, and "distinct" is the verdict plus how much is left,
-# rounded down to the nearest 5 GB. That is deliberate on both sides. A notice on every prompt is
-# the noise the warning exists to escape, and would teach a reader to skip it (L36). But a disk
-# that goes on falling is not the same answer as one that has stopped, and going quiet about it
-# would leave the most urgent case saying least (L152). So it is quiet while nothing changes, and
-# speaks again for every further 5 GB lost. A new session hears it too: that session has been told
-# nothing and loaded nothing. And a session that saw the disk or swap recover hears the warning
-# again if it comes back (claude-config#2635): the healthy answer clears what it was last told.
-#
-# It NEVER blocks the prompt. A UserPromptSubmit hook exiting non-zero stops the turn, and a
-# filling disk is something to mention, not a reason to refuse to work (L54). Every path exits 0.
-#
-# Environment:
-#   FREE_SPACE_*                 passed straight through to the check, which owns all of them
-#   FREE_SPACE_NUDGE_STATE_DIR   where the per session record is kept (default TMPDIR). A
-#                                DIRECTORY, so two sessions at once each get their own and neither
-#                                is told about the other's answer.
 set -uo pipefail
 
-input="$(cat 2>/dev/null || true)"
-# Cleaned by the shared reader when it loads: a lone surrogate escape anywhere in the payload
-# (an emoji cut in half is enough) makes jq read none of it (claude-config#1944). Without the
-# library the payload is read as it came, as before.
-case "${BASH_SOURCE[0]}" in */*) _ps_dir="${BASH_SOURCE[0]%/*}" ;; *) _ps_dir=. ;; esac
-. "$_ps_dir/lib/push-scope.sh" 2>/dev/null && input="$(ps_clean_payload "$input")"
-
-# Its own folder cut from its path in bash, never by dirname (claude-config#2081, #2130).
 case "${BASH_SOURCE[0]}" in */*) DIR="${BASH_SOURCE[0]%/*}" ;; *) DIR=. ;; esac
 DIR="$(cd "${DIR:-/}" && pwd)"
-CHECK="$DIR/check-free-space.sh"
-[ -f "$CHECK" ] || exit 0
+. "$DIR/lib/hook-notice.sh" 2>/dev/null || hook_allow_notice() {
+  printf '%s\n' "$1" >&2
+  printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
+input="$(cat 2>/dev/null || true)"
+. "$DIR/lib/push-scope.sh" 2>/dev/null && input="$(ps_clean_payload "$input")"
+. "$DIR/lib/free-space-answer.sh" 2>/dev/null \
+  || hook_allow_notice "LOW DISK WARNING DID NOT RUN: lib/free-space-answer.sh is missing beside free-space-nudge.sh, so the free space was not checked."
 
-# The answer, and its exit code, which is what separates the outcomes. Judged by the CODE and
-# never by a line of the output (L184).
-answer="$(bash "$CHECK" 2>&1)"; verdict=$?
-
-STATE_DIR="${FREE_SPACE_NUDGE_STATE_DIR:-${TMPDIR:-/tmp}/claude-free-space-nudge}"
-
-# 0 is measured, and there is room. Nothing to say, but the recovery is remembered: a warning is
-# said once each time the state changes, so swap or the disk that recovers and then fills again is
-# said again in the same session (claude-config#2635, as #2559 asked). Forgetting what this session
-# was last told is what makes the next warning new. This runs on every prompt, so it stays in bash:
-# the session id is matched from the payload here rather than parsed by python as below, and a
-# payload this cannot match changes nothing, which is only the old behaviour of staying quiet. The
-# match is asked again under LC_ALL=C when it fails, since in the session locale a byte that is not
-# UTF-8 hides every word after it (claude-config#1885); the same line as every other hook's copy.
-payload_match() { [[ $1 =~ $2 ]] && return 0; local LC_ALL=C; [[ $1 =~ $2 ]]; }
-if [ "$verdict" -eq 0 ]; then
-  if payload_match "$input" '"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'; then
-    healthy_session="${BASH_REMATCH[1]//[^A-Za-z0-9]/_}"
-    [ -f "$STATE_DIR/$healthy_session" ] && rm -f "$STATE_DIR/$healthy_session" 2>/dev/null
-  fi
-  exit 0
-fi
-
-session="$(printf '%s' "$input" | python3 -c '
-import json, sys
-sys.stdout.reconfigure(errors="replace")
-try:
-    d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
-except Exception:
-    d = {}
-print(d.get("session_id") or d.get("transcript_path") or "")
-' 2>/dev/null || true)"
-[ -n "$session" ] || session="no-session"
-session="$(printf '%s' "$session" | tr -c 'A-Za-z0-9' '_')"
-
-mkdir -p "$STATE_DIR" 2>/dev/null || true
-STATE="$STATE_DIR/$session"
-
-# What counts as the same answer. The GB figure is taken from the check's own sentence rather than
-# measured again here, so the two cannot disagree about what was reported (L70). A verdict carrying
-# no figure (the check could not measure) keys on the verdict alone, which is right: there is one
-# such answer and repeating it every prompt would say nothing new.
-# Pure shell rather than a pipeline into `head`. A short circuiting consumer kills its producer,
-# and under pipefail that is a failure that never happened, which this repo tracks as a hazard of
-# its own (L183). There is nothing to pipe here anyway: the figure is the word before the phrase.
-# The check words the figure by the one size rule (lib/disk-clean-units.sh, #1807): "7.5 GB" with
-# one decimal place, and MB or KB under a GB. The whole GB are what the bands are made of, so the
-# decimal part is dropped and anything under a GB is band 0, never a figure this cannot read.
-gb=""
-case "$answer" in
-  *" GB free on "*)
-    gb="${answer%% GB free on *}"
-    gb="${gb##* }"
-    gb="${gb%%.*}"
-    ;;
-  *" MB free on "*|*" KB free on "*) gb=0 ;;
-esac
-case "$gb" in ''|*[!0-9]*) key="$verdict" ;; *) key="$verdict-$((gb / 5))" ;; esac
-# Swap crossing its share of the disk is a different answer even when the free space figure has not
-# moved, so the memory holders the check names are said once when swap appears, and then not on
-# every prompt (claude-config#1770). Keyed on the check's own sentence, like the figure above.
-case "$answer" in *"Swap holds "*) key="$key-swap" ;; esac
-
-if [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null || true)" = "$key" ]; then
-  exit 0
-fi
-printf '%s' "$key" > "$STATE" 2>/dev/null || true
+fs_setup "$DIR" || exit 0
+fs_measure
+[ "$verdict" -eq 0 ] && exit 0
+session="$(fs_session "$input")"
+fs_level
+fs_told "$session" && exit 0
+fs_tell "$session"
 
 # 5 is swap nearly full on a disk with room (claude-config#2559): memory, not files. The check's own
 # answer names the holders and the restart that gives it back; clearing Xcode caches or the disk-full

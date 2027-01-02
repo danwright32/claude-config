@@ -115,7 +115,7 @@ else
     f="$TURN_REPO_DIR/$n"
     [ -s "$f" ] || continue
     turn_alive "$(turn_field "$f" pid)" "$(turn_field "$f" start)" "$(turn_field "$f" startc)" || continue
-    if [ -z "$holder" ]; then holder="pid $(turn_field "$f" pid), a full run in $(turn_field "$f" pr)"
+    if [ -z "$holder" ]; then holder="pid $(turn_field "$f" pid), a large run in $(turn_field "$f" pr)"
     else waiting=$((waiting + 1)); fi
   done
   if [ -n "$holder" ]; then

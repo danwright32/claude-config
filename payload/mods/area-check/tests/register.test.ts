@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ANSWER_MS, DEADLINE_MS, DECIDE_TOOL, ISSUE_LIMIT, ISSUES_TTL_MS, RULE_VERSION, SWEEP_MS, UNREAD_TTL_MS, rankingKey, readingUse } from '../hooks/rules.ts'
 import { commandWrites } from './mod-kit/hooks/writes.ts'
 import { RETRY_WINDOW_MS } from '../hooks/unjudged.ts'
-import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, decide, edit, editFor, ghLists, growthReadLines, logsRun, refusal, said, world, type Issue, type R } from './world.ts'
+import { APP, ERRORS, HOME, ISSUES, KIT, LOG, OLD_QKEY, QKEY, REASON, SHA, SLACK, T0, TRACKED, askDan, bash, besideTyped, decide, edit, editFor, ghLists, growthReadLines, logsRun, refusal, said, world, type Issue, type R } from './world.ts'
 
 // What mod-kit's reader of a shell command ($.modkit.writes) answered for each command these tests
 // send, measured from the real reader with cwd /w/app (#2142). The world answers $.modkit.writes
@@ -406,14 +406,14 @@ test("a subagent's edit is held for itself, and restructure hands the question t
   const d = await decide($ as never, { call: 'c1', decision: 'restructure' }, { agentId: 'a1' })
   expect(said(d)).toContain('Stop and report')
   expect(w.store[QKEY]).toMatchObject({ state: 'pending', agent: 'a1', call: 'c1' })
-  const p = (await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: false } as never)) as R
-  expect((p.context ?? []).join(' ')).toContain('src/lib/slack.ts')
-  expect((p.context ?? []).join(' ')).toContain('area-check:c1')
+  const p = await besideTyped($ as never, 'go on')
+  expect(p).toContain('src/lib/slack.ts')
+  expect(p).toContain('area-check:c1')
   w.ctl.answer = 'Proceed anyway'
   await askDan($ as never, 'c1')
   expect((await edit($ as never, w, SLACK, { agentId: 'a1' }, 'c5')).result).toBe('done')
-  const after = (await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false } as never)) as R
-  expect((after.context ?? []).join(' ')).not.toContain('area-check:c1')
+  const after = await besideTyped($ as never, 'next')
+  expect(after).not.toContain('area-check:c1')
 })
 
 test("a subagent's command held once for a folder hands one question to the main session, which is told every file it waits on (#2920)", KIT, async ($, on) => {
@@ -421,8 +421,8 @@ test("a subagent's command held once for a folder hands one question to the main
   await bash($ as never, w, 'python3 rewrite.py gen', { agentId: 'a1' })
   const d = await decide($ as never, { call: 'b1', decision: 'restructure' }, { agentId: 'a1' })
   expect(said(d)).toContain('whether to restructure gen/f1.ts and gen/f2.ts first')
-  const p = (await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: false } as never)) as R
-  expect((p.context ?? []).join(' ')).toContain("subagent a1's Bash command, which writes gen/f1.ts and gen/f2.ts, in dan/app, until Dan decides whether to restructure them first")
+  const p = await besideTyped($ as never, 'go on')
+  expect(p).toContain("subagent a1's Bash command, which writes gen/f1.ts and gen/f2.ts, in dan/app, until Dan decides whether to restructure them first")
 })
 
 // #2136: the reply to a decision is worded for whoever took it. A subagent deciding its own held edit
@@ -841,6 +841,21 @@ test('a command writing three files waits once for a growth read that has not fi
   expect(w.judged().map(x => x.path)).toEqual(['src/pay/stripe.ts', 'src/lib/slack.ts', 'src/big.ts'])
   for (const x of w.judged()) expect(growthOf(x).unread).toContain('not read within 7 seconds')
   expect(logsRun(w)).toBe(1)
+})
+
+test('a command writing three files waits once where the list of files outlasts its own limit too, and each file is logged saying the folder match was not done (#6081)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [] })
+  w.ctl.logMs = 30_000
+  w.ctl.listMs = 30_000
+  const { inOneWait, r } = await commandFor($ as never, w, THREE_FILES, 'b1')
+  await w.clock.advance(30_000)
+  expect(inOneWait).toBe(true)
+  expect(r.result).toBe('done')
+  expect(w.judged().map(x => [x.path, x.files])).toEqual([
+    ['src/pay/stripe.ts', { state: 'unlisted', why: 'git ls-tree was still running after 2000 ms' }],
+    ['src/lib/slack.ts', { state: 'unlisted', why: 'not read within 7 seconds' }],
+    ['src/big.ts', { state: 'unlisted', why: 'not read within 7 seconds' }],
+  ])
 })
 
 test('a folder write judged by an earlier reading waits once for the unfinished growth read, however many files are under the folder (#4595)', KIT, async ($, on) => {

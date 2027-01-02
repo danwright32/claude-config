@@ -4,10 +4,12 @@ import { sameCall } from './mod-kit/morningpicker.ts'
 import { NEEDS, ROW_NEEDS } from './mod-kit/needsdan.ts'
 import { askFault } from './mod-kit/shown.ts'
 import { MORNING_TOOL, isNoted, keptOf, listOf, morningPickers, pickersFromBefore, rowsLeft, rowsOf, settledSaid, settling, tickedIn, waitingSaid, waitingTold, type HisWords, type KeptMorning, type Offered, type TickRow } from './morningbatch.ts'
-import { dirsOf } from './mergedeploy.ts'
-import type { HeldDelivery } from './nightheld.ts'
+import { actsOf, dirsOf, type Act } from './mergedeploy.ts'
+import { mustAskOf, NOT_TOLD, type HeldDelivery, type HeldRefused } from './nightheld.ts'
 import { expandCommands } from './nightbans.ts'
-import { ghWords, type Cmd } from './nobuild.ts'
+import { databaseRefusal, ghOnlyReads, ghWords, type Cmd } from './nobuild.ts'
+import { typedAsItRuns } from './overnight.ts'
+import { commandReads } from './refusals.ts'
 import { numberedWords, settledKey, type AsksIt, type ItemState, type Named } from './settled.ts'
 import { lookKinds, questionRow, sameRows, type NightQuestion } from './wake.ts'
 import { mergeRunOf, movesFolder } from './winddown.ts'
@@ -48,6 +50,7 @@ type KeptRows = {
   required: [string, readonly string[] | null][] | null
   put: string[]
   facts: string[]
+  mustAsk?: [string, string][]
   key: string | null
   keys: string[]
   his: string[]
@@ -83,7 +86,12 @@ const takeKept = (v: unknown) => {
   if (typeof v !== 'object' || v === null) return
   const k = v as Partial<Record<keyof KeptRows, unknown>>
   if (Array.isArray(k.required))
-    morningRows = { required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])), put: new Set(strings(k.put)), facts: new Set(strings(k.facts)) }
+    morningRows = {
+      required: new Map(pairs(k.required).map(([n, options]) => [n, Array.isArray(options) ? strings(options) : undefined])),
+      put: new Set(strings(k.put)),
+      facts: new Set(strings(k.facts)),
+      mustAsk: new Map(pairs(k.mustAsk).map(([n, kind]) => [n, typeof kind === 'string' && kind.trim() ? kind : NOT_TOLD])),
+    }
   morningKey = typeof k.key === 'string' ? k.key : undefined
   for (const key of strings(k.keys)) keysGiven.add(key)
   for (const n of strings(k.his)) hisQuestions.add(n)
@@ -118,6 +126,7 @@ async function writeRows($: EngineInterface): Promise<void> {
     required: morningRows === undefined ? null : [...morningRows.required].map(([n, options]) => [n, options ?? null]),
     put: [...(morningRows?.put ?? [])],
     facts: [...(morningRows?.facts ?? [])],
+    mustAsk: [...(morningRows?.mustAsk ?? [])],
     key: morningKey ?? null,
     keys: [...keysGiven],
     his: [...hisQuestions],
@@ -238,14 +247,15 @@ const reportRows = (o: { look: readonly string[]; parked: readonly string[] }): 
 export async function holdsNumbered($: EngineInterface): Promise<boolean> {
   return (await readRows($)) !== null || [...(morningRows?.required.keys() ?? [])].some(n => /^[78]\./.test(n))
 }
-export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: number }): Promise<void> {
+export async function setMorningRows($: EngineInterface, o: { questions: readonly NightQuestion[]; merges: number; look: readonly string[]; parked: readonly string[]; banned: readonly HeldRefused[] }): Promise<void> {
   const required = new Map<string, readonly string[] | undefined>()
   o.questions.forEach((q, k) => required.set(questionRow(q, k), q.options ?? []))
   for (let k = 1; k <= o.merges; k++) required.set(`4.${k}`, undefined)
   for (const [n, options] of reportRows(o)) required.set(n, options)
-  for (let k = 1; k <= o.banned; k++) required.set(`9.${k}`, undefined)
+  for (let k = 1; k <= o.banned.length; k++) required.set(`9.${k}`, undefined)
+  const mustAsk = mustAskOf(o.banned)
   await changeRows($, () => {
-    morningRows = { required: new Map(required), facts: new Set([...(morningRows?.facts ?? [])].filter(n => n.startsWith('3.') && required.has(n))) }
+    morningRows = { required: new Map(required), facts: new Set([...(morningRows?.facts ?? [])].filter(n => n.startsWith('3.') && required.has(n))), mustAsk: new Map(mustAsk) }
     morningKey = undefined
     unsettled.clear()
   })
@@ -259,7 +269,7 @@ export async function addMorningQuestions($: EngineInterface, questions: readonl
       put.delete(n)
       if (!n.startsWith('3.')) facts.delete(n)
     }
-    morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts }
+    morningRows = { required: new Map([...(morningRows?.required ?? []), ...added]), put, facts, ...(morningRows?.mustAsk ? { mustAsk: morningRows.mustAsk } : {}) }
   })
 }
 
@@ -288,7 +298,7 @@ const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<b
 }
 
 // The one worktree every command of a held call ran in, where no command of it acts outside that
-// worktree, or null. No folder is recorded with a held call, so a command runs where the call
+// worktree, or null. A command runs where the call
 // itself moved to (a cd or a pushd, and a git -C after one), followed as the night's merge check follows it: a
 // path the call only mentions places nothing, and neither does a command before the first move.
 // A gh command, the merge helper, and a git command that is not one of GIT_IN_WORKTREE reach
@@ -307,6 +317,30 @@ const ranOnlyIn = (cmds: readonly Cmd[], home: string, raw: string): string | nu
   return tree
 }
 
+const readingOf = (c: Cmd) => c.mergeHelper ?? (c.gh && NAMES_ITEM.has(c.gh.sub) ? c.gh : undefined)
+const GROUPS_OR_WAITS: ReadonlySet<string> = new Set(['(', ')', 'sleep', 'wait'])
+const WRITES_OUT = /^(?:\d*|&)>>?\|?(.*)$/
+const TO_NOWHERE = /^(?:&\d|\/dev\/null)$/
+const writesNoFile = (words: readonly string[]): boolean => {
+  for (let i = 0; i < words.length; i++) {
+    const out = WRITES_OUT.exec(words[i] as string)
+    if (out && !TO_NOWHERE.test(out[1] || (words[++i] ?? ''))) return false
+  }
+  return true
+}
+const leavesNothingUndone = (c: Cmd): boolean => {
+  if (!writesNoFile(c.words)) return false
+  if (commandReads(c)) return true
+  if (!typedAsItRuns(c)) return false
+  if (c.git) return GIT_IN_WORKTREE.has(c.git.sub ?? '')
+  if (c.gh) return ghOnlyReads(c.gh)
+  return movesFolder([c]) || GROUPS_OR_WAITS.has(c.words[0] ?? '')
+}
+const OUTLASTS_ITS_CALL: ReadonlySet<Act['kind']> = new Set(['database', 'deploy', 'rerun'])
+const NO_CHECKOUT_READ = { defaultBranch: null, currentBranch: null, scripts: null }
+const plainlyOutlasts = (cmds: readonly Cmd[]): boolean =>
+  cmds.some(c => databaseRefusal(c) !== undefined || actsOf(c, NO_CHECKOUT_READ).some(act => OUTLASTS_ITS_CALL.has(act.kind)))
+
 export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDelivery): Promise<string | null> {
   const text = `${h.label} ${h.call}`
   const { slug: own } = await io.repo().catch(() => ({ root: null, slug: null }))
@@ -317,9 +351,11 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
   } catch {
     return null
   }
+  const uncertain = UNCERTAIN_CALL.test(h.label)
+  if (uncertain ? plainlyOutlasts(judged) : judged.some(c => !readingOf(c) && !leavesNothingUndone(c))) return null
   // A call held for an effect the reader did read (a merge, a push, a branch delete) acts on
   // something the end of a worktree says nothing of, so only one it could not tell is placed.
-  const tree = UNCERTAIN_CALL.test(h.label) ? ranOnlyIn(judged, await io.home().catch(() => ''), h.call) : null
+  const tree = uncertain ? ranOnlyIn(judged, await io.home().catch(() => ''), h.call) : null
   if (tree !== null) {
     let stands: boolean | null
     try {
@@ -333,16 +369,22 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     if (at?.own && own) named.push(...at.issues.map(number => ({ repo: own, number })))
   }
   const moved = movesFolder(judged)
+  const mootWhenClosed = new Set<string>()
+  const onlyRead = new Set<string>()
   const actsWhenClosed = new Set<string>()
   for (const c of judged) {
-    const reading = c.mergeHelper ?? (c.gh && NAMES_ITEM.has(c.gh.sub) ? c.gh : undefined)
+    const reading = readingOf(c)
     if (!reading) continue
     const run = mergeRunOf(reading, moved)
     const repo = run?.repo ?? own
     if (!run || !repo) return null
     named.push({ repo, number: run.number })
-    if (c.mergeHelper === undefined && !MOOT_WHEN_CLOSED[reading.sub]?.has(reading.act)) actsWhenClosed.add(`${repo}#${run.number}`)
+    const key = `${repo}#${run.number}`
+    if (c.mergeHelper !== undefined || MOOT_WHEN_CLOSED[reading.sub]?.has(reading.act)) mootWhenClosed.add(key)
+    else if (!uncertain && c.gh && ghOnlyReads(c.gh)) onlyRead.add(key)
+    else actsWhenClosed.add(key)
   }
+  for (const key of onlyRead) if (!mootWhenClosed.has(key)) actsWhenClosed.add(key)
   const said: string[] = []
   const seen = new Set<string>()
   for (const item of named) {
@@ -352,7 +394,7 @@ export async function heldSettled($: EngineInterface, io: MorningIo, h: HeldDeli
     const name = item.repo === own ? `#${item.number}` : key
     const state = await io.itemState(item).catch((): ItemState => ({ state: 'unchecked', why: 'not read' }))
     if (state.state === 'closed' && !actsWhenClosed.has(key)) said.push(`${name} is closed or merged`)
-    else if (state.state === 'open' && UNCERTAIN_CALL.test(h.label) && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, item.repo, item.number))) said.push(`pull request ${name} is open with every check green`)
+    else if (state.state === 'open' && uncertain && !CALL_MERGES.test(text) && (await prOpenAndGreen(io, item.repo, item.number))) said.push(`pull request ${name} is open with every check green`)
     else return null
   }
   return said.length ? said.join(', and ') : null
@@ -392,8 +434,8 @@ export const MORNING_PICKER_SCHEMA = {
           pr: { type: 'number', description: 'A merge: the pull request number.' },
           control: { type: 'string', description: 'A merge: the control it changes, in a few words ("what the Slack drafts gate decides").' },
           workCount: { type: 'boolean', description: 'A merge: whether it also needs the work MacBook count.' },
-          needs: { type: 'string', enum: [...ROW_NEEDS], description: `Only where the row needs Dan, the one reason that is true of it: ${ROW_NEEDS.map(kind => `${kind} (${NEEDS[kind]})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access.` },
-          quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session.' },
+          needs: { type: 'string', enum: [...ROW_NEEDS], description: `Only where the row needs Dan, the one reason that is true of it: ${ROW_NEEDS.map(kind => `${kind} (${NEEDS[kind]})`).join('; ')}. Left out, the row is settled on your recommendation and not asked, unless it was already put to him or is a 3.n question during an interview he asked for: those are asked. A merge that weakens a check, or lets more past one, is loosens-access. A 9.n row the morning names as a database change held because it deletes data, or could not be told to delete nothing, always carries cannot-be-undone and is asked whatever you recommend: given any other way it is refused.` },
+          quote: { type: 'string', description: 'With needs he-asked: his own words, copied from one message he typed in this session or in the one that handed over to it, or from text he pasted that itself tells you to ask him.' },
           waitsOn: { type: 'string', description: 'An 8.n row only, where a tick would only pick it up now and what it waits on has not happened yet: what that is, in one plain line. The row is left out of the pickers and the tool itself shows it to Dan in one line, unless it was already put to him or gives a reason in needs: those are asked.' },
           answer: { type: 'string', description: 'A 3.n row you settle: the noted choice you take, word for word, or what you settled on where it was noted with none.' },
           yes: { type: 'string', description: 'A 3.n row: the noted choice a tick records, word for word.' },
@@ -407,7 +449,7 @@ export const MORNING_PICKER_SCHEMA = {
   },
 } as const
 export const MORNING_PICKER_DESCRIPTION =
-  'Build this morning\'s pickers after a night of sleep mode: every row that needs Dan, asked in AskUserQuestion pickers of one question each, rows of a kind as up to three tick boxes, one picker after another. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, and a 3.n question during an interview he asked for, are asked all the same. It answers with what to do and leave, and the exact input of the first picker; each answer of his hands you the next. Called with nothing, it hands back the picker still to ask. Only his choice in a dialog acts on a row asked.'
+  'Build this morning\'s pickers after a night of sleep mode: every row that needs Dan, asked in AskUserQuestion pickers of one question each, rows of a kind as up to three tick boxes, one picker after another. A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, a 3.n question during an interview he asked for, and a database change sleep mode held because it deletes data or could not be told to delete nothing, are asked all the same, and such a database change is refused unless its "needs" is "cannot-be-undone". It answers with what to do and leave, and the exact input of the first picker; each answer of his hands you the next. Called with nothing, it hands back the picker still to ask. Only his choice in a dialog acts on a row asked.'
 
 export const FILED_ALREADY = 'it is filed already'
 export const leftOutSaid = (n: string, failed: string | null): string =>

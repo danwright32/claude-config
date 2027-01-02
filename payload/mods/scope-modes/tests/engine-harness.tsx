@@ -347,6 +347,7 @@ export type Opts = {
   origins?: Record<string, string>
   /** The repositories GitHub shows to the active account (`default`) and to each other account's token, by account. */
   githubRepos?: Record<string, string[]>
+  accountsGhGivesNoTokenFor?: string[]
   /** Dan's bedtime answer, or none: the question waits until the test moves the clock. */
   repoAnswer?: string | null
   /** A sleep record another /sleep places the moment this one takes the preparing marker (#843). */
@@ -516,6 +517,13 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
+  erroredBeneath?: string
+  throwsBeneath?: string
+  backgroundedBeneath?: string
+  movedBeneath?: string
+  interruptedBeneath?: string
+  unreadBeneath?: string
+  whileRunning?: (said: string) => void | Promise<void>
   /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
   monitorNoTask?: string[]
   /**
@@ -1025,6 +1033,7 @@ export const world = (on: On, o: Opts = {}) => {
       return seen.some(r => r.toLowerCase() === String(a[2]).toLowerCase()) ? ok(JSON.stringify({ nameWithOwner: a[2] })) : fail(1, `GraphQL: Could not resolve to a Repository with the name '${a[2]}'. (repository)`)
     }
     if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'status') return ok(Object.keys(o.githubRepos ?? {}).filter(k => k !== 'default').map(k => `  Logged in to github.com account ${k} (keyring)`).join('\n'))
+    if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'token' && o.accountsGhGivesNoTokenFor?.includes(String(a[3]))) return fail(1, `no oauth token found for github.com account ${a[3]}`)
     if (cmd === 'gh' && a[0] === 'auth' && a[1] === 'token') return ok(`${a[3]}\n`)
     if (cmd === 'git' && a.includes('--show-current') && o.branch === '__fails') return fail(128, 'fatal: not a git repository')
     if (cmd === 'git' && a.includes('--show-current') && o.branches?.[a[1] as string] !== undefined) return ok(`${o.branches[a[1] as string]}\n`)
@@ -1161,7 +1170,8 @@ export const world = (on: On, o: Opts = {}) => {
       throw new Error('the prompt could not be entered')
     }
     w.prompts.push(e.text)
-    return { text: e.text, context: e.context } as never
+    besidePrompt = e.context
+    return { text: e.text } as never
   })
   on('turn.complete', ($, e) => ({ text: e.answer }) as never)
   on('turn.start', ($, e) => ({ turnId: e.turnId }) as never)
@@ -1193,7 +1203,7 @@ export const world = (on: On, o: Opts = {}) => {
     }
     return { value: undefined }
   })
-  on('tool.call', ($, e) => {
+  on('tool.call', async ($, e) => {
     // $.ui.ask raises the AskUserQuestion dialog as a tool call; Dan answers it here.
     if (e.tool === 'AskUserQuestion') {
       const first = (e as unknown as { questions: { question: string; options?: unknown[] }[] }).questions[0]
@@ -1240,7 +1250,16 @@ export const world = (on: On, o: Opts = {}) => {
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
-    w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    const said = String(command ?? (e as { file_path?: string }).file_path ?? e.tool)
+    await o.whileRunning?.(said)
+    if (o.throwsBeneath && said.includes(o.throwsBeneath)) throw new Error('the tool threw')
+    w.reached.push(said)
+    if (o.erroredBeneath && said.includes(o.erroredBeneath)) return { isError: true, result: 'Exit code 1', text: 'Exit code 1' } as never
+    if ((e as { run_in_background?: unknown }).run_in_background === true) return { result: { stdout: '', stderr: '', interrupted: false }, text: 'Command running in background with ID: bash_1' } as never
+    if (o.backgroundedBeneath && said.includes(o.backgroundedBeneath)) return { result: { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bash_2' }, text: 'ran' } as never
+    if (o.movedBeneath && said.includes(o.movedBeneath)) return { result: { stdout: '', stderr: '', interrupted: false }, text: 'Command was moved to the background (ID: bash_3) after running for 120s' } as never
+    if (o.interruptedBeneath && said.includes(o.interruptedBeneath)) return { result: { stdout: '', stderr: '', interrupted: true }, text: 'ran' } as never
+    if (o.unreadBeneath && said.includes(o.unreadBeneath)) return { result: 'ran', text: 'ran' } as never
     // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
     // can list it in a stop's background_tasks under that id.
     if (e.tool === 'Monitor') {
@@ -1253,7 +1272,7 @@ export const world = (on: On, o: Opts = {}) => {
     if (started && !o.switchFails) o.branch = started[1]
     if (/\bpr create\b/.test(command ?? '') && o.created) return { result: { stdout: o.created, stderr: '' }, text: o.created } as never
     if (/\bissue create\b/.test(command ?? '') && o.issueCreated) return { result: { stdout: o.issueCreated, stderr: '' }, text: o.issueCreated } as never
-    return { result: 'ran', text: 'ran' } as never
+    return (e.tool === 'Bash' ? { result: { stdout: 'ran', stderr: '', interrupted: false }, text: 'ran' } : { result: 'ran', text: 'ran' }) as never
   })
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
@@ -1282,8 +1301,14 @@ export const start = async ($: $T, clock: { settle: () => Promise<void> }) => {
 }
 export const command = async ($: $T, name: string, origin: string = 'composer') =>
   (await $.command.run({ command: name, args: '', origin: { kind: origin }, presentation: {} } as never)) as { text?: string; context?: string[] }
-export const say = async ($: $T, text: string, origin: string | object = 'composer') =>
-  (await $.prompt.submit({ text, origin: typeof origin === 'string' ? { kind: origin } : origin, wait: false } as never)) as { text: string; context?: string[] }
+let besidePrompt: readonly string[] | undefined
+export const submitted = async ($: $T, prompt: object) => {
+  besidePrompt = undefined
+  const r = (await $.prompt.submit(prompt as never)) as { text: string }
+  return { ...r, context: besidePrompt } as { text: string; context?: string[] }
+}
+export const say = ($: $T, text: string, origin: string | object = 'composer') =>
+  submitted($, { text, origin: typeof origin === 'string' ? { kind: origin } : origin, wait: false })
 export const bash = (command: string, id = 'c1') => ({ tool: 'Bash', command, tool_use_id: id }) as never
 // What away and sleep still hold after #1269, standing for "needs Dan at the Mac" wherever a test
 // asks only whether a call is held: a dialog waits for a press nobody is there to give.

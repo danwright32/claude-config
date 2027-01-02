@@ -26,11 +26,17 @@ export type SessionsRecord = {
 export type SessionsList = {
   /**
    * Sessions not closed and seen within the last five minutes, or quiet for longer with their
-   * process still running, as just after the Mac wakes. While what is running cannot be read, every
-   * quiet session that did not close cleanly is here too, since it may be running.
+   * process still running, as just after the Mac wakes. While which sessions are running cannot be
+   * told, every quiet session that did not close cleanly is here too, since it may be running: when
+   * the process records cannot be read, or when they name no running process for the session asking,
+   * or no process record at all, running or ended, for one seen within the last five minutes, where
+   * a record whose process number another program now has counts as none (#6115).
    */
   open: SessionsRecord[]
-  /** Sessions that ended cleanly, or have been quiet over five minutes with no process running. */
+  /**
+   * Sessions that ended cleanly, or have been quiet over five minutes with no process running, the
+   * second only while which sessions are running can be told.
+   */
   closed: SessionsRecord[]
   /**
    * What could not be read. A record is named by its file, which ends in `.json`. The folder is

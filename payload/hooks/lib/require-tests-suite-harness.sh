@@ -44,6 +44,7 @@ if [ -n "${STUB_CLAUDE_MEET:-}" ]; then
 fi
 [ -n "${STUB_CLAUDE_ARGS:-}" ] && printf '%s\n' "$@" > "$STUB_CLAUDE_ARGS"
 [ -n "${STUB_CLAUDE_MDS:-}" ] && printf '%s\n' "${CLAUDE_CODE_DISABLE_CLAUDE_MDS:-unset}" > "$STUB_CLAUDE_MDS"
+[ -n "${STUB_CLAUDE_MODS:-}" ] && printf '%s\n' "${CLAUDE_CODE_PLUGIN_DIRS-unset}" > "$STUB_CLAUDE_MODS"
 # STUB_CLAUDE_CLOCK_AT, a file holding "<text><TAB><seconds>": a call whose input holds the text
 # writes the seconds into REQUIRE_TESTS_CLOCK_FILE, so the hook's clock jumps forward while that
 # reading runs, with no real wait (#3327).

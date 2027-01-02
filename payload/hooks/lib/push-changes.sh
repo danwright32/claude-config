@@ -777,13 +777,13 @@ pc_judge() {   # $1 = model  $2 = timeout seconds  $3 = system prompt (the rubri
   # estimated at 16.8M input units a week against 20.7M (PR #1602). Exported in the subshell so it
   # reaches claude through `timeout` too; read by Claude Code 2.1.309 itself (checked in its binary).
   if [ -n "$tbin" ]; then
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "$tbin" "$2" \
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; unset CLAUDE_CODE_PLUGIN_DIRS; cd "$jtmp" && "$tbin" "$2" \
       claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>/dev/null )"
   else
     # What the runner says is kept, outside the folder the call runs in, which stays empty.
     jerr="$(mktemp 2>/dev/null)" || jerr=/dev/null
-    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; cd "$jtmp" && "${BASH:-bash}" "$_PC_RUNNER" "$2" \
+    envelope="$(printf '%s' "$4" | ( export CLAUDE_CODE_PROMPT_CACHE_TTL=5m; export CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; unset CLAUDE_CODE_PLUGIN_DIRS; cd "$jtmp" && "${BASH:-bash}" "$_PC_RUNNER" "$2" \
       claude -p --model "$1" --output-format json --tools "" \
         --strict-mcp-config --setting-sources "" --system-prompt "$3" ) 2>"$jerr" )"
   fi

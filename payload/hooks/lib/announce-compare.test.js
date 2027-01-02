@@ -1,7 +1,7 @@
 'use strict';
 // Cases for announce-compare.js's judgement of a Slack draft of an announcement (claude-config#3667),
 // and for its claimed wording check (claimedWording and the `claimed` command line): only the
-// wording whose hash the pull request claimed in the record of approvals is drafted.
+// wording whose hash is on the pull request's latest `used` line in the record of announcements is drafted.
 // The "found posted" half of that file keeps its cases in the dev update skill's suite
 // (skills/pennie-dev-update/tests/scripts.test.js), which is where its command line lives.
 //
@@ -48,7 +48,7 @@ check(typeof judge === 'function', 'announce-compare.js has no judgeDraft');
 
 if (typeof judge === 'function') {
   let j = judge({ text: POST, message: POST, answer: KEPT });
-  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the approved wording, is not judged saved with its id', JSON.stringify(j));
+  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the recorded wording, is not judged saved with its id', JSON.stringify(j));
 
   // Words only: Slack's own marks, a blank line more or fewer, and its entity for & change nothing.
   const asSlack = '<!here>\n*Handing a call back*\nYou can now hand a call back to the queue &amp; pick a reason.\n\n\n'
@@ -64,7 +64,17 @@ if (typeof judge === 'function') {
   j = judge({ text: POST, message: POST + '\nThanks all', answer: KEPT });
   check(j.state === 'differs' && /goes on/.test(j.why), 'a draft with a line added is not judged as differing', JSON.stringify(j));
   j = judge({ text: POST, message: 'Before that. ' + POST, answer: KEPT });
-  check(j.state === 'differs', 'a draft with words put before the approved wording is not judged as differing', JSON.stringify(j));
+  check(j.state === 'differs', 'a draft with words put before the recorded wording is not judged as differing', JSON.stringify(j));
+
+  [POST.replace('pick a reason', 'choose a reason'), POST.split('\n').slice(0, -1).join('\n'), POST + '\nThanks all'].forEach(function (message) {
+    const k = judge({ text: POST, message: message, answer: KEPT });
+    check((k.why.match(/the recorded wording/g) || []).length === 2 && !/approved/.test(k.why), 'a draft that differs is not said to differ from the recorded wording, or is said to differ from an approved one', JSON.stringify(k));
+  });
+  [{ message: POST, answer: KEPT }, { text: POST, answer: KEPT }, { text: '**', message: POST, answer: KEPT }].forEach(function (input) {
+    let said = '';
+    try { judge(input); } catch (e) { said = e.message; }
+    check(/the recorded wording/.test(said) && !/approved/.test(said), 'a draft that cannot be judged is not said in terms of the recorded wording', JSON.stringify(said));
+  });
 
   // No draft_id: Slack kept nothing, whatever its words say, and the wording is not even compared.
   j = judge({ text: POST, message: POST, answer: NOT_KEPT });
@@ -140,6 +150,36 @@ c = cli(['draft'], 'not json');
 check(c.status === 2 && c.json === null && /could not be read as JSON/.test(c.stderr), 'the draft command judged an input that is not JSON', JSON.stringify(c));
 c = cli(['draft'], JSON.stringify({ message: POST, answer: KEPT }));
 check(c.status === 2 && c.json === null && /wording/.test(c.stderr), 'the draft command judged an input with no wording', JSON.stringify(c));
+{
+  const among = function (texts, message, answer, wanted) { return cli(['draft'], JSON.stringify({ texts: texts, message: message, answer: answer || KEPT, wanted: wanted })); };
+  const other = function (n) { return '@here\n**Change ' + n + '**\n\nAnother change, number ' + n + '.'; };
+  const many = [];
+  for (let n = 0; n < 60; n++) many.push(other(n));
+  let m = among(many.concat([POST], many), POST);
+  check(m.status === 0 && m.json && m.json.state === 'saved' && m.json.draftId === 'Dr0123ABC' && m.json.match === 60, 'a draft is not judged against every wording in one run, naming the one it holds', JSON.stringify(m));
+  m = among([POST, POST], POST);
+  check(m.json && m.json.match === 0, 'a draft holding the words of two is not given to the first', JSON.stringify(m));
+  m = among(many, POST);
+  check(m.status === 0 && m.json && m.json.state === 'differs' && m.json.match === undefined && /none of the 60/.test(m.json.why), 'a draft holding the words of none is not said to differ from all of them', JSON.stringify(m));
+  m = among([POST], POST.replace('pick a reason', 'choose a reason'));
+  check(m.json && m.json.state === 'differs' && /choose/.test(m.json.why), 'a draft judged against one wording does not name where they part', JSON.stringify(m));
+  m = among([POST].concat(many), POST.replace('pick a reason', 'choose a reason'), KEPT, 0);
+  check(m.json && m.json.state === 'differs' && /first differ at word \d+/.test(m.json.why) && /choose/.test(m.json.why), 'a draft differing from the one wording it was due to hold does not say where they part, among others', JSON.stringify(m));
+  m = among([POST].concat(many), many[3], KEPT, 0);
+  check(m.json && m.json.state === 'saved' && m.json.match === 4, 'a draft holding another wording than the one it was due to hold is not given to that other', JSON.stringify(m));
+  [1, -1, 0.5, '0', null].forEach(function (wanted) {
+    const r = among([POST], POST, KEPT, wanted);
+    check(r.status === 2 && r.json === null && /due to hold/.test(r.stderr), 'a wording it was due to hold that is not in the list was accepted', JSON.stringify([wanted, r]));
+  });
+  m = among(many, POST, NOT_KEPT);
+  check(m.json && m.json.state === 'not-kept', 'a draft Slack did not keep is not judged that, whatever it is compared with', JSON.stringify(m));
+  m = among(['**', POST], POST);
+  check(m.json && m.json.state === 'saved' && m.json.match === 1, 'one wording with no words stops the others being compared', JSON.stringify(m));
+  [[], ['**', ' '], [POST, 7], 'x'].forEach(function (texts) {
+    const r = among(texts, POST);
+    check(r.status === 2 && r.json === null && /wording/.test(r.stderr) && !/recorded wordings|approved/.test(r.stderr), 'a list of wordings that cannot be compared with was judged', JSON.stringify([texts, r]));
+  });
+}
 c = cli([], '');
 check(c.status === 2 && /Usage/.test(c.stderr), 'no command did not print the usage and exit 2', JSON.stringify(c));
 c = cli(['constructor'], '');
@@ -147,8 +187,8 @@ check(c.status === 2 && /Usage/.test(c.stderr), 'a command nobody defined did no
 
 // ---- R8: only the wording the pull request merged on is drafted (claimedWording) ----
 // A pull request's description can be edited after its merge by a command no hook judges, so the
-// block read then is drafted only when its hash is the one the record of approvals holds as claimed
-// by that pull request at the merge gate. The record here is a scratch one, under the system's
+// block read then is drafted only when its hash is the one on that pull request's latest `used`
+// line, which the merge gate wrote. The record here is a scratch one, under the system's
 // temporary folder: the real record is never named, read or written by this suite.
 const fs = require('fs');
 const os = require('os');
@@ -174,25 +214,33 @@ if (typeof claimed === 'function') {
 
   v = ask(OTHER, [approvedLine(HASH), claimLine(HASH, 7)]);
   check(v.state === 'changed' && typeof v.why === 'string' && v.why !== '', 'wording changed by one word after the merge is not judged changed, with why', JSON.stringify(v));
-  // Wording Dan approved for the repository, which this pull request never merged on, is still changed wording.
+  // An approval line from before #6204 counts for nothing: wording approved for the repository then, which this pull request never merged on, is still changed wording.
   v = ask(OTHER, [approvedLine(HASH), approvedLine(entry.announcementHash(OTHER)), claimLine(HASH, 7)]);
   check(v.state === 'changed', 'wording approved for the repository but never claimed by this pull request was judged approved', JSON.stringify(v));
 
-  // No claim by this pull request reads as unread, never as approved: another pull request's claim,
-  // an approval nobody used, a line naming the issues it closes, and another repository's claim.
+  // No `used` line of this pull request reads as unread, never as the wording it merged on: another
+  // pull request's line, an approval line from before #6204 that nobody used, and another repository's line.
   [
     ['another pull request claimed that wording', [approvedLine(HASH), claimLine(HASH, 8)]],
     ['the approval was never used', [approvedLine(HASH)]],
-    ['only the line naming the issues it closes names it', [approvedLine(HASH), { kind: 'used', repo: 'acme/widget', hash: HASH, pr: 7, closes: [], at: 'x' }]],
     ['the claim is another repository\'s', [approvedLine(HASH), claimLine(HASH, 7, 'acme/other')]],
     ['the record is empty', []],
     ['the claim line holds no hash', [{ kind: 'used', repo: 'acme/widget', pr: 7, claim: true }]],
   ].forEach(function (c) {
     const r = ask(POST, c[1]);
-    check(r.state === 'unread' && /names no approval/.test(r.why || ''), 'no claim by pull request 7 (' + c[0] + ') was not judged unread, saying the record names none', JSON.stringify(r));
+    check(r.state === 'unread' && /names no wording that pull request 7 of acme\/widget merged on/.test(r.why || ''), 'no claim by pull request 7 (' + c[0] + ') was not judged unread, saying the record names none', JSON.stringify(r));
   });
 
-  // The latest claim is the one it merged on: wording approved and claimed earlier, then replaced, is changed.
+  const usedLine = function (hash, pr) { return { kind: 'used', repo: 'acme/widget', hash: hash, pr: pr, closes: [{ issue: 11, repo: 'acme/widget', milestone: null, milestone_number: null }], unread: null, at: '2027-01-01T10:05:00Z' }; };
+  v = ask(POST, [usedLine(HASH, 7)]);
+  check(v.state === 'approved', '#6204 the wording the gate recorded pull request 7 as merging on, with no approval on the record, is not the wording to draft', JSON.stringify(v));
+  v = ask(OTHER, [usedLine(HASH, 7)]);
+  check(v.state === 'changed', '#6204 wording changed after the gate recorded it was judged the wording to draft', JSON.stringify(v));
+  v = ask(POST, [usedLine(HASH, 8)]);
+  check(v.state === 'unread', '#6204 another pull request\'s line was read as this one\'s', JSON.stringify(v));
+  v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), usedLine(HASH, 7)]);
+  check(v.state === 'approved', '#6204 a record written before the approval was removed, a claim and then the issues it closes, no longer reads', JSON.stringify(v));
+  // The latest line is the one it merged on: wording recorded for it earlier, then replaced, is changed.
   const LATER = entry.announcementHash(OTHER);
   v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), approvedLine(LATER), claimLine(LATER, 7)]);
   check(v.state === 'changed', 'wording the pull request claimed before its latest claim was judged approved', JSON.stringify(v));
@@ -234,7 +282,7 @@ if (typeof claimed === 'function') {
   try {
     // No record at all: nothing claimed, and asking made none (the question only reads).
     let k = claimedCli(['--repo', 'acme/widget', '--pr', '7'], POST);
-    check(k.status === 0 && k.json && k.json.state === 'unread' && /names no approval/.test(k.json.why), 'with no record the command did not answer unread', JSON.stringify(k));
+    check(k.status === 0 && k.json && k.json.state === 'unread' && /names no wording that pull request 7 of acme\/widget merged on/.test(k.json.why), 'with no record the command did not answer unread', JSON.stringify(k));
     check(!fs.existsSync(path.join(T, 'approvals')), 'asking whether wording was claimed made the record\'s folder');
 
     fs.mkdirSync(path.join(T, 'approvals'));
@@ -252,7 +300,7 @@ if (typeof claimed === 'function') {
     fs.rmSync(RECORD);
     fs.mkdirSync(RECORD);
     k = claimedCli(['--repo', 'acme/widget', '--pr', '7'], POST);
-    check(k.status === 0 && k.json && k.json.state === 'unread' && /could not be read/.test(k.json.why) && !/names no approval/.test(k.json.why), 'a record that cannot be read was not answered unread with why', JSON.stringify(k));
+    check(k.status === 0 && k.json && k.json.state === 'unread' && /could not be read/.test(k.json.why) && !/names no wording that pull request 7 of acme\/widget merged on/.test(k.json.why), 'a record that cannot be read was not answered unread with why', JSON.stringify(k));
 
     k = claimedCli(['--repo', 'acme/widget'], POST);
     check(k.status === 2 && k.json === null && /Usage/.test(k.stderr), 'the command answered with no pull request named', JSON.stringify(k));
@@ -321,9 +369,9 @@ if (typeof claimed === 'function') {
     try { bigJson = JSON.parse(bigClaimed.stdout); } catch (e) { bigJson = null; }
     check(bigClaimed.status === 0 && bigJson && bigJson.state === 'approved', 'the claimed wording on a record of 3.4 MB was not judged approved', JSON.stringify({ status: bigClaimed.status, out: bigClaimed.stdout, err: bigClaimed.stderr }));
 
-    // The draft that check lets through is still counted as the approved post, by the same judgement.
+    // The draft that check lets through is still counted as the post it merged on, by the same judgement.
     const judged = childProcess.spawnSync(process.execPath, [LIB, 'draft'], { input: JSON.stringify({ text: POST, message: POST, answer: KEPT }), encoding: 'utf8', env: bigEnv });
-    check(/"state":"saved"/.test(judged.stdout), 'a draft of the approved post was not counted as saved', judged.stdout + judged.stderr);
+    check(/"state":"saved"/.test(judged.stdout), 'a draft of the post the pull request merged on was not counted as saved', judged.stdout + judged.stderr);
 
     // What the check reads: one pull request's lines, a few hundred bytes, however large the record.
     const APPROVAL = path.join(__dirname, 'announce-approval.py');
@@ -339,8 +387,8 @@ if (typeof claimed === 'function') {
     try { wholeCount = JSON.parse(whole.stdout).entries.length; } catch (e) { wholeCount = -1; }
     check(whole.status === 0 && wholeCount === 10000, 'the whole listing no longer holds every line of the record', wholeCount);
 
-    // A listing that fails says where Dan's approval, with the name of the file holding the
-    // wording he approved, is kept, so the post can be found though it was not drafted.
+    // A listing that fails says where the wording each announcement merged on is recorded, by its
+    // hash, so the record can be found though nothing was drafted.
     const broken = path.join(T, 'broken bin');
     fs.mkdirSync(broken);
     fs.writeFileSync(path.join(broken, 'python3'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
@@ -351,8 +399,8 @@ if (typeof claimed === 'function') {
       return { status: r.status, json: j, err: r.stderr };
     };
     let f = failedWhy({});
-    check(f.status === 0 && f.json && f.json.state === 'unread' && /could not be listed/.test(f.json.why) && f.json.why.indexOf(path.join(BIG, 'record.jsonl')) !== -1 && /file holding the wording he approved/.test(f.json.why),
-      'a listing that failed did not name the file where the approval and its wording file are kept', JSON.stringify(f));
+    check(f.status === 0 && f.json && f.json.state === 'unread' && /could not be listed/.test(f.json.why) && f.json.why.indexOf(path.join(BIG, 'record.jsonl')) !== -1 && /keeps the wording each one merged on/.test(f.json.why),
+      'a listing that failed did not name the file where the wording each announcement merged on is kept', JSON.stringify(f));
     // With no folder named for the tests, the record is where the library itself keeps it.
     const home = path.join(T, 'claude home');
     const homeEnv = { ANNOUNCE_APPROVALS_DIR: '', CLAUDE_HOME: home };

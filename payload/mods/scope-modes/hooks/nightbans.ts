@@ -1,6 +1,6 @@
 import type { ModKitGh, ModKitWrites } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { apiMerges, graphqlCall, graphqlWords, namesApiMerge, operations } from './mod-kit/apimerge.ts'
-import { flagWords, hasFlag, packageName, supabaseReadings, type Cmd } from './nobuild.ts'
+import { flagWords, ghWords, hasFlag, packageName, supabaseReadings, type Cmd } from './nobuild.ts'
 import { asTyped, codeLines } from './inlinecode.ts'
 import { asGhApi, isGithubApi, webRequest } from './webrequest.ts'
 import { gitGlobals } from './gitplace.ts'
@@ -327,6 +327,8 @@ const wrappedCommand = (c: Cmd): string | undefined => {
   const typed = (words: readonly string[]) => [...(c.env ?? []).map(settingAsTyped), ...words.map(asTyped)].join(' ')
   if (program === GH_THROUGH_ALLOWANCE) return typed(['gh', ...c.words.slice(1)])
   if (program === 'eval') return c.words.slice(1).join(' ') || undefined
+  const ghBehindFetchers = program === 'gh' ? undefined : ghWords(c.words)
+  if (ghBehindFetchers) return typed(ghBehindFetchers)
   if (TOOLS.has(program) || RUNS_NONE_OF_ITS_WORDS.has(program) || RUNS_ON_ANOTHER_MACHINE.has(program) || INTERPRETERS.has(program)) return undefined
   const from = c.words.findIndex((_, i) => i > 0 && startsACommand(c.words, i))
   if (from <= 0) return undefined

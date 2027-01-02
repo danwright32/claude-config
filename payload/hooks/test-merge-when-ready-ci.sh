@@ -486,6 +486,75 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: with no switch a draft base stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#5018 p3 control: saying the base is a draft" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
 
+base_checked(){
+  fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"
+  jq -nc --argjson r "$1" '[{number:6,state:"OPEN",author:{login:"active"},title:"Base change",isDraft:false,mergeable:"MERGEABLE",statusCheckRollup:$r}]' > "$ST/base-prs"
+}
+deal(){
+  jq -nc --arg c "$1" --arg at "$2" --arg w "${3:-tests}" \
+    '{__typename:"CheckRun",name:"deal",workflowName:$w,status:(if $c == "" then "IN_PROGRESS" else "COMPLETED" end),conclusion:$c,startedAt:(if $at == "" then null else $at end)}'
+}
+BASE_STOP='#6, the pull request for feat/base ("Base change"), has a check that did not pass (deal), so it will not merge while this waits'
+ONTO_MAIN='printf main > "$ST/base-ref"'
+DEAL_FAILED_10="$(deal FAILURE 2026-12-30T10:00:00Z)"
+DEAL_PASSED_1030="$(deal SUCCESS 2026-12-30T10:30:00Z)"
+DEAL_FAILED_1030="$(deal FAILURE 2026-12-30T10:30:00Z)"
+
+base_checked "[$DEAL_FAILED_10,$DEAL_PASSED_1030]"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose failed check was run again and passed is waited for, and it merges once moved onto main" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5869 the wait names the base whose check passed on its newest run" "Waiting for #6 (feat/base) to merge" "$out"
+check_not "#5869 and no failed check is said of that base" "did not pass" "$out"
+base_checked "[$DEAL_PASSED_1030,$DEAL_FAILED_10]"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 the newest run is the one started last, wherever GitHub lists it" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+base_checked "[$(deal SUCCESS 2026-12-30T10:00:00Z),$DEAL_FAILED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose newest run of a check failed stops it at once, merging nothing" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check whose newest run failed" "$BASE_STOP" "$out"
+base_checked "[$DEAL_PASSED_1030,$DEAL_FAILED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 two runs begun in the same second, one failed, stop it at once" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check that failed beside a pass of the same second" "$BASE_STOP" "$out"
+base_checked "[$DEAL_FAILED_10,$(deal SUCCESS 2026-12-30T10:30:00.500Z)]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a later pass whose date is in a form that cannot be read does not answer for a failure" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check whose runs could not be put in order" "$BASE_STOP" "$out"
+base_checked "[$(deal FAILURE ""),$DEAL_PASSED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a failed run with no date beside a dated pass stops it at once" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+base_checked "[$DEAL_FAILED_10,$(deal SUCCESS 2026-12-30T10:30:00Z other)]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a pass in another workflow's job of the same name does not answer for a failure" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check that failed in its own workflow" "$BASE_STOP" "$out"
+
+base_checked "[$DEAL_FAILED_10,$(deal "" "")]"
+printf '%s\n' "jq -nc --argjson r '[$DEAL_FAILED_10,$DEAL_FAILED_1030]' '[{number:6,state:\"OPEN\",author:{login:\"active\"},title:\"Base change\",isDraft:false,mergeable:\"MERGEABLE\",statusCheckRollup:\$r}]' > \"\$ST/base-prs\"" > "$ST/on-sleep"
+out="$(MWR_MAX_POLLS=4 run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose failed check is being run again is waited on for a look, and stops once that run fails too" "1 1 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 the wait on a base whose check is being run again names it" "Waiting for #6 (feat/base) to merge" "$out"
+check "#5869 the stop comes when the run again has failed" "$BASE_STOP" "$out"
+
+base_checked '"oops"'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose checks are not a list is not a base with no failed check: it stops, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5869 saying the base pull request could not be read" "could not read the pull request for #7's base branch feat/base" "$out"
+check_not "#5869 and never waiting on a base it could not read" "Waiting for #6" "$out"
+base_checked '["oops"]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base with a check that is no record stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5869 saying the base pull request with such a check could not be read" "could not read the pull request for #7's base branch feat/base" "$out"
+
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"
+printf '%s\n' '[{"number":6,"state":"OPEN","author":{"login":"active"}}]' > "$ST/base-prs"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 control: a base GitHub lists no checks for is waited for as before, and it merges once moved" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5869 control: naming the base it waits for" "Waiting for #6 (feat/base) to merge" "$out"
+
 fresh "$OLD" 0 "$GREEN"; printf '%s' "$DUT_ON" > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: a pull request that is not a draft merges with the switch read once and no ready" "0 1 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"
@@ -585,82 +654,31 @@ printf '%s' '[{"name":"changelog/technical"}]' > "$ST/labels"
 out="$(CHANGELOG_REGISTRY="$REG" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash)"; rc=$?
 check_eq "#1178 control: the real gate lets a labelled pull request through the helper" "0" "$rc"
 
-# An announcement merges through the helper on an approval that was only ever in the session
-# (claude-config#3742 item 1). The helper hands every gate a payload naming no transcript and a
-# session id that is no session's, so the real gate can find his approval only on the record. His
-# answer gets there when he gives it: announce-answer-note.sh, the real hook, runs once the picker is
-# answered and notes it, and the gate's question reads it back from the session's own transcript.
-# No label command and no typed merge ran in between, which is what used to write an approval.
 REG_ANN="$WORKDIR/repos-announce.json"
 printf '%s\n' '{"repos":[{"name":"Widget","repo":"acme/widget","changelogFrom":"2026-01-01","announceChannel":"C0000TEST02"}]}' > "$REG_ANN"
 ANN_WORDING=$'@here\n**Handing a call back**\n\nYou can now hand a call back to the queue.'
-ANN_BODY=$'prose\n\n## Changelog\nAgents can now hand a call back to the queue.\n\n## Announcement\n'"$ANN_WORDING"$'\n\n## Testing\nran it'
+ANN_SENTENCE=$'prose\n\n## Changelog\nAgents can now hand a call back to the queue.'
+ANN_BODY="$ANN_SENTENCE"$'\n\n## Announcement\n'"$ANN_WORDING"$'\n\n## Testing\nran it'
 ANN_RECORD="$WORKDIR/announce-record"
-ann_fresh() { fresh "$OLD" 0 "$GREEN"; printf '%s' '[{"name":"changelog/announce"}]' > "$ST/labels"; printf '%s' "$ANN_BODY" > "$ST/body"; }
-# The gate gives the readability check (lib/picker-check.mjs, run under node) a short time limit,
-# which a loaded runner's node start can use up (#4400). These rows are about the route through the helper,
-# not about that check, so a node in front of the real one answers it at once, as ANN_PICKER_CHECK
-# says: readable, the one picker read as written; none, an answer with no verdict in it, a check
-# that cannot answer. Every other node call goes to the real node. The check itself, a late one
-# included, is test-db-approval-picker-check.sh's. A verdict for other than one picker is refused
-# by the gate as unreadable, so a change in how many it asks about fails these rows rather than
-# passing them.
-ANN_NODE="$WORKDIR/node-picker-check"; mkdir -p "$ANN_NODE"
-ANN_REAL_NODE="$(command -v node)"
-cat > "$ANN_NODE/node" <<'SH'
-#!/bin/bash
-case " $* " in
-  *"/picker-check.mjs "*)
-    cat >/dev/null
-    case "${ANN_PICKER_CHECK:-}" in
-      readable) printf '{"faults": [null]}\n'; exit 0 ;;
-      none) exit 0 ;;
-      *) echo "the stand in node was given no ANN_PICKER_CHECK" >&2; exit 9 ;;
-    esac ;;
-esac
-exec "$ANN_REAL_NODE" "$@"
-SH
-chmod +x "$ANN_NODE/node"
-ann_run() { CHANGELOG_REGISTRY="$REG_ANN" ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" \
-  ANN_PICKER_CHECK="${ANN_PICKER_CHECK:-readable}" ANN_REAL_NODE="$ANN_REAL_NODE" PATH="$ANN_NODE:$PATH" run 7 --repo acme/widget --squash; }
-if . "$DIR/lib/announce-approval-fixture.sh" 2>/dev/null && declare -F aaf_shown >/dev/null; then ok
-else bad "#3742 lib/announce-approval-fixture.sh is missing beside this suite, so no session could be built"; aaf_shown() { :; }; aaf_talk() { :; }; fi
-ann_fresh
+ann_fresh() { fresh "$OLD" 0 "$GREEN"; printf '%s' "[{\"name\":\"changelog/$1\"}]" > "$ST/labels"; printf '%s' "$2" > "$ST/body"; }
+ann_run() { CHANGELOG_REGISTRY="$REG_ANN" ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" MWR_CHANGELOG_GATE="$DIR/require-changelog-tag.sh" run 7 --repo acme/widget --squash; }
+ann_fresh announce "$ANN_BODY"
 out="$(ann_run)"; rc=$?
-check_eq "#3742 control: an announcement nobody asked Dan about is refused through the helper" "1" "$rc"
-check "#3742 in the gate's words" "its announcement is not wording Dan approved" "$out"
-check_eq "#3742 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-# The session asks him: the file opened in front of him, the picker put, the hook on his answer, and
-# then his answer in the transcript, which Claude Code writes after the hook has run.
-ann_file="$(aaf_shown "$WORKDIR/announce-wording" "$WORKDIR/announce-talk.jsonl" "$ANN_WORDING")"
-ann_picker="$(aaf_talk "$WORKDIR/announce-talk.jsonl" put acme/widget "$ann_file")"
-noted="$(aaf_talk "$WORKDIR/announce-talk.jsonl" payload "$ann_picker" acme/widget "$ann_file" | ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" bash "$DIR/announce-answer-note.sh" 2>&1)"; rc=$?
-check_eq "#3742 the hook that notes his answer runs clean and says nothing" "0|" "$rc|$noted"
-aaf_talk "$WORKDIR/announce-talk.jsonl" answer "$ann_picker" acme/widget "$ann_file"
-# His answer is not taken while whether he could read the picker cannot be checked: the same session
-# and the same Approve as the merge below, with only the check's answer gone (#4400 item 4).
-ann_fresh
-out="$(ANN_PICKER_CHECK=none ann_run)"; rc=$?
-check_eq "#4400 a readability check that cannot answer keeps his Approve from being taken through the helper" "1" "$rc"
-check "#4400 in the gate's words" "whether Dan could read the picker he answered" "$out"
-check_eq "#4400 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
-check_eq "#4400 and no approval of his is written to the record" "" "$(grep '"kind": "approved"' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
-ann_fresh
+check_eq "#6204 an announcement nobody asked Dan about merges through the helper, which names no session ($(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900))" "0" "$rc"
+check_eq "#6204 and it is merged" "1" "$(count gh-calls 'pr merge')"
+check "#6204 the wording it merged on is on the record, for pull request 7" '"kind": "used"' "$(grep '"pr": 7' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
+check_eq "#6204 and no approval is written to the record" "" "$(grep '"kind": "approved"' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
+ann_fresh announce "$ANN_SENTENCE"
 out="$(ann_run)"; rc=$?
-check_eq "#3742 R2 still possible: an announcement he approved in the session merges through the helper, which names no session ($(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900))" "0" "$rc"
-check_eq "#3742 and it is merged" "1" "$(count gh-calls 'pr merge')"
-check "#3742 his approval is on the record, with pull request 7 as the one that used it" '"kind": "used"' "$(grep '"pr": 7' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
-check "#3742 as an approval of his, read back from the transcript" "\"picker\": \"$ann_picker\"" "$(grep '"kind": "approved"' "$ANN_RECORD/record.jsonl" 2>/dev/null)"
-# The same route with his Not yet: the note is taken and approves nothing.
-ANN_RECORD="$WORKDIR/announce-record-notyet"
-ann_file="$(aaf_shown "$WORKDIR/announce-wording-notyet" "$WORKDIR/announce-talk-notyet.jsonl" "$ANN_WORDING")"
-ann_picker="$(aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" put acme/widget "$ann_file")"
-aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" payload "$ann_picker" acme/widget "$ann_file" | ANNOUNCE_APPROVALS_DIR="$ANN_RECORD" bash "$DIR/announce-answer-note.sh" >/dev/null 2>&1
-aaf_talk "$WORKDIR/announce-talk-notyet.jsonl" answer "$ann_picker" acme/widget "$ann_file" "Not yet"
-ann_fresh
+check_eq "#6204 control: an announcement with no post is refused through the helper" "1" "$rc"
+check "#6204 in the gate's words" "## Announcement" "$out"
+check_eq "#6204 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+ann_fresh visible "$ANN_SENTENCE"
 out="$(ann_run)"; rc=$?
-check_eq "#3742 R2: his Not yet, noted by the same hook, merges nothing through the helper" "1" "$rc"
-check_eq "#3742 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
+check_eq "#6204 R1: a visible pull request with no Agents line is refused through the helper where the repository announces" "1" "$rc"
+check "#6204 in the gate's words, naming the line to add" "No: <reason>" "$out"
+check "#6204 and the other way on" "relabel this changelog/announce" "$out"
+check_eq "#6204 and nothing is merged" "0" "$(count gh-calls 'pr merge')"
 
 # The design score gate (#1364) is asked at the merge as well: a pull request whose closing keywords
 # name a Match the settled design issue below 100% is not merged through the helper any more than

@@ -3,24 +3,35 @@ set -uo pipefail
 
 runner="${1:-}"; work="${2:-}"; after="${3:-}"; poll="${4:-}"; reserve="${5:-}"; what="${6:-}"
 kill_tree="${7:-}"; at="${8:-}"
+refuse(){
+  echo "$3" >&2
+  [ ! -d "$work" ] || { printf '%s\n' "$2" > "$work/backstop.refused"; } 2>/dev/null
+  exit "$1"
+}
 case "$runner:$after:$reserve" in
-  *[!0-9:-]*|:*|*::*|*:) echo "run-backstop: needs the runner's pid, the seconds until it fires and the reserve, as whole numbers (got '$runner' '$after' '$reserve')" >&2; exit 2 ;;
+  *[!0-9:-]*|:*|*::*|*:) refuse 2 "it was not handed the runner's pid, the seconds until it fires and the reserve as whole numbers" \
+    "run-backstop: needs the runner's pid, the seconds until it fires and the reserve, as whole numbers (got '$runner' '$after' '$reserve')" ;;
 esac
 [ -d "$work" ] || { echo "run-backstop: the work folder '$work' is not there" >&2; exit 2; }
-type run_clock > /dev/null 2>&1 || { echo "run-backstop: the shell that sources this has not loaded lib/run-clock.sh, so no backstop is kept" >&2; exit 2; }
+type run_clock > /dev/null 2>&1 || refuse 2 "it was started without lib/run-clock.sh" \
+  "run-backstop: the shell that sources this has not loaded lib/run-clock.sh, so no backstop is kept"
 
 alive(){ kill -0 "$runner" 2>/dev/null && [ -d "$work" ]; }
 nap(){ sleep "$poll" < /dev/null > /dev/null 2>&1; }
 
-run_clock 2>/dev/null || { echo "run-all-tests: the backstop could not read the run clock, $RUN_CLOCK_FILE, so no suite will be stopped before the deadline." >&2; exit 1; }
+run_clock 2>/dev/null || refuse 1 "it could not read the run clock, $RUN_CLOCK_FILE" \
+  "run-all-tests: the backstop could not read the run clock, $RUN_CLOCK_FILE, so no suite will be stopped before the deadline."
 if [ "$RUN_CLOCK_KIND" = file ]; then
   case "$at" in
-    ''|*[!0-9]*) echo "run-all-tests: the backstop was handed the firing time '$at', which is not a whole second on the run clock $RUN_CLOCK_FILE that it shares with the runner, so it refuses rather than counting from its own start; no suite will be stopped before the deadline." >&2; exit 2 ;;
+    ''|*[!0-9]*) refuse 2 "it was handed the firing time '$at', which is not a whole second" \
+      "run-all-tests: the backstop was handed the firing time '$at', which is not a whole second on the run clock $RUN_CLOCK_FILE that it shares with the runner, so it refuses rather than counting from its own start; no suite will be stopped before the deadline." ;;
   esac
   fire_at="$at"
 else
   fire_at=$(( _rc_now + after ))
 fi
+{ : > "$work/backstop.armed"; } 2>/dev/null || refuse 1 "it could not write in the run's work folder" \
+  "run-all-tests: the backstop could not write in $work, so no suite will be stopped before the deadline."
 while alive; do
   if run_clock 2>/dev/null && [ "$_rc_now" -ge "$fire_at" ]; then break; fi
   nap

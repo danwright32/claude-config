@@ -52,19 +52,12 @@ const REGISTRY_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'dev-upda
 // The one comparison of an announcement with what Slack holds, words only (claude-config#3668),
 // shared since #3667 with the is it live mod, which judges a draft of one through its command line.
 const COMPARE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announce-compare.js');
-// The floor of GitHub allowance every bulk reader stops at, so merges keep room: every read runs
-// through its call mode, as the Python twin does, so the floor and its stop are the library's alone.
-const ALLOWANCE_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'gh-allowance.sh');
+const ACCOUNT_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'gh-account.js');
 const APPROVALS_PATH = path.join(__dirname, '..', '..', 'hooks', 'lib', 'announce-approval.py');
-const ALLOWANCE_STOP_EXIT = 75;
-const ALLOWANCE_MARK = 'STOPPED FOR THE GITHUB ALLOWANCE:';
-// One run of the floor for this process: a stop one read finds holds every later read, and the
-// floor's warnings are said once. An id the caller set is kept, so a run it is part of goes on.
-const GHA_RUN = process.env.GHA_RUN || 'gather' + process.pid + '.' + Math.random().toString(36).slice(2, 10);
 
 const PER_PAGE = 100;
 const MAX_PAGES = 200;             // 20,000 PRs, far past any repo here; a guard against a loop
-const GH_TIMEOUT_MS = 120000;      // a gh call that hangs is a failure, never a wait (L110)
+const GH_TIMEOUT_MS = 120000;
 const RECORDER_STALE_DAYS = 3;     // build_history with no row this recent: the recorder stopped
 const MAX_SEED_WALK = 200;         // newest merges walked looking for a live one on a first run
 const DEPLOY_SCAN = 30;            // newest deploy runs, or merges, read looking for the live one
@@ -73,14 +66,15 @@ const DEPLOY_SCAN = 30;            // newest deploy runs, or merges, read lookin
 const EXIT_ANNOTATION = /Process completed with exit code (\d+)/;
 const RECORD_KINDS = ['actions_deploy_job', 'deploy_check_run'];
 const DEPENDABOT = 'dependabot[bot]';
-const GH_HOST = 'github.com';
-// A GitHub login: letters, digits and single hyphens, at most 39 characters.
-const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
-// The one command that signs an account in to gh, without asking which host or protocol.
-const SIGN_IN = 'gh auth login --hostname ' + GH_HOST + ' --git-protocol https --web';
 
-class Refusal extends Error {}
-class Unreachable extends Error {}
+function loadAccountReader() {
+  try { return require(ACCOUNT_PATH); }
+  catch (e) {
+    process.stderr.write('Refused: The reader of GitHub as each repo\'s own account is not at ' + ACCOUNT_PATH + ' (' + e.message + '), so no repo can be read.\n');
+    process.exit(1);
+  }
+}
+const { Refusal, Unreachable, LOGIN, SLUG, readAs, ghCall, gh } = loadAccountReader();
 
 function refuse(msg) { throw new Refusal(msg); }
 
@@ -151,7 +145,7 @@ function loadConfig(file) {
   const cfg = read.registry;
   if (cfg.repos.length === 0) {
     refuse(file + ' lists no repos, so there is nothing to gather. An empty list only tells the merge gate to gate nothing on '
-      + 'this Mac; add an entry for each repository the update covers (SKILL.md, "The registry").');
+      + 'this Mac; add an entry for each work repository, with managerUpdate false on one left out of the managers\' update (SKILL.md, "The registry").');
   }
   cfg.repos.forEach(function (r, i) {
     if (!r || typeof r.name !== 'string' || !r.name.trim()) refuse('Entry ' + (i + 1) + ' in ' + file + ' has no name.');
@@ -162,7 +156,7 @@ function loadConfig(file) {
       refuse(r.name + ' in ' + file + ' carries a path, and nothing in this skill reads a local checkout: every repo is read '
         + 'from GitHub by owner/name. Remove its "path".');
     }
-    if (typeof r.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(r.repo)) {
+    if (typeof r.repo !== 'string' || !SLUG.test(r.repo)) {
       refuse(r.name + ' in ' + file + ' has repo ' + JSON.stringify(r.repo) + ', which is not owner/name.');
     }
     // No account would mean reading as whichever one gh has active, so it is never a default.
@@ -175,7 +169,9 @@ function loadConfig(file) {
     }
     if (r.deployRecord !== undefined) checkDeployRecord(r, file);
   });
-  return cfg;
+  const update = loadRegistryReader().managerUpdateOf(cfg);
+  if (update.why) refuse(update.why + ' The file is ' + file + '.');
+  return Object.assign({}, cfg, { inUpdate: update.inUpdate, leftOut: update.leftOut });
 }
 
 // A deploy record is either a NAME (a string: read by hand and handed over with --live, PET's
@@ -220,67 +216,6 @@ function loadEntry() {
 }
 
 // ---------------------------------------------------------------- GitHub, read only
-
-// Every repo is read as the GitHub account the registry names for it (claude-config#1182), never as
-// whichever account gh has active. Dan runs sessions under different accounts at once, so the
-// active one is whatever the last switch left, and on the personal MacBook it is danwright32,
-// which GitHub answers 404 for the work organisation's private repos: every Pennie repo read as unreachable.
-// So the account's token is taken from gh's own store and handed to each call in that call's
-// environment only, as hooks/lib/merge-target.sh and hooks/lib/lesson-fanout.sh scope theirs. The
-// active account is never switched, and a token is never printed, logged or written anywhere.
-
-function ghBin() { return process.env.PENNIE_DEV_UPDATE_GH || 'gh'; }
-
-// The environment one gh call runs in. A GH_TOKEN or GITHUB_TOKEN the caller already carries is
-// removed first: either would win over gh's store, so the call would run as THAT account, and gh
-// answers `auth token` with it whoever is asked about.
-function ghEnv(token) {
-  const e = Object.assign({}, process.env);
-  delete e.GH_TOKEN;
-  delete e.GITHUB_TOKEN;
-  if (token) e.GH_TOKEN = token;
-  return e;
-}
-
-// account -> { account, token } or { refusal }, asked of gh once per account per run.
-const ACCOUNTS = new Map();
-function readAs(account, who) {
-  if (!ACCOUNTS.has(account)) {
-    const r = spawnSync(ghBin(), ['auth', 'token', '--hostname', GH_HOST, '-u', account],
-      { encoding: 'utf8', timeout: GH_TIMEOUT_MS, env: ghEnv(null) });
-    if (r.error) throw new Unreachable('gh could not run to find the token of ' + account + ': ' + r.error.message);
-    const token = r.status === 0 ? String(r.stdout || '').trim() : '';
-    // gh prints the token on stdout and only its complaint on stderr, so stderr is safe to quote.
-    ACCOUNTS.set(account, token ? { account: account, token: token } : {
-      refusal: 'is read as the GitHub account ' + account + ', which is not signed in to gh on this Mac (gh found no token for it: '
-        + (String(r.stderr || '').trim() || 'exit ' + r.status) + '), so it was not read as any other account either. Sign it in with: '
-        + SIGN_IN + ' and choose ' + account + ' in the browser. gh makes a newly signed in account the active one, so switch back '
-        + 'afterwards if another session relies on the account active now.',
-    });
-  }
-  const got = ACCOUNTS.get(account);
-  if (got.refusal) refuse(who + ' ' + got.refusal);
-  return got;
-}
-
-function gh(as, apiPath, fields) {
-  if (!as || !as.token) throw new Error('gather.js read ' + apiPath + ' without naming the account to read it as.');
-  const env = Object.assign(ghEnv(as.token), { GHA_RUN: GHA_RUN, GH_ALLOWANCE_GH: ghBin() });
-  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call', 'api', apiPath].concat(fields || []), { encoding: 'utf8', timeout: GH_TIMEOUT_MS, maxBuffer: 256 * 1024 * 1024, env: env });
-  if (r.error) throw new Unreachable('gh could not run for ' + apiPath + ' (read as ' + as.account + '): ' + r.error.message);
-  // The floor's own lines (a warning said once a run, a retry) reach the terminal; gh's log never does.
-  String(r.stderr || '').split('\n').forEach(function (l) { if (l.indexOf('gh-allowance:') === 0) process.stderr.write(l + '\n'); });
-  const stopped = r.status === ALLOWANCE_STOP_EXIT && String(r.stderr || '').split('\n').filter(function (l) { return l.indexOf(ALLOWANCE_MARK) === 0; })[0];
-  if (stopped) throw new Unreachable('gh api ' + apiPath + ', read as ' + as.account + ', was not read: ' + stopped.trim());
-  if (r.status !== 0) {
-    const said = String(r.stderr || r.stdout || '').trim();
-    throw new Unreachable('gh api ' + apiPath + ', read as ' + as.account + ', failed (exit ' + r.status + '): ' + said
-      + (/HTTP 404|Not Found/.test(said) ? '. GitHub also answers 404 when ' + as.account + ' cannot see a private repo, so check that it '
-        + 'still has access, and that the registry names the account that does' : ''));
-  }
-  try { return JSON.parse(r.stdout); }
-  catch (e) { throw new Unreachable('gh api ' + apiPath + ' returned something that is not JSON: ' + String(r.stdout).slice(0, 200)); }
-}
 
 // Every closed PR, page by page in creation order, so a PR opened during the read lands on a
 // later page rather than shifting one already read (L746). A short read reports as a quiet week,
@@ -854,7 +789,7 @@ function cmdGather(args) {
   const sinceMs = args.since ? instant(args.since, '--since') : null;
 
   const state = readJson(statePath, 'The state file');
-  if (state === undefined && sinceMs === null) {
+  if (state === undefined && sinceMs === null && cfg.inUpdate.length > 0) {
     refuse('The state file is not at ' + statePath + '. Without it every window is unknown, and treating every repo as new would '
       + 'introduce each product again. If the state was lost, pass --since <ISO timestamp> to say where the window starts.');
   }
@@ -862,16 +797,19 @@ function cmdGather(args) {
     refuse('The state file at ' + statePath + ' does not hold an object. Nothing was changed.');
   }
 
-  let repos = cfg.repos;
+  let repos = cfg.inUpdate;
   if (args.only) {
     const want = args.only.toLowerCase();
-    repos = repos.filter(function (r) { return r.name.toLowerCase() === want || r.repo.toLowerCase() === want; });
+    const named = function (r) { return r.name.toLowerCase() === want || r.repo.toLowerCase() === want; };
+    const leftOut = cfg.leftOut.filter(named)[0];
+    if (leftOut) refuse(leftOut.name + ' is left out of the managers\' update: its entry in ' + configPath + ' has managerUpdate false.');
+    repos = repos.filter(named);
     if (repos.length === 0) refuse('--only ' + args.only + ' names no repo in ' + configPath + '.');
   }
 
   const ctx = { state: state || {}, nowMs: nowMs, entry: entry, live: live, sinceMs: sinceMs, since: args.since, confirmSkip: !!args.confirmSkip, configPath: configPath };
   const result = {
-    v: 1, generatedAt: iso(nowMs), statePath: statePath, stateExisted: state !== undefined, configPath: configPath, repos: [],
+    v: 1, generatedAt: iso(nowMs), statePath: statePath, stateExisted: state !== undefined, configPath: configPath, repos: [], leftOut: [],
   };
   repos.forEach(function (repoCfg) {
     let r;
@@ -884,6 +822,9 @@ function cmdGather(args) {
     result.repos.push(r);
   });
   repos.forEach(function (repoCfg, i) { result.repos[i].milestones = milestonesOf(ctx, repoCfg); });
+  if (!args.only) {
+    result.leftOut = cfg.leftOut.map(function (repoCfg) { return { name: repoCfg.name, repo: repoCfg.repo, milestones: milestonesOf(ctx, repoCfg) }; });
+  }
 
   const text = JSON.stringify(result, null, 2) + '\n';
   if (args.out) { fs.mkdirSync(path.dirname(args.out), { recursive: true }); fs.writeFileSync(args.out, text); }
@@ -905,6 +846,13 @@ function cmdGather(args) {
     }
     process.stderr.write(line + '\n');
     (r.notes || []).concat(milestoneLines(r.milestones)).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
+  });
+  if (cfg.inUpdate.length === 0) {
+    process.stderr.write('No app is in the managers\' update, so there is no post: every entry in ' + configPath + ' has managerUpdate false.\n');
+  }
+  result.leftOut.forEach(function (r) {
+    process.stderr.write(r.name + ': left out of the managers\' update, ' + (r.milestones ? 'so only its milestones were read' : 'and it does not announce to agents, so nothing of it was read') + '\n');
+    milestoneLines(r.milestones).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
   });
   const bad = result.repos.some(function (r) { return r.status === 'refused' || r.status === 'unreachable'; });
   return bad ? 3 : 0;
@@ -1142,7 +1090,7 @@ function removeDraftFile(file, n) {
 }
 
 // Whether an announcement may be drafted from here now: `said` is why not, each cause in its own
-// words (L11). A record of approvals that could not be read is said as that, never as an approval.
+// words (L11). A record of merged wording that could not be read is said as that, never as wording that merged.
 function draftableNow(repo, ann) {
   const no = function (said) { return { draftable: false, said: said }; };
   const tag = '#' + ann.number;
@@ -1151,11 +1099,12 @@ function draftableNow(repo, ann) {
   if (ann.state !== 'owed' || !ann.channel || !ann.text) {
     return no(tag + ' cannot be drafted from this Mac: ' + (ann.why || 'its channel or its wording was not read') + '.');
   }
+  const settle = '. Tell Dan that, and show him the wording its description holds now: he settles it with one of the picker\'s three answers.';
   let claim;
   try { claim = require(COMPARE_PATH).claimedNow(repo.repo, ann.number, ann.text); }
-  catch (e) { return no('Whether ' + tag + '\'s announcement is the wording Dan approved could not be checked (' + e.message + '), so it is not drafted: he must be asked again.'); }
-  if (claim.state === 'changed') return no(tag + '\'s announcement was changed in its pull request after Dan approved it, so it is not drafted: he must be asked again.');
-  if (claim.state !== 'approved') return no('Dan\'s approval of ' + tag + '\'s announcement could not be read (' + claim.why + '), so it is not drafted: he must be asked again.');
+  catch (e) { return no('Whether ' + tag + '\'s announcement is the wording its pull request merged on could not be checked (' + e.message + '), so it is not drafted' + settle); }
+  if (claim.state === 'changed') return no(tag + '\'s announcement was changed in its pull request after it merged, so it is not drafted' + settle);
+  if (claim.state !== 'approved') return no('The wording ' + tag + '\'s announcement merged on could not be read (' + claim.why + '), so it is not drafted' + settle);
   return { draftable: true, said: '' };
 }
 
@@ -1189,7 +1138,7 @@ function cmdDraftable(args) {
   return 0;
 }
 
-// After the draft call: did it leave a draft of the approved wording? `state` is `saved` (and only
+// After the draft call: did it leave a draft of the recorded wording? `state` is `saved` (and only
 // then is `outcome` drafted), `differs`, `not-kept` or `error` as judgeDraft tells them apart, or
 // `not-draftable` when the wording may not be drafted at all. Used by `drafted`, which says it, and
 // by commit-state, which records drafted-now on nothing less than `saved`. The call is judged as one
@@ -1216,8 +1165,8 @@ function draftedVerdict(repo, ann, dir) {
       + '). Its outcome is drafted: tell Dan it waits in his Drafts for him to send and that nothing was sent, and pass ' + ann.number + '=' + DRAFTED_NOW + ' to the state commit. The next run lists it again until it is sent.' };
   }
   if (j.state === 'differs') {
-    return { state: 'differs', outcome: null, draftId: j.draftId || '', said: 'The draft Slack kept for ' + tag + ' differs from the wording Dan approved: ' + j.why
-      + '. Tell Dan the draft now in ' + where + ' is not the approved wording.' + again };
+    return { state: 'differs', outcome: null, draftId: j.draftId || '', said: 'The draft Slack kept for ' + tag + ' differs from the recorded wording: ' + j.why
+      + '. Tell Dan the draft now in ' + where + ' is not the recorded wording.' + again };
   }
   if (j.state === 'not-kept') {
     return { state: 'not-kept', outcome: null, draftId: '', said: 'No draft was saved for ' + tag + ': ' + j.why + '. Tell Dan a draft is already waiting in ' + where
@@ -1291,10 +1240,7 @@ function cmdGh(args) {
   const entry = cfg.repos.filter(function (r) { return r.repo.toLowerCase() === distinct[0]; })[0];
   if (!entry) refuse(named[0] + ' is not in ' + configPath + ', so the account to run it as is not recorded. It was not run.');
   const as = readAs(entry.account, entry.name + ' (' + entry.repo + ')');
-  // Through the floor's call mode, as gathering's reads are: the issue check lists a repository's
-  // issues. A run the floor stopped exits 75 having asked GitHub nothing, its reason on stderr.
-  const env = Object.assign(ghEnv(as.token), { GHA_RUN: GHA_RUN, GH_ALLOWANCE_GH: ghBin() });
-  const r = spawnSync('bash', [ALLOWANCE_PATH, 'call'].concat(words), { stdio: 'inherit', timeout: GH_TIMEOUT_MS, env: env });
+  const r = ghCall(as, words, { stdio: 'inherit' });
   if (r.error) refuse('gh could not run (' + r.error.message + '), so the command did not take effect.');
   if (r.status === null) refuse('gh was stopped (' + r.signal + ') before it finished, so whether the command took effect is not known.');
   return r.status;

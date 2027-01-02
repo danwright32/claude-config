@@ -2,21 +2,12 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Sessions, SessionsList, SessionsRecord } from '../types/index.d.ts'
 import { remember } from './bounded.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
-import { NOT_LOOKED, PS_MS, mayHaveStamped, mayRun, processesIn } from './processes.ts'
-import type { Processes } from './processes.ts'
+import { DEAD_MS, NOT_LOOKED, PS_MS, answeredFor, mayHaveStamped, mayRun, processesIn, whyUnrecorded } from './processes.ts'
+import type { KnownToRun, Processes, Unrecorded } from './processes.ts'
 
-const DEAD_MS = 5 * 60_000
 // Decided with Dan (2026-10-04, #633): a record is kept 7 days after its session ended.
 const KEEP_MS = 7 * 24 * 60 * 60_000
 const DAY_MS = 24 * 60 * 60_000
-// #911: a record that ended more than an hour ago leaves the sessions folder for the archive beside
-// it, where it waits out the rest of its 7 days. No reader needs it there (read 2026-10-07): the
-// collision guard and scope modes read only open and unreadable records, the goal tracker reads this
-// session's own, and the sleep queue judges an absent record gone as it judges a closed one. The one
-// exception is the job watcher, which reads a closed record for the background jobs it names and
-// judges a job left running again at every session start, so a record still naming jobs stays its
-// full 7 days. Measured the day of the incident: at most 68 sessions ended in any one hour, so the
-// folder holds tens of records rather than the 1,337 every list read that day.
 const ARCHIVE_MS = 60 * 60_000
 // The list answers within this or refuses, short of the 10 seconds the engine gives a noun call, so
 // a refusal names what the registry could not do rather than the engine's bare timeout (#911).
@@ -226,24 +217,39 @@ const parse = (text: string | undefined): SessionsRecord | null => {
 }
 const isStampedAt = (r: SessionsRecord, now: number) => r.closedAt === null && now - r.lastSeen <= DEAD_MS
 const isQuietAt = (r: SessionsRecord, now: number) => r.closedAt === null && !isStampedAt(r, now)
+const stampedIn = (records: SessionsRecord[], now: number) => records.filter(r => isStampedAt(r, now)).map(r => r.sessionId)
 const isOpenAt = (r: SessionsRecord, now: number, processes: Processes) => isStampedAt(r, now) || (isQuietAt(r, now) && mayRun(processes, r.sessionId))
 const isGoneOnWithAt = (r: SessionsRecord, now: number, processes: Processes) => isStampedAt(r, now) || (isQuietAt(r, now) && mayHaveStamped(processes, r.sessionId, r.lastSeen))
 
 const LOOK_AGAIN_MS = 60_000
 let looked: { at: number; processes: Processes } | undefined
 let toldUnread = false
+let sayUnread: ((why: string | null) => void) | undefined
 let lookAtProcesses: ((h: string) => Promise<Processes>) | undefined
-const processesAt = async (h: string, now: number): Promise<Processes> => {
-  if (looked && now >= looked.at && now - looked.at < LOOK_AGAIN_MS) return looked.processes
+const processRecordsOf = (h: string) => `${h}/.claude/sessions`
+const processesAt = async (h: string, now: number, known: KnownToRun): Promise<Processes> => {
+  if (looked && now >= looked.at && now - looked.at < LOOK_AGAIN_MS) {
+    const remembered = answeredFor(looked.processes, processRecordsOf(h), known)
+    if (remembered.unread === null) return remembered
+  }
   const processes = (await lookAtProcesses?.(h)) ?? { ...NOT_LOOKED, unread: 'the mod has not been set up' }
   looked = processes.unread === null ? { at: now, processes } : undefined
-  return processes
+  const answered = answeredFor(processes, processRecordsOf(h), known)
+  sayUnread?.(answered.unread)
+  return answered
 }
+
+const OWN_KEY = 'session-registry'
+const OWN_LOOK_MS = 60_000
+const OWN_LOOKS = 5
+const OWN_MISSES = 2
+type OwnMisses = Record<Unrecorded['found'], number>
+let isOwnLookedFor = false
 
 const keptOf = async (text: string | undefined, id: string, h: string, now: number): Promise<SessionsRecord | null> => {
   const kept = parse(text)
   if (!kept || kept.sessionId !== id || !Array.isArray(kept.edits) || kept.extra === null || typeof kept.extra !== 'object') return null
-  return isGoneOnWithAt(kept, now, isQuietAt(kept, now) ? await processesAt(h, now) : NOT_LOOKED) ? kept : null
+  return isGoneOnWithAt(kept, now, isQuietAt(kept, now) ? await processesAt(h, now, { asker: id, stamped: [] }) : NOT_LOOKED) ? kept : null
 }
 const archiveDay = (r: SessionsRecord, now: number, isLive: boolean): string | null => {
   const endedAt = r.closedAt ?? (isLive ? null : r.lastSeen)
@@ -313,12 +319,10 @@ const prune = async ($: EngineInterface, h: string, now: number) => {
   const after = (ms: number, fn: () => void) => $.clock.after(ms, fn)
   const names = recordsIn(entries).map(e => e.name)
   const texts = await readWithin(after, p => $.fs.read(p), names.map(n => `${dir}/${n}`))
-  const isAnyDueByStamp = [...texts.values()].some(text => {
-    const r = parse(text)
-    return r !== null && isQuietAt(r, now) && archiveDay(r, now, false) !== null
-  })
-  const processes = isAnyDueByStamp ? await processesAt(h, now) : NOT_LOOKED
+  const records = [...texts.values()].flatMap(text => parse(text) ?? [])
+  const isAnyDueByStamp = records.some(r => isQuietAt(r, now) && archiveDay(r, now, false) !== null)
   const self = isAnyDueByStamp ? await $.session.id().catch(() => undefined) : undefined
+  const processes = isAnyDueByStamp ? await processesAt(h, now, { asker: self ?? null, stamped: stampedIn(records, now) }) : NOT_LOOKED
   const isLive = (r: SessionsRecord) => (r.sessionId === self ? isGoneOnWithAt : isOpenAt)(r, now, processes)
   const damaged: string[] = []
   const moves = new Map<string, string[]>()
@@ -400,8 +404,8 @@ export const register: Register = on => {
         .catch((err: unknown) => ({ exitCode: -1, stderr: err instanceof Error ? err.message : String(err) }))
       if (mv.exitCode !== 0) built.ui.log(`session-registry: could not save this session's record: ${mv.stderr.trim()}`, { to: 'debug' })
     }
-    lookAtProcesses = async h => {
-      const processes = await processesIn(
+    lookAtProcesses = h =>
+      processesIn(
         {
           list: d => built.fs.list(d),
           read: p => built.fs.read(p),
@@ -409,15 +413,15 @@ export const register: Register = on => {
           run: argv => built.process.run(argv, { timeoutMs: PS_MS }),
           clock: { after: (ms, fn) => built.clock.after(ms, fn) },
         },
-        `${h}/.claude/sessions`,
+        processRecordsOf(h),
       )
-      if (processes.unread !== null && !toldUnread)
+    sayUnread = why => {
+      if (why !== null && !toldUnread)
         built.ui.log(
-          `session-registry: which quiet sessions are still running could not be told (${processes.unread}), so until it can, a session silent for over ${DEAD_MS / 60_000} minutes that did not close cleanly counts as open and its record is not archived.`,
+          `session-registry: which quiet sessions are still running could not be told (${why}), so until it can, a session silent for over ${DEAD_MS / 60_000} minutes that did not close cleanly counts as open and its record is not archived.`,
           { to: 'debug' },
         )
-      toldUnread = processes.unread !== null
-      return processes
+      toldUnread = why !== null
     }
     // Runs inside the queue. `always` is the beat's and the command's, which look whether or
     // not a session end was seen; any other caller looks only after a /clear or a resume (above).
@@ -753,7 +757,7 @@ export const register: Register = on => {
             else out.unreadable.push(ent.name)
           }
           isLooking = records.some(r => isQuietAt(r, now))
-          const processes = isLooking ? await processesAt(h, now) : NOT_LOOKED
+          const processes = isLooking ? await processesAt(h, now, { asker: asked.selfId, stamped: stampedIn(records, now) }) : NOT_LOOKED
           if (stopped) return
           isLooking = false
           for (const r of records) (isOpenAt(r, now, processes) ? open : out.closed).push(r)
@@ -820,6 +824,35 @@ export const register: Register = on => {
       if (!beating) {
         beating = true
         $.clock.every(BEAT_MS, () => beat(() => $.clock.now()))
+      }
+      if (e.isInteractive && !isOwnLookedFor) {
+        isOwnLookedFor = true
+        const lookForOwn = async (looksLeft: number, misses: OwnMisses): Promise<void> => {
+          const id = await $.session.id()
+          const processes = await lookAtProcesses?.(homeAtStart)
+          if (!processes || processes.running.has(id)) return
+          const unrecorded = whyUnrecorded(processes, processRecordsOf(homeAtStart))
+          if (unrecorded === null) return lookAgain(looksLeft - 1, misses)
+          const counted = { ...misses, [unrecorded.found]: misses[unrecorded.found] + 1 }
+          if (counted[unrecorded.found] < OWN_MISSES) return lookAgain(looksLeft - 1, counted)
+          if (rec?.extra[OWN_KEY] !== undefined) return
+          $.ui.log(
+            `${unrecorded.says} a session that has gone quiet cannot be told from one that ended, so its worktrees and issue claims are kept, and sleep mode hands out no new issues. If the next new session says this too, ask it to file an issue on claude-config.`,
+          )
+          await save({ key: OWN_KEY, value: { saidUnrecorded: true } }).catch((err: unknown) =>
+            $.ui.log(`session-registry: that this session was told its process record is missing could not be saved, so it may be told again: ${errText(err)}`, { to: 'debug' }),
+          )
+        }
+        const lookAgain = (looksLeft: number, misses: OwnMisses): void => {
+          if (looksLeft <= 0) return
+          $.clock.after(OWN_LOOK_MS, () => {
+            lookForOwn(looksLeft, misses).catch((err: unknown) => {
+              $.ui.log(`session-registry: whether Claude Code's process records show this session could not be asked: ${errText(err)}`, { to: 'debug' })
+              lookAgain(looksLeft - 1, misses)
+            })
+          })
+        }
+        lookAgain(OWN_LOOKS, { 'folder gone': 0, 'not in it': 0 })
       }
     } else {
       $.ui.log("Session registry couldn't find the home folder, so other mods can't see this session.")
