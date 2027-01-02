@@ -15061,8 +15061,8 @@ temporary folder, or a headless job with no mark, is reviewed like any other.
   is still pending, and leaves the spool, the filed copies and the seen marks as they were. The
   spool judged is the folder the command would really write to, with links followed: a suite
   whose `CLAUDE_ISSUE_SPOOL_DIR` is a folder of its own is never refused, and one pointed at the
-  real spool through a link is. Where python3 cannot follow the links the command is refused and
-  says it could not tell. Two more things under a suite go by that same reading
+  real spool through a link is. Where that folder is not there yet and python3 cannot follow its
+  links, the command is refused and says it could not tell. Two more things under a suite go by that same reading
   (`issue_spool_root_is_real`), and take "could not tell" as the real spool: a read writes no
   cache of its keys into the real spool, and `hooks/lib/spool-end-marker.sh` gives the session
   end hooks no marker to place or take there.
