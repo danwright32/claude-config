@@ -603,6 +603,15 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("app-name", done.stdout)
 
+    def test_a_failure_holding_a_character_the_output_cannot_write_is_still_reported(self):
+        app = "Caf" + chr(0xE9)
+        done = subprocess.run([sys.executable, "-B", os.path.join(SKILL_DIR, "check_alert.py"), "--kind", "alert", "--app", app],
+                              input=f"*{app} deploy failed on main today*\n".encode(), capture_output=True,
+                              env={**os.environ, "PYTHONIOENCODING": "ascii"})
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(b'the app name "Caf?"', done.stdout)
+        self.assertEqual(done.stderr, b"")
+
     def test_takes_the_urgent_flag(self):
         done = run(["--kind", "reminder", "--urgent"], GOOD["a reminder"][2])
         self.assertEqual(done.returncode, 0, done.stdout)
