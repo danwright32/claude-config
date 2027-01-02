@@ -48,7 +48,7 @@ check(typeof judge === 'function', 'announce-compare.js has no judgeDraft');
 
 if (typeof judge === 'function') {
   let j = judge({ text: POST, message: POST, answer: KEPT });
-  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the approved wording, is not judged saved with its id', JSON.stringify(j));
+  check(j.state === 'saved' && j.draftId === 'Dr0123ABC', 'a draft Slack kept, holding the recorded wording, is not judged saved with its id', JSON.stringify(j));
 
   // Words only: Slack's own marks, a blank line more or fewer, and its entity for & change nothing.
   const asSlack = '<!here>\n*Handing a call back*\nYou can now hand a call back to the queue &amp; pick a reason.\n\n\n'
@@ -64,7 +64,17 @@ if (typeof judge === 'function') {
   j = judge({ text: POST, message: POST + '\nThanks all', answer: KEPT });
   check(j.state === 'differs' && /goes on/.test(j.why), 'a draft with a line added is not judged as differing', JSON.stringify(j));
   j = judge({ text: POST, message: 'Before that. ' + POST, answer: KEPT });
-  check(j.state === 'differs', 'a draft with words put before the approved wording is not judged as differing', JSON.stringify(j));
+  check(j.state === 'differs', 'a draft with words put before the recorded wording is not judged as differing', JSON.stringify(j));
+
+  [POST.replace('pick a reason', 'choose a reason'), POST.split('\n').slice(0, -1).join('\n'), POST + '\nThanks all'].forEach(function (message) {
+    const k = judge({ text: POST, message: message, answer: KEPT });
+    check((k.why.match(/the recorded wording/g) || []).length === 2 && !/approved/.test(k.why), 'a draft that differs is not said to differ from the recorded wording, or is said to differ from an approved one', JSON.stringify(k));
+  });
+  [{ message: POST, answer: KEPT }, { text: POST, answer: KEPT }, { text: '**', message: POST, answer: KEPT }].forEach(function (input) {
+    let said = '';
+    try { judge(input); } catch (e) { said = e.message; }
+    check(/the recorded wording/.test(said) && !/approved/.test(said), 'a draft that cannot be judged is not said in terms of the recorded wording', JSON.stringify(said));
+  });
 
   // No draft_id: Slack kept nothing, whatever its words say, and the wording is not even compared.
   j = judge({ text: POST, message: POST, answer: NOT_KEPT });
@@ -140,6 +150,36 @@ c = cli(['draft'], 'not json');
 check(c.status === 2 && c.json === null && /could not be read as JSON/.test(c.stderr), 'the draft command judged an input that is not JSON', JSON.stringify(c));
 c = cli(['draft'], JSON.stringify({ message: POST, answer: KEPT }));
 check(c.status === 2 && c.json === null && /wording/.test(c.stderr), 'the draft command judged an input with no wording', JSON.stringify(c));
+{
+  const among = function (texts, message, answer, wanted) { return cli(['draft'], JSON.stringify({ texts: texts, message: message, answer: answer || KEPT, wanted: wanted })); };
+  const other = function (n) { return '@here\n**Change ' + n + '**\n\nAnother change, number ' + n + '.'; };
+  const many = [];
+  for (let n = 0; n < 60; n++) many.push(other(n));
+  let m = among(many.concat([POST], many), POST);
+  check(m.status === 0 && m.json && m.json.state === 'saved' && m.json.draftId === 'Dr0123ABC' && m.json.match === 60, 'a draft is not judged against every wording in one run, naming the one it holds', JSON.stringify(m));
+  m = among([POST, POST], POST);
+  check(m.json && m.json.match === 0, 'a draft holding the words of two is not given to the first', JSON.stringify(m));
+  m = among(many, POST);
+  check(m.status === 0 && m.json && m.json.state === 'differs' && m.json.match === undefined && /none of the 60/.test(m.json.why), 'a draft holding the words of none is not said to differ from all of them', JSON.stringify(m));
+  m = among([POST], POST.replace('pick a reason', 'choose a reason'));
+  check(m.json && m.json.state === 'differs' && /choose/.test(m.json.why), 'a draft judged against one wording does not name where they part', JSON.stringify(m));
+  m = among([POST].concat(many), POST.replace('pick a reason', 'choose a reason'), KEPT, 0);
+  check(m.json && m.json.state === 'differs' && /first differ at word \d+/.test(m.json.why) && /choose/.test(m.json.why), 'a draft differing from the one wording it was due to hold does not say where they part, among others', JSON.stringify(m));
+  m = among([POST].concat(many), many[3], KEPT, 0);
+  check(m.json && m.json.state === 'saved' && m.json.match === 4, 'a draft holding another wording than the one it was due to hold is not given to that other', JSON.stringify(m));
+  [1, -1, 0.5, '0', null].forEach(function (wanted) {
+    const r = among([POST], POST, KEPT, wanted);
+    check(r.status === 2 && r.json === null && /due to hold/.test(r.stderr), 'a wording it was due to hold that is not in the list was accepted', JSON.stringify([wanted, r]));
+  });
+  m = among(many, POST, NOT_KEPT);
+  check(m.json && m.json.state === 'not-kept', 'a draft Slack did not keep is not judged that, whatever it is compared with', JSON.stringify(m));
+  m = among(['**', POST], POST);
+  check(m.json && m.json.state === 'saved' && m.json.match === 1, 'one wording with no words stops the others being compared', JSON.stringify(m));
+  [[], ['**', ' '], [POST, 7], 'x'].forEach(function (texts) {
+    const r = among(texts, POST);
+    check(r.status === 2 && r.json === null && /wording/.test(r.stderr) && !/recorded wordings|approved/.test(r.stderr), 'a list of wordings that cannot be compared with was judged', JSON.stringify([texts, r]));
+  });
+}
 c = cli([], '');
 check(c.status === 2 && /Usage/.test(c.stderr), 'no command did not print the usage and exit 2', JSON.stringify(c));
 c = cli(['constructor'], '');

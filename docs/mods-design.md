@@ -6278,9 +6278,12 @@ ones marked open are the builder's choice, waiting on Dan.
   asked it lists what is kept under the remote's name and says the rest may be missing.
 - **An announcement owed is kept beside the cards, not among them** (#3667): an announce merge's
   owed Slack draft is kept in the same store under keys of its own per pull request
-  (`announce:`, `announce-out:`, `announce-done:`), outside the newest 50, so cards piling up
-  never drop it. The README section "An approved announcement is owed as a Slack draft until it is
-  settled (#3667)" holds the rules.
+  (`announce:`, `announce-out:`, `announce-draft:`, `announce-done:`), outside the newest 50, so
+  cards piling up never drop it. A saved draft and a settling are separate keys because they are
+  separate facts (#6205): a draft never settles one, and a draft saved after Mark sent lists it
+  again. When merged changes were last read on GitHub is one more key, `announce-read`. The README
+  section "An announcement is listed for agents until it is marked sent (#3667, #6205)" holds the
+  rules.
 - **The card is mod-kit's boxed card** (`$.modkit.card`, #663), since only mod-kit draws a result
   row: the state word leads the bold title in its colour (green `success`, grey, amber `warning`),
   then why live could not be confirmed, what changed, "See it:" and the link, and the numbered
