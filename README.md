@@ -26254,7 +26254,8 @@ or `execute_sql` through the connector, a `drop table` among them), and a call r
 that also holds a database change (`git push --force && supabase db push`). A call that names no
 database client, or that the reader clears, carries no mark, so a held merge or a clean push is not
 asked about for this. A missing dry run and a reader that fails or times out are each marked as
-could not be told. So is a call whose command cannot be read at all, as when a session's mods are
+could not be told, and as never judged by the reader (`unjudged` on the mark). So is a call
+whose command cannot be read at all, as when a session's mods are
 out of step, but only where its text could name a database client (`namesClient` in
 `hooks/nightdatabase.ts`: `supabase` or `psql` in any case, once quotes, backslashes and continued
 lines are taken out) or it is a connector's database tool. Every other call that cannot be read is
@@ -26269,17 +26270,20 @@ given that way whatever the session recommends. A row kept before the mark exist
 The refusal of a banned call whose kept row carries the mark says you are asked about it whatever
 the session would recommend, where an unmarked one says only if it needs you. One function
 (`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
-read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
-mark gives the row its mark, and its own label and reason too where it brings a reason or the
-stored row had none; otherwise the stored label and reason stay. A mark for deleting data, or one
-that cannot be read, is never replaced by one that could not be told.
-A held row comes off the list only once the same call has run (#6133). So in the morning you are
-still asked about a held call that sleep mode later let through and another guard refused, one
-that failed, and one still running when sleep mode ended. You are no longer asked about one that
-ran, but for three kinds that stay on the list: an action you ban while you sleep, a database
-change held because it deletes data (the same words can push other migrations later), and a
-database change the reader could not tell about that was started in the background, where nothing
-shows it ran. The detail is in `docs/mods-design.md`.
+read that failed. A newer hold with no mark keeps the stored label, reason and mark, and adds its
+ban where it is an action you ban. One that carries a mark gives the row its own label and reason
+where it brings a reason or the stored row had none. Of two marks the heavier stays, and the newer
+of two alike: deleting data, then a mark that cannot be read, then a change the reader judged,
+then one it never judged.
+A held row comes off the list only once its own call has run to its end (#6133): sent from the
+folder it was held in, as one command alone, in the foreground, not interrupted, and with the
+same words not held again while it ran. So in the morning you are still asked about a held call
+another guard refused, one that failed, one sent to the background, one in a pipe or a chain
+(`cd x && ...` too), and one still running when sleep mode ended. Two kinds never come off this
+way: an action you ban while you sleep, and a database change the reader judged (it deletes data,
+or holds something the reader cannot read), since the same words can push other migrations later.
+The morning itself drops a merge GitHub shows merged; a workflow start sent to the background is
+offered again. The detail is in `docs/mods-design.md`.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:

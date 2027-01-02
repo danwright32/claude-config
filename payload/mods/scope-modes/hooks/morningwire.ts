@@ -296,7 +296,7 @@ const prOpenAndGreen = async (io: MorningIo, repo: string, n: number): Promise<b
 }
 
 // The one worktree every command of a held call ran in, where no command of it acts outside that
-// worktree, or null. No folder is recorded with a held call, so a command runs where the call
+// worktree, or null. A command runs where the call
 // itself moved to (a cd or a pushd, and a git -C after one), followed as the night's merge check follows it: a
 // path the call only mentions places nothing, and neither does a command before the first move.
 // A gh command, the merge helper, and a git command that is not one of GIT_IN_WORKTREE reach

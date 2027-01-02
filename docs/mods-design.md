@@ -2759,8 +2759,10 @@ for one) is still asked once at bedtime and closed if unanswered.
   written before its entry (`.past-<N>.json`), and where that cannot be written the merge is not
   let through; its own deploy is then read like any other. A merge refused for the night is
   written too (`.held-<N>.json`, N the deploy it was held behind), for the morning; it stops
-  counting as held once that merge is let through after it, and the hook takes the same call off
-  what its session keeps for the morning.
+  counting as held once that merge is let through after it. The row its session keeps of the same
+  call for the morning is another record, and it comes off only as "A held call" below says
+  (#6133): never for being let through, and never for a merge sent to the background, which the
+  morning drops once GitHub shows it merged.
   Merges close together. Every merge of one call is judged before any of it runs, so a call that
   makes more than one merge in such a repository is refused, saying to send one merge a call. For
   calls sent side by side: another pull request let through in the last five minutes
@@ -2802,34 +2804,70 @@ for one) is still asked once at bedtime and closed if unanswered.
   merges can still both be let through where both asks read the night after both have written and
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
-  sends it again, in the same words, and since #6133 only once that call has run: `noLongerHeld` in
-  `hooks/register.ts` is the one place a row comes off for having run, and it is asked after the
-  call comes back, for every call sleep mode let through, a merge or not. Until then the row came
-  off as this hook let the call through, before the hooks beneath had answered, so a merge another
-  guard then refused was lost to the morning. The row is found by the key it was kept under: the
-  command's text, or the tool and its input for a connector's call. A call a hook beneath refuses,
-  one that throws and one that comes back as an error keep their row. A refusal at Claude Code's
-  permission prompt or by auto mode's check reaches this hook as an errored result with no deny,
-  as a command that ran and failed does (#3811), so it keeps the row too. A row kept as banned
-  never comes off this way, whatever else it carries, and `banned` means one thing: Dan bans the
-  action (`overnightWhy`). The reader's own refusal of a database change is kept with its mark
-  and without `banned` (`keepRefused`), and every reader of a held row (`isRefused`, `bannedRows`,
-  `mustAskOf`, `hereRows`, the morning's rows) counts a marked row as refused whether or not it
-  is banned, so the morning asks about it in the same words. A row an earlier version stored with
-  both fields reads as banned and stays. A row with the mark of a database change (#6116) that is
-  not banned comes off once its call ran in the foreground only where the mark says the reader
-  could not tell (`onlyUntold` in `hooks/nightheld.ts`). Where the mark says it deletes data the
-  row stays, whoever held it: asleep, a push is let through only once it is shown to delete
-  nothing, so what ran in the same words cannot be the deletion that was held, and the same
-  command text can push another set of migrations. A mark that cannot be read counts as one that
-  deletes, and `heldTwice` never replaces it, or a mark for deleting data, with one that could not
-  be told; a call Dan bans that the reader later refuses stays banned. Started in the background
-  (`run_in_background`, or a result that names a `backgroundTaskId`) a marked row stays, since
-  nothing shows it ran; a merge or a workflow start comes off either way, as the merge helper
-  always runs in the background. Sleep
-  mode is read again once the call is back, and a call that ended after sleep mode did leaves its
-  row, so the morning still names it. Taking a row off never changes the call's result, and a
-  list that cannot be written is logged.
+  sends it again, and since #6133 only once that call has run to its end: `noLongerHeld` in
+  `hooks/register.ts` is the one place a row comes off for having run, asked after the call comes
+  back. Until then the row came off as this hook let the call through, before the hooks beneath
+  had answered, so a merge another guard then refused was lost to the morning. Every part of the
+  rule keeps the row when in doubt: a row wrongly removed is never asked about, and one wrongly
+  kept is one question more.
+  The row is the one that stood under the call's key (the command's text, or the tool and its
+  input for a connector's call) when sleep mode let the call through (`heldStanding`, read before
+  the hooks beneath run). `keepForWake` writes a new row each time a call is held, so where the
+  same words are refused again while the call runs, the row that stood is gone from the list and
+  nothing comes off.
+  The place: a row records the folder its call was sent from (`folder`, from `senderFolder`, so a
+  subagent's own folder for its call) and comes off only for a call sent from that folder
+  (`comesOffOnceRun` in `hooks/nightheld.ts`), a merge and a workflow start included. A folder
+  that cannot be read on either side keeps the row, and so does a row stored with none, as every
+  row an earlier version stored is. The same words held from two folders are one row whose folder
+  `heldTwice` drops, so it never comes off and the morning asks once. Two rows would lose nothing
+  more and ask the same words twice, since rows were always one to a call and the morning prints
+  no folder.
+  The run (`ranToItsEnd`): not refused by a hook beneath, not thrown, no errored result, not
+  `interrupted`, and not in the background. A refusal at Claude Code's permission prompt or by
+  auto mode's check reaches this hook as an errored result with no deny, as a command that ran
+  and failed does (#3811), so it keeps the row too. In the background (`wentToBackground`) means
+  `run_in_background`, a result naming a `backgroundTaskId`, a result whose text opens with the
+  words Claude Code gives a command it moved there (the four openings `MOVED_TO_BACKGROUND` in
+  the design round guard's `hooks/suiterun.ts` reads), and every `Monitor` call. It holds for
+  every row, marked or not: started is not run. The reading is written here and not shared
+  through mod-kit because four mods read these signs four ways (the design round guard, the
+  collision guard, is it live, the job watcher), so one shared reader is a change to each of
+  them and a new member of mod-kit, which a session holding an older mod-kit would lack (#1281).
+  The command: its exit status speaks for the held step only where the call is that one command
+  and nothing else (`oneCommandAlone`: the shared reader finds one command, and the call's text
+  is that command's words, after the words of a wrapper the reader reads through, such as `rtk`
+  or `time`). A pipe, `;`, a new line, `||`, `&`, `!`, a group, a substitution, a quoted word, a
+  variable set in front and `&&` all keep the row. `&&` alone would be safe, but the shared
+  reader hands over the commands without the operator between them (#724) and no second shell
+  reader is written for it, so `cd x && supabase db push` keeps its row.
+  The mark: a row kept as banned never comes off this way, whatever else it carries, and `banned`
+  means one thing: Dan bans the action (`overnightWhy`). The reader's own refusal of a database
+  change is kept with its mark and without `banned` (`keepRefused`), and every reader of a held
+  row (`isRefused`, `bannedRows`, `mustAskOf`, `hereRows`, the morning's rows) counts a marked
+  row as refused whether or not it is banned, so the morning asks about it in the same words. A
+  row an earlier version stored with both fields reads as banned and stays. A row with the mark
+  of a database change (#6116) that is not banned comes off only where the mark says the reader
+  never judged what the change does (`unjudged` on the mark, read by `neverJudged`): the reader
+  failed, timed out or gave no readable answer (`readerFailed`), or it only wanted another form
+  or a dry run first (`retry`). The field is set where the refusal is made
+  (`hooks/nightdatabase.ts`) and never read from the reason's words, so a mark stored before the
+  field existed stays. A refusal about what is in the change (a file the reader cannot read, a
+  statement it cannot place, a client typed in another case, no reason given) stays after a run,
+  as one that deletes data does: asleep, a push is let through only once it is shown to delete
+  nothing, so what ran in the same words cannot be the change that was held, and the same
+  command text can push another set of migrations. `heldTwice` keeps the heavier of two marks
+  and the newer of two alike (`outweighs`): deleting data, then a mark that cannot be read, then
+  a judged one, then a never judged one. A ban met after the row exists is carried onto it, with
+  or without a mark, and a call Dan bans that the reader later refuses stays banned.
+  The morning: a kept row costs one question, and a merge not that. `stillNeeded` drops a held
+  merge GitHub shows merged or closed (`heldSettled` in `hooks/morningwire.ts`), one sent through
+  `merge-when-ready.sh` included, and that is how a merge sent to the background leaves the list.
+  No fact settles a workflow start or a rerun, so one that went to the background is offered
+  again as a 4.n row, to run where Dan ticks it or Claude recommends it, though it may have run.
+  Sleep mode is read again once the call is back, and a call that ended after sleep mode did
+  leaves its row, so the morning still names it. Taking a row off never changes the call's
+  result, and a list that cannot be written is logged.
 - A workflow started, and a run rerun, where the repository may not deploy (#4925, #4919,
   `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). The workflow rule applies to a repository
   whose night entry is merge only. The rerun rule applies to every repository that may not deploy

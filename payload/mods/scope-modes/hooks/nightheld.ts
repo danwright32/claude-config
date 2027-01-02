@@ -79,7 +79,7 @@ export const heldAtWake = (held: readonly HeldDelivery[]): string => {
   ].join('\n')
 }
 
-export type HeldDatabase = { deletes: boolean; why: string }
+export type HeldDatabase = { deletes: boolean; why: string; unjudged?: true }
 export type HeldRefused = HeldDelivery & { why?: string; database?: HeldDatabase }
 type StoredHeld = { label: string; call: string; why?: unknown; banned?: unknown; database?: unknown }
 
@@ -87,15 +87,36 @@ const MARK_UNREAD = 'the reason it was held could not be read from what this ses
 
 export const heldDatabaseOf = (stored: unknown): HeldDatabase | undefined => {
   if (stored === undefined) return undefined
-  const mark = stored !== null && typeof stored === 'object' ? (stored as { deletes?: unknown; why?: unknown }) : {}
+  const mark = stored !== null && typeof stored === 'object' ? (stored as { deletes?: unknown; why?: unknown; unjudged?: unknown }) : {}
   const why = typeof mark.why === 'string' ? mark.why.trim() : ''
   if (typeof mark.deletes !== 'boolean' || !why) return { deletes: mark.deletes === true, why: MARK_UNREAD }
-  return { deletes: mark.deletes, why }
+  return { deletes: mark.deletes, why, ...(mark.unjudged === true && !mark.deletes && why !== MARK_UNREAD ? { unjudged: true as const } : {}) }
 }
 
-export const onlyUntold = (stored: unknown): boolean => {
-  const mark = heldDatabaseOf(stored)
-  return mark !== undefined && !mark.deletes && mark.why !== MARK_UNREAD
+export const neverJudged = (stored: unknown): boolean => heldDatabaseOf(stored)?.unjudged === true
+
+const weight = (mark: HeldDatabase): number => (mark.deletes ? 3 : mark.why === MARK_UNREAD ? 2 : mark.unjudged ? 0 : 1)
+
+export const outweighs = (kept: HeldDatabase, newer: HeldDatabase): boolean => weight(kept) > weight(newer)
+
+export const comesOffOnceRun = (row: { banned?: unknown; database?: unknown; folder?: unknown }, sentFrom: string): boolean =>
+  !row.banned && (row.database === undefined || neverJudged(row.database)) && typeof row.folder === 'string' && row.folder !== '' && row.folder === sentFrom
+
+type Returned = { deny?: unknown; isError?: unknown; result?: unknown; text?: unknown }
+
+const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
+
+const resultOf = (r: Returned): { backgroundTaskId?: unknown; interrupted?: unknown } => (typeof r.result === 'object' && r.result !== null ? r.result : {})
+
+export const wentToBackground = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
+  tool === 'Monitor' || input.run_in_background === true || typeof resultOf(r).backgroundTaskId === 'string' || MOVED_TO_BACKGROUND.test(String(r.text ?? '').trimStart())
+
+export const ranToItsEnd = (tool: string, input: Record<string, unknown>, r: Returned): boolean =>
+  !r.deny && !r.isError && resultOf(r).interrupted !== true && !wentToBackground(tool, input, r)
+
+export const oneCommandAlone = (raw: string, commands: readonly { words: string[]; behind?: string[] }[]): boolean => {
+  const [only, ...more] = commands
+  return only !== undefined && more.length === 0 && raw.trim().split(/\s+/).join(' ') === [...(only.behind ?? []), ...only.words].join(' ')
 }
 
 export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined

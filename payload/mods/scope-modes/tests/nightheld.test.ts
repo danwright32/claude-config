@@ -1,6 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, onlyUntold } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, neverJudged, oneCommandAlone, outweighs, ranToItsEnd, wentToBackground, comesOffOnceRun, type HeldDatabase } from '../hooks/nightheld.ts'
+import { pipeline } from './mod-kit/hooks/commands.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -164,11 +165,99 @@ describe('a database change held overnight keeps why it was held (#6116)', () =>
       expect(mustAskOf(bannedRows([row]))).toEqual(mustAskOf(bannedRows([{ ...row, banned: true }])))
     }
   })
-  test('only a mark that reads as could not tell is one of a change that may come off once it ran (#6133)', () => {
-    expect(onlyUntold({ deletes: false, why: 'x.sql could not be read' })).toBe(true)
-    expect(onlyUntold({ deletes: true, why: DROPS })).toBe(false)
-    expect(onlyUntold(undefined)).toBe(false)
-    for (const stored of [null, true, 'deletes', {}, { deletes: 'yes', why: 7 }, { deletes: false, why: '  ' }, { deletes: false }, { why: 'x.sql could not be read' }]) expect({ stored, untold: onlyUntold(stored) }).toEqual({ stored, untold: false })
-    expect(onlyUntold(heldDatabaseOf('yes'))).toBe(false)
+  test('only a mark that says the reader never judged the change is one whose row may come off once its call ran (#6133)', () => {
+    expect(neverJudged({ deletes: false, why: 'the reader failed', unjudged: true })).toBe(true)
+    expect(neverJudged({ deletes: false, why: 'x.sql could not be read' })).toBe(false)
+    expect(neverJudged({ deletes: false, why: 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told' })).toBe(false)
+    expect(neverJudged({ deletes: true, why: DROPS, unjudged: true })).toBe(false)
+    expect(neverJudged({ deletes: false, why: heldDatabaseOf('yes')?.why, unjudged: true })).toBe(false)
+    expect(neverJudged(undefined)).toBe(false)
+    for (const stored of [null, true, 'deletes', {}, { unjudged: true }, { deletes: 'yes', why: 7, unjudged: true }, { deletes: false, why: '  ', unjudged: true }, { deletes: false, why: 'x', unjudged: 'yes' }, { deletes: false, why: 'x', unjudged: 1 }])
+      expect({ stored, never: neverJudged(stored) }).toEqual({ stored, never: false })
+    expect(heldDatabaseOf({ deletes: false, why: 'the reader failed', unjudged: true })).toEqual({ deletes: false, why: 'the reader failed', unjudged: true })
+    expect(heldDatabaseOf({ deletes: true, why: DROPS, unjudged: true })).toEqual({ deletes: true, why: DROPS })
+    expect(heldDatabaseOf({ deletes: false, why: 'x', unjudged: 'yes' })).toEqual({ deletes: false, why: 'x' })
+  })
+  test('of two marks of one call the heavier is kept, deleting data over unreadable over judged over never judged, and the newer of two alike (#6133)', () => {
+    const order = [{ deletes: false, why: 'the reader failed', unjudged: true as const }, { deletes: false, why: 'x.sql could not be read' }, heldDatabaseOf('yes') as HeldDatabase, { deletes: true, why: DROPS }]
+    for (const [k, kept] of order.entries()) for (const [n, newer] of order.entries()) expect({ kept, newer, outweighs: outweighs(kept, newer) }).toEqual({ kept, newer, outweighs: k > n })
+  })
+  test('a held row may come off once run only where it is not banned, its mark if any was never judged, and its call was sent from the folder it was held in (#6133)', () => {
+    const never = { deletes: false, why: 'the reader failed', unjudged: true }
+    expect(comesOffOnceRun({ folder: '/repo' }, '/repo')).toBe(true)
+    expect(comesOffOnceRun({ folder: '/repo', database: never }, '/repo')).toBe(true)
+    expect(comesOffOnceRun({ folder: '/repo', banned: true }, '/repo')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', banned: true, database: never }, '/repo')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', database: { deletes: false, why: 'x.sql could not be read' } }, '/repo')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', database: { deletes: true, why: DROPS } }, '/repo')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo', database: 'yes' }, '/repo')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo' }, '/repo/.claude/worktrees/w')).toBe(false)
+    expect(comesOffOnceRun({ folder: '/repo' }, '')).toBe(false)
+    expect(comesOffOnceRun({}, '/repo')).toBe(false)
+    expect(comesOffOnceRun({}, '')).toBe(false)
+    expect(comesOffOnceRun({ folder: '' }, '')).toBe(false)
+    expect(comesOffOnceRun({ folder: 7 }, '7')).toBe(false)
+  })
+  test('a call went to the background where it was started there, its result names the task, its text opens with the words of a command moved there, or it is a Monitor (#6133)', () => {
+    const plain = { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' }
+    expect(wentToBackground('Bash', { command: 'x' }, plain)).toBe(false)
+    expect(wentToBackground('Bash', { command: 'x', run_in_background: true }, { result: {}, text: '' })).toBe(true)
+    expect(wentToBackground('Bash', { command: 'x', run_in_background: 'true' }, plain)).toBe(false)
+    expect(wentToBackground('Bash', { command: 'x' }, { result: { backgroundTaskId: 'bash_2' }, text: 'ok' })).toBe(true)
+    expect(wentToBackground('Bash', { command: 'x' }, { result: { backgroundTaskId: 2 }, text: 'ok' })).toBe(false)
+    for (const text of [
+      'Command running in background with ID: bash_1',
+      'Command was manually backgrounded by user with ID bash_1',
+      'Command did not complete within its 120s timeout and was moved to the background (ID: bash_1).',
+      'Command was moved to the background (ID: bash_1) after running for 120s',
+      '\n  Command was moved to the background (ID: bash_1) so that a message that arrived while it was running can reach you; it was not interrupted',
+    ])
+      expect({ text, moved: wentToBackground('Bash', { command: 'x' }, { result: {}, text }) }).toEqual({ text, moved: true })
+    expect(wentToBackground('Bash', { command: 'x' }, { result: {}, text: 'the log says: Command running in background with ID: bash_1' })).toBe(false)
+    expect(wentToBackground('Monitor', { command: 'x' }, { result: { taskId: 'm1' }, text: 'Monitor started' })).toBe(true)
+    expect(wentToBackground('Monitor', { command: 'x' }, {})).toBe(true)
+  })
+  test('a call ran to its end only where nothing refused it, it came back with no error, it was not interrupted and it did not go to the background (#6133)', () => {
+    const input = { command: 'x' }
+    expect(ranToItsEnd('Bash', input, { result: { stdout: 'ok', stderr: '', interrupted: false }, text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('mcp__x__apply_migration', { name: 'x' }, { result: [{ type: 'text', text: 'ok' }], text: 'ok' })).toBe(true)
+    expect(ranToItsEnd('Bash', input, { deny: 'refused beneath' })).toBe(false)
+    expect(ranToItsEnd('Bash', input, { isError: true, result: 'Exit code 1', text: 'Exit code 1' })).toBe(false)
+    expect(ranToItsEnd('Bash', input, { result: { stdout: '', stderr: '', interrupted: true }, text: '' })).toBe(false)
+    expect(ranToItsEnd('Bash', { ...input, run_in_background: true }, { result: {}, text: '' })).toBe(false)
+    expect(ranToItsEnd('Monitor', input, { result: { taskId: 'm1' }, text: 'Monitor started' })).toBe(false)
+  })
+  test("a call's exit status speaks for one command only where its text is that command's words and nothing else (#6133)", () => {
+    const alone = (raw: string) => oneCommandAlone(raw, pipeline(raw))
+    for (const raw of ['supabase db push', '  supabase   db push\n', 'gh pr merge 12 --squash', 'gh pr merge 12 2>&1', 'gh pr merge 12 > out.txt', 'rtk gh pr merge 12', 'time gh pr merge 12', 'gh pr merge $N', 'bash ~/.claude/hooks/lib/merge-when-ready.sh 9 --repo o/r --squash'])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: true })
+    for (const raw of [
+      'gh pr merge 12 | tail -5',
+      'gh pr merge 12 2>&1 |& tail',
+      'gh pr merge 12; echo done',
+      'gh pr merge 12\necho done',
+      'gh pr merge 12 || true',
+      'gh pr merge 12 && echo done',
+      'cd /repo && gh pr merge 12',
+      'gh pr merge 12 &',
+      '! gh pr merge 12',
+      '{ gh pr merge 12; }',
+      '(gh pr merge 12)',
+      'if gh pr merge 12; then echo ok; fi',
+      'gh pr merge $(cat n)',
+      'gh pr merge `cat n`',
+      "bash -c 'gh pr merge 12 || true'",
+      "bash -c 'gh pr merge 12'",
+      'timeout 60 gh pr merge 12',
+      'GH_TOKEN=x gh pr merge 12',
+      'gh pr merge "12"',
+      'gh pr merge 12 # ; true',
+      'gh pr merge 12 \\\n  --squash',
+      'a=1',
+      '',
+    ])
+      expect({ raw, alone: alone(raw) }).toEqual({ raw, alone: false })
+    expect(oneCommandAlone('gh pr merge 12', [])).toBe(false)
+    expect(oneCommandAlone('gh pr merge 12', [{ words: ['gh', 'pr', 'merge', '12'] }, { words: ['true'] }])).toBe(false)
   })
 })

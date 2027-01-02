@@ -70,7 +70,7 @@ test('asleep, a start held for want of a pull request and let through once it ha
   expect(kept()).toEqual([RERUN])
 })
 
-test('asleep, a held start and a held rerun sleep mode then lets through and a guard beneath refuses are still kept for the morning, and come off once each has run (#6133)', withDeps, async ($, on) => {
+test('asleep, a held start and a held rerun sleep mode then lets through and a guard beneath refuses are still kept for the morning, and the start comes off once it has run (#6133)', withDeps, async ($, on) => {
   const s = stateWrites(on)
   const github = { ...DEFAULT_IS_MAIN, ...pulls(), ...run('12', 'push') }
   const { w, clock } = world(on, { ...night(ONLY_MERGES), night: github, refusedBeneath: 'gh ' })

@@ -1,7 +1,7 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { expandCommands } from '../hooks/nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, markOf, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, unreadChange } from '../hooks/nightdatabase.ts'
 import { readCommands } from './read.ts'
 import { DATABASE_CHANGE_CASES } from './database-change-cases.ts'
 
@@ -136,7 +136,7 @@ describe('the reader answer, read so that anything but a clear pass refuses (#59
     expect(answer('', 2, `python3: can't open file '~/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory\n`)).toEqual(readerFailed(`python3: can't open file '~/.claude/hooks/lib/sql-deletes-data.py': [Errno 2] No such file or directory`))
     expect(answer('', -1, 'spawn python3 ENOENT')).toEqual(readerFailed('spawn python3 ENOENT'))
     expect(answer('', 1, '')).toEqual(readerFailed('it ended with exit code 1'))
-    expect(readerFailed('x')).toEqual({ what: 'run a database command', why: 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told', deletes: false, retry: false })
+    expect(readerFailed('x')).toEqual({ what: 'run a database command', why: 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told', deletes: false, retry: false, unjudged: true })
   })
   test('an answer that cannot be read refuses: no text, text that is not JSON, a verdict it does not know, a refusal with parts missing', () => {
     for (const stdout of ['', 'Traceback (most recent call last):', '[]', 'null', '{}', '{"verdict": "allow"}', '{"verdict": "PASS"}', '{"verdict": "pass"} trailing']) expect({ stdout, refused: answer(stdout)?.why }).toEqual({ stdout, refused: readerFailed('its answer could not be read').why })
@@ -185,9 +185,32 @@ describe('the mark a held call keeps of what the reader of deletes said of it (#
   })
   test('anything else is marked as one that could not be told, with the reason: a missing dry run, a reader that failed, an answer that could not be read, a tool it cannot read', () => {
     expect(heldMark({ what: 'run supabase db push', why: 'no dry run of /repo was found in this session', deletes: false, retry: true })).toEqual({ deletes: false, why: 'no dry run of /repo was found in this session' })
-    expect(heldMark(readerFailed('it timed out'))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (it timed out), so whether it deletes data cannot be told' })
-    expect(heldMark(readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (its answer could not be read), so whether it deletes data cannot be told' })
+    expect(heldMark(readerFailed('it timed out'))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (it timed out), so whether it deletes data cannot be told', unjudged: true })
+    expect(heldMark(readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }))).toEqual({ deletes: false, why: 'the reader of what it deletes could not run (its answer could not be read), so whether it deletes data cannot be told', unjudged: true })
     expect(heldMark(unreadChange('mcp__claude_ai_Supabase__merge_branch'))?.deletes).toBe(false)
+  })
+  test('a refusal says the reader never judged the change only where it failed, gave no readable answer, or wanted another form or a dry run first, and the mark carries that as a field of its own (#6133)', () => {
+    const refusal = (said: Record<string, unknown>) => readAnswer({ exitCode: 0, stdout: JSON.stringify({ verdict: 'refuse', what: 'run supabase db push', ...said }), stderr: '' })
+    const never = [
+      readerFailed('it timed out'),
+      readAnswer({ exitCode: 1, stdout: '', stderr: 'boom' }),
+      readAnswer({ exitCode: 0, stdout: 'Traceback', stderr: '' }),
+      readAnswer({ exitCode: 0, stdout: '{"verdict": "allow"}', stderr: '' }),
+      refusal({ why: 'no dry run of /repo was found in this session', deletes: false, retry: true }),
+    ]
+    for (const r of never) expect({ why: r?.why, unjudged: r?.unjudged, mark: heldMark(r)?.unjudged }).toEqual({ why: r?.why, unjudged: true, mark: true })
+    const judged = [
+      refusal({ why: 'supabase/migrations/004_do.sql holds a DO block this reader cannot read', deletes: false, retry: false }),
+      refusal({ why: 'a.sql deletes data: it drops a table', deletes: true, retry: false }),
+      refusal({ why: 'a.sql deletes data: it drops a table', deletes: true, retry: true }),
+      readAnswer({ exitCode: 0, stdout: '{"verdict": "refuse"}', stderr: '' }),
+      otherCase(readCommands('SUPABASE db push')),
+      unreadChange('mcp__claude_ai_Supabase__merge_branch'),
+    ]
+    for (const r of judged) expect({ why: r?.why, said: r !== undefined && 'unjudged' in r, mark: r !== undefined && 'unjudged' in markOf(r) }).toEqual({ why: r?.why, said: false, mark: false })
+    const failed = 'the reader of what it deletes could not run (x), so whether it deletes data cannot be told'
+    expect(markOf({ what: 'run supabase db push', why: failed, deletes: false, retry: false })).toEqual({ deletes: false, why: failed })
+    expect(markOf({ what: 'run supabase db push', why: 'a.sql deletes data', deletes: true, retry: false, unjudged: true })).toEqual({ deletes: true, why: 'a.sql deletes data' })
   })
 })
 
