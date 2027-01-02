@@ -13645,6 +13645,64 @@ this command", and "line 3 as it is on disk" for a line of the script's own that
 it is made from. Nothing is refused or allowed that was not before. Editing the two files in
 separate calls, or the hook alone, passes. Suite: `test-slack-drafts-made-lines.sh`.
 
+A text the shared reader gives up on (a quote left open, in a heredoc fed to a shell, a script
+file, a sourced file, a string handed to `bash -c` or `eval`, or the command itself) is cut crudely
+into whatever may be a command, words inside quotes included. A write among those may be words a
+shell only prints, so it never takes the place of what the gate noted before (claude-config#3878).
+A text with more ways to read it than the reader tries (six words such as `v0==(true)`) is cut the
+same way beside its plain reading, so every command in it is treated as such a text's.
+A file written there may hold what it was noted to hold, what is written, or something the gate
+could not read; a folder copied there has every file under it unread; and a `PYTHONPATH` exported there is
+one the gate could not read, so an import Python would look for on it is refused as a check that
+could not be made, while an import found beside the script is read as before. The same holds for
+a script on disk that such a text runs or sources, since the words that run it may be quoted.
+What such a text writes, copies or moves onto, moves away, removes or makes a folder is touched
+from then on, and so is a path above or below it. A removal by a pattern touches only the paths the
+pattern matches, and what is below those, never a folder above them. The removals followed are those
+of `rm`, `rmdir`, `unlink` and `mv`. A file named to `git rm`, `git mv` or `find -delete` counts as
+one that program may have written, and one they remove without its name (`git rm 'c*.sh'`,
+`git -C dir rm run.sh`) is not followed. A note is set in one place (`note_set`), with the write
+written last as the first thing the path may hold, except a copy that may not land there (`beside`,
+`doubt`), which is only added to what the path may hold. What the
+path held before is gone for certain only where the text is read whole and neither the target nor
+the source of a copy is touched; anywhere else it stays one more thing the path may hold, and the
+target is then touched too. Those things are never read as one text, where a held file with no
+newline at its end, or one longer than the gate reads, would take in or hide the text after it:
+one reader (`ways`) lists them, and the whole call is judged once for each (`Readings`), the write
+written last first, and refused if any of those runs refuses. None of those runs decides alone,
+because what the gate keeps of such a text can also make a later command read as harmless (a name
+it holds only as one that may be there matches a pattern, or spells a command whose writes are
+then noted). So every call is judged first with one switch off (`Judge.plain`): nothing is kept
+of a text given up on, the notes for one are frozen empty, and every write is taken to have
+happened as it is written, which is how the gate read a call before it kept those notes. What
+that judgement refuses is refused, in its words. Only a call it allows, in which it met such a
+text (`rough_met`, set by `read_roughly`, the one function that answers for such a text), is
+judged again with the notes, so the notes can refuse a call and can never allow one. A call with
+no such text is judged once, as before. One that is allowed, and in which such a text writes,
+copies, moves or removes something or exports a `PYTHONPATH`, is judged at least twice, inside the same time limit;
+one whose such text only runs `bash calm.sh` is judged once. A
+file that only may be there (`noted_beside`, a copy to a folder that may be a file) is listed
+with nothing picked in one place: where perl is handed a pattern, such a file's name is judged
+beside the names the pattern matches, or beside the pattern as written where it matches nothing
+else. The suite scans the gate's source and fails when any function but
+the ones it lists names those notes or a reader that hands them on unpicked, when a function
+listed for the switch stops asking it, or when `main()` makes any judge but the one with the
+switch off; and it asks that judge directly that it keeps nothing of such a text and says it met
+one. A thing a path may hold that is too long to read whole, more
+than `MAX_WAYS` such things for one path, or more than `MAX_READINGS` runs for one call, is refused
+as a check that could not be made. A copy from a
+touched source can fail whole and leave its target as it was: after `cp post.sh b`, a heredoc
+given up on that holds `rm calm.sh` and `cp -R calmdir calm.sh` makes `cp -R calm.sh b` fail, and
+`bash b` runs the post. A write of printed text gains only for a touched target, since a shell
+empties the target before it reads the source.
+Before this, `cp post.sh made.sh`, then the quoted words `printf true > made.sh`, then a quote left
+open, left `made.sh` read as `true`, and `bash made.sh` after it was allowed. The cost is that a
+text the reader gives up on that writes a file and then runs it is refused, where the gate used to
+read what was written. Still unread: a real write the crude cut hides, because it reads the
+redirection as inside a quote, is not noted at all, and quoted words of such a text that name a
+`cd` or a setting of a variable are still followed as commands, so a script that posts can run by
+a relative path or through that variable. Suite: `test-slack-drafts-unread-write-notes.sh`.
+
 Since claude-config#3356 one refusal says what to run instead. `bun test` with test files named,
 typed in a mod's folder, is refused where the gate cannot find a module one of those files imports
 (on 2026-11-20: `bun test tests/rules.test.ts tests/register.test.ts` in
