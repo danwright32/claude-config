@@ -2421,61 +2421,12 @@ export type ScriptIo = {
   read: (path: string) => Promise<string>
   /** The files a line writes, by mod-kit's one write reader (`$.modkit.writes`), given the folder it starts in. */
   writes: (command: string, cwd: string) => Promise<{ files: readonly { word: string; path?: string }[] }>
+  checkedAfter?: (c: RunCommand, run: { word: string }, path: string, folder: string | undefined, line: string) => Promise<boolean>
 }
 
 /** A script file read for what its own code writes, or why one that is there could not be read. */
 export type ScriptRun = ({ word: string; path: string; lang: ScriptLang; folder: string | undefined; text: string } | { word: string; unread: string }) & { added?: true }
 
-/**
- * Each script file a command runs whose own text is read for what it writes (#2847, #2855), with its
- * text, its language and the folder it runs in (absent where a cd before it cannot be followed), or
- * why one that is there could not be read:
- * - a python or node script, and each local module it imports, transitively, up to MODULES_MAX, read
- *   in the script's language and the folder the script runs in, where its code's names land;
- * - a shell script (`bash x.sh`, `./x.sh`, `source x.sh`), and the scripts it runs in turn, up to
- *   SHELL_DEPTH, its variables read from its own text;
- * - a script named through a variable the command sets to a literal (`N=/n; python3 "$N/a.py"`);
- * - a script the same command writes first from a heredoc, read as the text it writes.
- * More readings are added after those, each script they reach marked `added` so that nothing lets
- * a line run by it (#5762, #5759, #5755, #5800), and each read in turn until a round queues nothing
- * more: every command mod-kit gives as a second reading; the command behind a word left standing
- * in front (behindLeftStanding), read as a line of its own with what the line's earlier heredocs
- * wrote; each shell script a line names where what the line runs cannot be tied down (named:
- * NAMED_PIECES_MAX names, NAMED_FOLDERS_MAX folders, NAMED_LOOKUPS_MAX lookups, NAMED_SCRIPTS_MAX
- * scripts a call); and the whole line read once more for each word a for loop writes out for a variable one
- * of its commands holds (loopFills), with the word written in place of the variable wherever the
- * line names it (filledLine). The filled line is read from its start as the same words typed
- * are, so a cd back, a file written from a heredoc, a pipe and a redirect before or around the
- * filled command count as they do there, and a file a shell, python or node is fed on its
- * standard input there is read as the script it is (fedScript). A /bin/bash -n check stays a
- * check in the filled line only where it stays one as the filled line is typed and the line as
- * it was typed holds the same words as a check that stayed one (stayedAsTyped), as a loop
- * mod-kit itself writes out does: a check only the filling spells is read as a run, which
- * #5709's rows ask for, a check getting the verdict of the same line without its -n. Only the
- * scripts the filled line runs are read from it: what its commands write themselves is read by
- * mod-kit's write reader from the line as typed alone, but where a loop word that is an option
- * stands where a shell takes its script in the command as typed, which makes the shell read a
- * text: the filled line is then given whole as a shell text (FILLED_COMMAND). A command holding two loop variables is read for each pair of their words, up to
- * LOOP_FILLS_MAX for one command, and a line is read once for one filling however many commands
- * hold the variable, up to ADDED_READS_MAX readings and ADDED_TEXT_MAX characters of filled
- * lines in all. The fillings of the command as typed are counted first, in the order its
- * commands stand, then those of each script it runs, whose line is the script's whole text: each
- * reading reads the whole line, so the characters bound what a long line or a long script costs
- * (about 3 microseconds of processor time a character, measured 2026-12-26). Past any of the
- * three the loop word is not filled in, and the first reading of the line stands alone.
- * A script the command names through a variable it never sets cannot be found, and since #3214 is
- * given as unread, saying so (neverSetVariable), as one that is there and cannot be opened is. A
- * script named through a variable set another way (a command's output, two values), a pattern or
- * a command's output, a relative name where the folder is unknown, and one not there where it
- * was placed are not read by their path; in the command itself each makes the line one whose
- * scripts are looked up by name (named). One a shell script the command runs names through a
- * variable that script's text never sets, one larger than SCRIPT_MAX, and one run by its own name
- * with no python, node or shell extension are not read. A
- * relative name where the folder is unknown because the command went back to an earlier folder
- * (cd -, cd ~-, cd $OLDPWD, popd; goesBack) is given as unread, saying so (scriptFolderGone).
- * `word` says which file, and for a module or a script a shell script runs, which script brought it
- * in.
- */
 export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, home: string): Promise<ScriptRun[]> => {
   const out: ScriptRun[] = []
   const seen = new Set<string>()
@@ -2526,7 +2477,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         }
       }
   }
-  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string> }) => {
+  const visit = async (line: string, at: string, depth: number, via: string | undefined, self: string | undefined, typed?: TypedLine, from?: { whole: string; loose: readonly LooseLine[]; back?: boolean; written?: ReadonlyMap<string, string>; filledFrom?: string }) => {
     const written = new Map<string, string>(from?.written ?? [])
     let files: readonly { word: string; path?: string }[] | undefined
     const cmds = await io.pipeline(line, at)
@@ -2555,9 +2506,12 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
     const loops: LoopWords = typed ? new Map() : loopWordsOf(cmds)
     let wentBack = from?.back === true
     const read = async (c: RunCommand) => {
-      const run = runOf(c, stays(c))
+      const ran = runOf(c, stays(c))
       const folder = c.folder === null || c.folder === undefined || c.folder === UNPLACED || c.folder.startsWith(`${UNPLACED}/`) ? undefined : c.folder
-      const path = run ? scriptPath(run.word, from?.whole ?? line, folder, home, self) : undefined
+      const ranPath = ran ? scriptPath(ran.word, from?.whole ?? line, folder, home, self) : undefined
+      const asTyped = !typed && !from && !adding ? line : from?.filledFrom
+      const run = ran && ranPath !== undefined && topLine && asTyped !== undefined && (await io.checkedAfter?.(c, ran, ranPath, folder, asTyped)) ? undefined : ran
+      const path = run ? ranPath : undefined
       const fillings = fillsOf(loops, c)
       if (c.unread !== undefined || runsABareShell(c) || setsAStartupFile(c) || emulatesWithText(c) || fedUnreadably(c) || namesAStartupFile(c)) loose()
       if (run && (OWN_INPUT.test(run.word) || c.xargs === true || c.found !== undefined || (path === undefined && fillings.length === 0))) loose()
@@ -2580,7 +2534,7 @@ export const scriptsRunIn = async (io: ScriptIo, command: string, cwd: string, h
         ;(depth === 1 ? fills : deeper).push({
           text: filled.length,
           read: async () => {
-            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose })
+            await visit(filled, at, depth, via, self, { first, stays: firstStays }, { whole: filled, loose: asLoose, ...(topLine && !from ? { filledFrom: line } : {}) })
             if (filling.fedAText && !seen.has(`\n\n${filled}`)) {
               seen.add(`\n\n${filled}`)
               give({ word: FILLED_COMMAND, path: at, lang: 'shell', folder: placed(at) ? at : undefined, text: filled })
@@ -5956,8 +5910,7 @@ const RUNS_NEXT_WORD: ReadonlySet<string> = new Set(['noglob', 'nocorrect', 'bui
 // 0.31.0). mod-kit's reader looks past `rtk` and `rtk proxy` and names these as the program.
 const RTK_RUNS_TEXT: ReadonlySet<string> = new Set(['err', 'test', 'summary'])
 
-/** One word as a shell reads it back whole, whatever it holds. */
-const quotedWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
+export const quotedWord =(word: string): string => `'${word.replace(/'/g, `'\\''`)}'`
 
 /**
  * #3990: the text a command runs that its own words do not name as a program, for the guard to read
@@ -6922,9 +6875,11 @@ export const settledTypedSaid = (typed: string): string =>
   'Take what he typed as the feedback for the next design round and act on it, answering anything it asks; ' +
   'ask him whether the design is settled only once he has seen that round.'
 
-/** Dan's Not a look change, kept with the refused call (#1010): what it let through, and why. */
-export const notLookWhy = (files: readonly string[]): string =>
-  `Dan answered "${NOT_LOOK}" to "${SKIP_QUESTION}": this edit to ${listed(files)} does not change the look, so it went ahead with no design round.`
+export const notLookWhy = (files: readonly string[], foundAfterARun?: string): string => {
+  const edit = files.length ? [`this edit to ${listed(files)} does not change the look, so it went ahead with no design round`] : []
+  const found = foundAfterARun === undefined ? [] : [`the change to ${foundAfterARun} found after a test run does not change the look${edit.length ? ' either' : ''}, so it stays as the run left it`]
+  return `Dan answered "${NOT_LOOK}" to "${SKIP_QUESTION}": ${[...edit, ...found].join(', and ')}.`
+}
 
 /** The design rounds skill's closing question as Dan reads it. */
 export const settledQuestion = (subjects: readonly DesignRoundSubject[]): string =>
