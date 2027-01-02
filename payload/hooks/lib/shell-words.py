@@ -111,6 +111,7 @@ Inside a substitution quotes open afresh, so X="$(a "b c")" is one word.
 import bisect
 import functools
 import os
+import posixpath
 import re
 import shlex
 import _thread
@@ -191,11 +192,26 @@ def shlex_quoted_split(text):
     four method calls, the third of a judgement of the claude-sync suite in shell_split's 28,000 splits
     (claude-config#2918). A quote never closed or a backslash ending the text is left to shlex, so it
     raises what shlex raises."""
+    return _quoted_split(text, None)
+
+
+def split_as_written(text):
+    if "'" not in text and '"' not in text and "\\" not in text:
+        words = SHLEX_PLAIN_WORD.findall(text)
+        return words, [len(w) for w in words]
+    bare = []
+    words = _quoted_split(text, bare)
+    return words, bare if len(bare) == len(words) else None
+
+
+def _quoted_split(text, bare):
     words, word, quoted, at, n = [], [], False, 0, len(text)
     match = SHLEX_PIECE.match
     while at < n:
         m = match(text, at)
         if m is None:
+            if bare is not None:
+                del bare[:]
             return shlex_split(text)
         at = m.end()
         plain, single, double, escaped, space = m.groups()
@@ -204,18 +220,97 @@ def shlex_quoted_split(text):
                 words.append("".join(word))
             word, quoted = [], False
         elif plain is not None:
+            if bare is not None and not word:
+                bare.append(len(plain))
             word.append(plain)
-        elif escaped is not None:
-            word.append(escaped)
-        elif single is not None:
-            word.append(single)
-            quoted = True
         else:
-            word.append(SHLEX_DQ_ESCAPE.sub(r"\1", double) if "\\" in double else double)
-            quoted = True
+            if bare is not None and not word:
+                bare.append(0)
+            if escaped is not None:
+                word.append(escaped)
+            elif single is not None:
+                word.append(single)
+                quoted = True
+            else:
+                word.append(SHLEX_DQ_ESCAPE.sub(r"\1", double) if "\\" in double else double)
+                quoted = True
     if word or quoted:
         words.append("".join(word))
     return words
+
+
+SUBSCRIPTED_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[")
+SUBSCRIPTED_WORD = re.compile(r"(?:^|(?<=[\s;&|(){}!]))[A-Za-z_][A-Za-z0-9_]*\[")
+CLOSER_BEFORE_WORDS = re.compile(r"(?:\s*(?:\}|fi|done|esac)(?=\s))+")
+CLOSER_FIRST = re.compile(r"(?:(?:\}|fi|done|esac)[ \t]+)+(?![\s(])(?!always(?:\s|\Z))")
+SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ = 4
+_FURTHER = _thread._local()
+
+
+class _past_subscripted_settings_and_closers:
+
+    def __init__(self, further=True):
+        self.further = further and not ADDS_NAME
+
+    def __enter__(self):
+        self.was = getattr(_FURTHER, "on", False)
+        _FURTHER.on = self.further
+
+    def __exit__(self, *raised):
+        _FURTHER.on = self.was
+
+
+def _subscript_end(text_and_one_more, at, n):
+    probe, depth, i = text_and_one_more, 0, at
+    while i < n:
+        c = probe[i]
+        if c == "\\":
+            i += 2
+        elif c in "'\"`(" or (c == "$" and probe[i + 1] in "'{"):
+            i = _past(probe, i)
+            if i > n:
+                return -1
+        elif c == "[":
+            depth += 1
+            i += 1
+        elif c == "]":
+            depth -= 1
+            i += 1
+            if not depth:
+                return i
+        else:
+            i += 1
+    return -1
+
+
+def _subscripted_equals(s):
+    m = SUBSCRIPTED_NAME.match(s)
+    if not m:
+        return -1
+    end = _subscript_end(s + "\n", m.end() - 1, len(s))
+    if end < 0:
+        return -1
+    if s.startswith("=", end):
+        return end
+    return end + 1 if s.startswith("+=", end) else -1
+
+
+BAR_THAT_ENDS_A_REDIRECTION = re.compile(r">&?\|")
+
+
+def _bar_ends_a_redirection(s, at):
+    i = at - 2 if s[at - 1:at] == "&" else at - 1
+    if i < 0 or s[i] != ">":
+        return False
+    escapes = 0
+    while i > escapes and s[i - 1 - escapes] == "\\":
+        escapes += 1
+    return not escapes % 2
+
+
+def _past_closer(s):
+    m = CLOSER_FIRST.match(s)
+    return s[m.end():] if m else s
 
 
 def split(s, limit=None):
@@ -232,7 +327,9 @@ def split(s, limit=None):
         eq = s.find("=")
         adds = eq > 0 and s[eq - 1] == "+"
         if eq <= 0 or (adds and ADDS_NAME) or not is_name(s[:eq - 1] if adds else s[:eq]):
-            break
+            eq = _subscripted_equals(s) if eq > 0 and getattr(_FURTHER, "on", False) else -1
+            if eq < 0:
+                break
         name, i, n, val, stack = s[:eq], eq + 1, len(s), [], []
         while i < n:
             c = s[i]
@@ -809,6 +906,135 @@ def split_operator(s, at):
     return found[0] if found else ""
 
 
+LEADING_WORDS_READ = 64
+CUTS_A_COMMAND = re.compile(r"[;&|\n]")
+MOVES_BOTH_SHELLS_BEHIND_A_SETTING = re.compile(r"(?:builtin[ \t]+)?cd(?=\s|\Z)")
+
+
+def _past_leading(s, words):
+    passed = []
+    for _ in range(LEADING_WORDS_READ):
+        s = s.lstrip()
+        first = s.split(None, 1)[:1]
+        if not first or first[0] not in words:
+            break
+        passed.append(first[0])
+        s = s[len(first[0]):]
+    return passed, s
+
+
+def _behind_subscripted_settings(text):
+    kept, s = _past_leading(text, STAYS_IN_SHELL)
+    subscripted = cut_inside = False
+    with _past_subscripted_settings_and_closers():
+        for _ in range(LEADING_WORDS_READ):
+            setting, after = split(s, 1)
+            if not setting or not s.endswith(after):
+                break
+            if _subscripted_equals(s.lstrip()) < 0:
+                kept.append(s[:len(s) - len(after)].strip())
+            else:
+                subscripted = True
+                cut_inside = cut_inside or bool(CUTS_A_COMMAND.search(s, 0, len(s) - len(after)))
+            s = after
+    return (kept, s.lstrip(), cut_inside) if subscripted else None
+
+
+REDIRECTION_IN_FRONT = re.compile(r"(\d*)(&>>?|>>&|>&|>>|<>|<<<|<<-?|<&|<|>)\|?(.*)\Z", re.S)
+A_NAME_IN_THE_SHELLS_FOLDER = re.compile(r"[A-Za-z0-9_.+-]+\Z")
+JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR = re.compile(r"[012-]\Z")
+BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT_A_DASH = re.compile(r"\A-|-\Z")
+MOVES_A_STANDARD_DESCRIPTOR = re.compile(r"[012]-\Z")
+BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM = ("", "1")
+
+
+REDIRECTION_BEHIND_A_CD = re.compile(r"\d*[<>]|&>")
+A_NUMBER_ZSH_TAKES_FOR_A_WORD_AT_A_REDIRECTION = re.compile(r"\d\d+[<>]")
+
+
+def _words_as_written(text):
+    try:
+        return split_as_written(text)
+    except ValueError:
+        return text.split(), None
+
+
+def _redirects_a_descriptor_only_bash_reads(words, bare):
+    for i, word in enumerate(words):
+        number = A_NUMBER_ZSH_TAKES_FOR_A_WORD_AT_A_REDIRECTION.match(word)
+        if number and (bare is None or bare[i] >= number.end()):
+            return True
+    return False
+
+
+def _past_a_redirection_that_always_opens(words, bare, i):
+    opens = REDIRECTION_IN_FRONT.match(words[i])
+    if not opens or bare is None or bare[i] < opens.start(3):
+        return None
+    descriptor, operator, target = opens.groups()
+    past = i + 1
+    if not target:
+        if past >= len(words):
+            return None
+        target, past = words[past], past + 1
+    if operator in ("<&", ">&"):
+        if JOINS_OR_CLOSES_A_STANDARD_DESCRIPTOR.match(target):
+            return past, None
+        if operator == "<&" or descriptor not in BASH_SENDS_TO_A_FILE_WITH_A_JOIN_FROM:
+            return None
+        if BASH_MOVES_OR_CLOSES_A_DESCRIPTOR_AT_A_DASH.search(target) and not MOVES_A_STANDARD_DESCRIPTOR.match(target):
+            return None
+    if operator == "<<<" or target == "/dev/null":
+        return past, None
+    if operator.startswith("<") and operator != "<>":
+        return None
+    if target in (".", "..") or target.isdigit() or not A_NAME_IN_THE_SHELLS_FOLDER.match(target):
+        return None
+    return past, target
+
+
+def _rest_of_a_cd_always_opens(words, bare, start, at_folder, files_written):
+    j = start
+    while j < len(words):
+        if j == at_folder or (j < at_folder and words[j].startswith("-")):
+            j += 1
+            continue
+        opened = _past_a_redirection_that_always_opens(words, bare, j)
+        if opened is None:
+            return False
+        j = opened[0]
+        if opened[1] is not None:
+            files_written.append(posixpath.normpath(opened[1]))
+    return True
+
+
+def _both_shells_run_a_cd_behind(typed):
+    words, bare = _words_as_written(typed)
+    if bare is None:
+        return False
+    met, i = [], 0
+    while i < len(words) and words[i] != "cd":
+        opened = _past_a_redirection_that_always_opens(words, bare, i)
+        if opened is not None:
+            met.append(">")
+            i = opened[0]
+            continue
+        word = "=" if ASSIGNMENT.match(words[i]) else words[i]
+        if word in STAYS_IN_SHELL:
+            if bare[i] < len(word):
+                return False
+            if set(met) - STAYS_IN_SHELL or (word in ("!", "time") and (word in met or "!" in met)):
+                return False
+        elif word == "=":
+            if "builtin" in met or bare[i] <= words[i].index("="):
+                return False
+        elif word != "builtin":
+            return False
+        met.append(word)
+        i += 1
+    return True
+
+
 def cd_target(text):
     """The directory a simple command moves to when it is a cd, as the shell reads the word, or None.
 
@@ -817,29 +1043,55 @@ def cd_target(text):
     (spaced, claude-config#3252).
     """
     text = spaced(join_continuations(text))
+    behind_a_subscript = False
+    if "[" in text and not ADDS_NAME:
+        behind = _behind_subscripted_settings(text)
+        if behind is not None:
+            if behind[2] or not MOVES_BOTH_SHELLS_BEHIND_A_SETTING.match(behind[1]):
+                return None
+            text, behind_a_subscript = " ".join(behind[0] + [behind[1]]), True
+    typed = text
     if ZSH_PAST:
         text = _zsh_in_shell(text)
-    try:
-        words = shell_split(text)
-    except ValueError:
-        words = text.split()
+    words, bare = _words_as_written(text)
     i, n = 0, len(words)
-    # A cd behind a modifier that leaves it running in the shell itself moves the commands after
-    # it (`builtin cd x && git push` pushes from x).
-    while i < n and (words[i] in STAYS_IN_SHELL or ASSIGNMENT.match(words[i])
-                     or (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL)):
-        i += 1
+    files_written = []
+    redirected = False
+    while i < n:
+        setting = ASSIGNMENT.match(words[i])
+        if setting and (bare is None or bare[i] >= setting.end()):
+            i += 1
+            continue
+        if (MODIFIERS_PAST and words[i] in ZSH_IN_SHELL) or (words[i] in STAYS_IN_SHELL and (bare is None or bare[i] >= len(words[i]))):
+            i += 1
+            continue
+        opened = _past_a_redirection_that_always_opens(words, bare, i)
+        if opened is None:
+            break
+        i, redirected = opened[0], True
+        if opened[1] is not None:
+            files_written.append(posixpath.normpath(opened[1]))
     if i >= n or words[i] != "cd":
         return None
+    if (redirected or behind_a_subscript) and _redirects_a_descriptor_only_bash_reads(words, bare):
+        return None
+    if redirected and not _both_shells_run_a_cd_behind(typed):
+        return None
     i += 1
+    behind_the_cd = i
     while i < n and words[i].startswith("-") and words[i] != "-":
         i += 1
         if words[i - 1] == "--":
             break
-    # A redirect written before the directory is not the directory.
-    while i < n and re.match(r"\d*[<>]", words[i]):
-        i += 2 if re.fullmatch(r"\d*[<>]+&?", words[i]) else 1
-    return words[i] if i < n else "~"
+    while i < n:
+        written = REDIRECTION_BEHIND_A_CD.match(words[i])
+        if not written or (bare is not None and bare[i] < written.end()):
+            break
+        i += 2 if re.fullmatch(r"\d*[<>]+&?|&>>?", words[i]) else 1
+    folder = words[i] if i < n else "~"
+    if redirected and not _rest_of_a_cd_always_opens(words, bare, behind_the_cd, i, files_written):
+        return None
+    return None if posixpath.normpath(folder) in files_written else folder
 
 
 def moved(cwd, old, target):
@@ -1212,7 +1464,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
     (claude-config#2076).
 
     wholes, a list, is given (cwd, text, start, end, sure) for each command the reading started a
-    second command inside of at a brace standing behind that command's name (claude-config#4597):
+    second command inside of at a brace standing behind that command's name (claude-config#4597),
+    inside a subscript or at the bar that ends a redirection (claude-config#5132):
     the command as typed, s[start:end], from its start to the separator that ends it, and
     whether the first such brace is a { every shell hands the command as a word
     (_word_in_every_shell), so that the cut there is no shell's reading. zsh ends a group at a } there and opens
@@ -1345,12 +1598,67 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             sure = opening and not settings and not ZSH_LIST_HEADS.search(s, 0, f["start"] + len(before))
             f["whole"] = (f["start"], f["cwd"], sure and _word_in_every_shell(before))
 
+    subscripts_scanned, text_and_one_more = [0], []
+
+    def count_scanned(characters):
+        subscripts_scanned[0] += characters
+        if subscripts_scanned[0] > SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ * n + LONG_TEXT:
+            raise unreadable()
+
+    def keep_whole_where_a_subscript_holds(f, at):
+        if not ZSH_PAST or ADDS_NAME or at < f.get("until", -1):
+            return
+        head, starts, further = s[f["start"]:at], f["start"], False
+        opens = _subscript_opens(head) if "[" in head else -1
+        if opens < 0 and "setting_ends" in f:
+            head, starts, further = "_" + s[f["setting_ends"]:at], f["setting_ends"] - 1, True
+            opens = _subscript_opens(head) if "[" in head else -1
+        elif opens < 0 and "[" in head and f.get("typed_from", [(starts,)])[0][0] < starts:
+            starts, further = f["typed_from"][0][0], True
+            head = s[starts:at]
+            count_scanned(len(head))
+            opens = _subscript_opens(head)
+        if opens < 0:
+            return
+        if not text_and_one_more:
+            text_and_one_more.append(s + "\n")
+        opens += starts
+        end = _subscript_end(text_and_one_more[0], opens, n)
+        count_scanned((n if end < 0 else end) - opens)
+        if end > at and (s.startswith("=", end) or s.startswith("+=", end)):
+            f["until"] = f["setting_ends"] = end
+            if not further:
+                f.setdefault("typed_from", []).append((f["start"], f["cwd"]))
+
+    def note_a_bar_that_ends_a_redirection(f, at):
+        if at < f.get("until", -1) or not _bar_ends_a_redirection(s, at):
+            return
+        f.setdefault("bars", (f.get("typed_from", [(f["start"],)])[0][0], []))[1].append(at)
+        if not ZSH_PAST:
+            return
+        f["until"] = at + 1
+        f.pop("setting_ends", None)
+        if "typed_from" not in f:
+            f["typed_from"], f["typed_for_a_bar"] = [(f["start"], f["cwd"])], at
+
     def cut(f, end, how, at_brace=False):
         taken_out = nested is not None and f.get("deep", 0) > PLACES_READ_INSIDE_ONE_ANOTHER
+        at_a_bar_of_its_own = how == "|" and f.get("bars", (0, [-1]))[1][-1] == end
+        bars = None if at_a_bar_of_its_own else f.pop("bars", None)
         if not at_brace and "whole" in f:
             at, was_in, sure = f.pop("whole")
             if not taken_out and s[at:end].strip():
                 kept.append((was_in, s[at:end], at, end, sure))
+        if not at_brace and "typed_from" in f and end >= f["until"]:
+            del f["until"]
+            f.pop("setting_ends", None)
+            typed_from, bar = f.pop("typed_from"), f.pop("typed_for_a_bar", None)
+            if bar is not None and not past_redirects(">" + s[bar + 1:end]).strip():
+                typed_from = typed_from[1:]
+            for at, was_in in typed_from:
+                typed = (was_in, s[at:end], at, end, False)
+                if not taken_out and s[at:end].strip() and typed[:4] not in [whole[:4] for whole in kept[-1:]]:
+                    kept.append(typed)
         note_case(f, end)
         text = s[f["start"]:end]
         if not text.strip():
@@ -1373,8 +1681,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
                           "inner": [x for x in f["inner"] if start <= x[0] and x[1] <= end],
                           "openers": [x for x in f["openers"] if start <= x[0] and x[1] <= end],
                           "how": how})
+        if bars is not None:
+            text = "".join(s[a:b] for a, b in zip([bars[0]] + [bar + 1 for bar in bars[1]], bars[1] + [end]))
         target = cd_target(text)
-        # A cd in a pipeline or sent to the background runs in a shell of its own.
         if target is not None and how not in ("|", "&"):
             f["cwd"], f["old"] = moved(f["cwd"], f["old"], target)
 
@@ -1610,6 +1919,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             # line, which comment_end has a caller that asks read too (claude-config#3464, #3481).
             end = comment_end(i, WORD_BREAKS)
             if end is not None:
+                keep_whole_where_a_subscript_holds(f, i)
                 cut(f, i, "#")
                 i = end
                 f["start"] = i
@@ -1745,6 +2055,9 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         separator = SEPARATORS.get(two) or SEPARATORS.get(c)
         if separator:
             how, width = separator
+            keep_whole_where_a_subscript_holds(f, i)
+            if c == "|":
+                note_a_bar_that_ends_a_redirection(f, i)
             cut(f, i, how)
             if two in (";;", ";&") and f.get("cases") and f["cases"][-1] == "body":
                 f["cases"][-1] = "pattern"  # the branch ends, and the next pattern begins
@@ -1754,6 +2067,7 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         if c == "&":
             # &> and >& are redirects; a lone & sends the command before it to the background.
             if nx != ">" and not (i and s[i - 1] in "<>"):
+                keep_whole_where_a_subscript_holds(f, i)
                 cut(f, i, "&")
                 f["start"] = i + 1
             i += 1
@@ -1985,14 +2299,15 @@ def _read_the_other_ways(s, cwd, met, first_is_read=True):
 def _wholes_of(s, cwd):
     """The wholes of commands(s, cwd), which the caller has just run: what that reading kept, or,
     where the function in front of commands() answered without a reading (a remembered answer),
-    a reading of its own for a text that holds a brace."""
+    a reading of its own for a text that holds a brace, a subscripted word or a redirection that
+    ends on a bar."""
     if not ZSH_PAST:
         return []
     read, kept = _LAST_WHOLES[0]
     if read == (s, cwd, False):
         return list(kept)
     found = []
-    if "{" in s or "}" in s:
+    if "{" in s or "}" in s or SUBSCRIPTED_WORD.search(s) or BAR_THAT_ENDS_A_REDIRECTION.search(s):
         try:
             _commands_read(s, cwd, wholes=found)
         except Unreadable:
@@ -2329,19 +2644,28 @@ def command_rest(text, passed=None):
     return _command_rest(text, passed, True)
 
 
-def _command_rest(text, passed, glue_read, headers=True):
+def _command_rest(text, passed, glue_read, headers=True, further=False):
     """command_rest, or with glue_read False the same reading without the space spaced() writes,
     for glued_script alone, which asks how a command read before claude-config#3252, or with
     headers False the same reading with no function's header passed over, for headed_string
     alone, which asks the same of a header. Kept apart from command_rest, whose two arguments are
     what a caller wrapping it passes on: the Slack drafts gate puts a wrapper of exactly that shape
     in its place to read each text once."""
+    if bool(further) == getattr(_FURTHER, "on", False):
+        return _command_rest_of_the_reading_set(text, passed, glue_read, headers)
+    with _past_subscripted_settings_and_closers(further):
+        return _command_rest_of_the_reading_set(text, passed, glue_read, headers)
+
+
+def _command_rest_of_the_reading_set(text, passed, glue_read, headers):
     s = text.lstrip()
     # A subshell or group opening a command the crude cut left whole, `( cd x && git push )` or
     # `(git push)`, is not part of it (claude-config#439): an opener glued to the name is peeled off,
     # one standing alone is passed over. The commands reading never leaves one.
     while s.startswith("(") and not s.startswith("(("):
         s = s[1:].lstrip()
+    if ZSH_PAST and getattr(_FURTHER, "on", False):
+        s = _past_closer(s)
 
     def past_reserved(s):
         while True:
@@ -2536,6 +2860,49 @@ def _zsh_opens_subshell(before):
         return False
 
 
+def _zsh_opens_subshell_behind_closer(before):
+    m = CLOSER_BEFORE_WORDS.match(before)
+    if not m:
+        return False
+    rest = past_redirects(before[m.end():])
+    return all(w in RESERVED for w in rest.split()) or _zsh_opens_subshell(rest)
+
+
+def _subshell_behind_a_closer(rest):
+    if ADDS_NAME or not ZSH_PAST or "(" not in rest:
+        return None
+    m = CLOSER_BEFORE_WORDS.match(rest)
+    if not m:
+        return None
+    i, n = m.end(), len(rest)
+    while i < n:
+        c = rest[i]
+        if c == "(":
+            break
+        if c == "\\":
+            i += 2
+        elif c == "$" and rest[i + 1:i + 2] == "(":
+            i = _past(rest, i + 1)
+        elif c in "'\"`$":
+            i = _past(rest, i)
+        else:
+            i += 1
+    if i >= n or rest[i + 1:i + 2] == "(" or rest[i - 1:i] in ("<", ">", "=") or not _zsh_opens_subshell_behind_closer(rest[:i]):
+        return None
+    return rest[i:]
+
+
+_SUBSHELL_BEHIND = object()
+
+
+def _subscript_opens(head):
+    rest = _past_leading(head, RESERVED)[1]
+    with _past_subscripted_settings_and_closers():
+        rest = past_head(rest)[1]
+    m = SUBSCRIPTED_NAME.match(rest)
+    return len(head) - len(rest) + m.end() - 1 if m and head.endswith(rest) else -1
+
+
 def _zsh_in_shell(text, modifiers=ZSH_IN_SHELL):
     """text past the words and short forms of zsh's that leave the command behind them running in
     the shell itself (`modifiers`, `repeat N`, a reserved word, a short form's head), so a caller
@@ -2563,7 +2930,8 @@ def _zsh_in_shell(text, modifiers=ZSH_IN_SHELL):
 # A redirection written in front of a command's name (claude-config#2235): its operator, with or
 # without a descriptor number in front, at the start of the text as written, so a quoted `'>'` is a
 # word and never one. Its target follows, glued to the operator or as the next word.
-LEADING_REDIRECT = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>?|<|>)")
+LEADING_REDIRECT = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>>&\||>&\||>>\||>&|>>|>\||&>>?\|?|<|>)")
+REDIRECT_OPERATOR_REJOIN_WRITES_BARE = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|>\||&>>?|<|>)")
 
 
 def past_redirects(s):
@@ -2910,19 +3278,15 @@ def _rtk(rest):
     """wrapped() for a command that is rtk's own (past_runners left it standing): the string rtk err,
     test or summary hands sh, or the one word rtk proxy cuts into a command; None for any other."""
     try:
-        words = shell_split(rest)
+        words, bare = split_as_written(rest)
     except ValueError:
         raw = rest.split()
         return ("rtk", None, WHY_QUOTE) if any(w in RTK_SHELL or w == "proxy" for w in raw[1:]) else None
-    kept, k = [], 0
-    while k < len(words):
-        m = REDIRECT_WORD.match(words[k]) if k else None
-        if m:
-            k += 1 if m.group(1) else 2
-            continue
-        kept.append(words[k])
-        k += 1
-    words, k = kept, 1
+    return _read_both_ways(_rtk_words, words, bare)
+
+
+def _rtk_words(words):
+    k = 1
     # rtk's own options, passed over as past_runners passes them.
     while k < len(words) and words[k].startswith("-"):
         k += 1
@@ -3427,7 +3791,7 @@ def _redirect_bare(word):
     """word written as the redirection it is, its operator bare and its target quoted (a word as
     shlex.split leaves `2>/dev/null`, or the operator alone, as shell_tokens gives `2>`), or None when
     it is no redirection (claude-config#2235)."""
-    m = LEADING_REDIRECT.match(word)
+    m = REDIRECT_OPERATOR_REJOIN_WRITES_BARE.match(word)
     if not m:
         return None
     return word[:m.end()] + (shlex.quote(word[m.end():]) if m.end() < len(word) else "")
@@ -3719,6 +4083,36 @@ def program_field(text):
     return rest, assigns, tool_field(rest, passed) or capitals_field(rest) or rtk_field(passed)
 
 
+def _may_be_named_for_a_setting_or_a_closer(text):
+    return not ADDS_NAME and bool(SUBSCRIPTED_WORD.search(text) or (ZSH_PAST and CLOSER_FIRST.match(text.lstrip(" \t\n("))))
+
+
+def _command_behind_what_names_it(text, rest):
+    if not _may_be_named_for_a_setting_or_a_closer(text):
+        return None
+    passed = []
+    behind, assigns = _command_rest(text, passed, True, True, True)
+    return (behind, assigns, passed) if behind.strip() and behind != rest else None
+
+
+def _text_from_the_command_behind(text, rest):
+    if not _may_be_named_for_a_setting_or_a_closer(text):
+        return text
+    behind = _command_behind_what_names_it(text, command_rest(text)[0])
+    if behind is None or behind[0] != rest:
+        return text
+    written = text.lstrip(" \t\n(")
+    if ZSH_PAST:
+        written = _past_closer(written)
+    settings = _behind_subscripted_settings(written)
+    if settings is not None:
+        written = " ".join([word for word in settings[0] if word != "{"] + [settings[1]])
+    passed = []
+    if command_rest(written, passed)[0] == rest and [name for name, _ in passed] == [name for name, _ in behind[2]]:
+        return written
+    return rest
+
+
 # ---- commands a wrapper runs: a shell's -c string, eval, env -S (claude-config#1478) ------------
 # Every gate read only the commands in command position, so a command another program runs from a
 # string was text to all of them: `bash -c 'git push --force'`, `eval "git push"`, `env -S 'git
@@ -3738,6 +4132,7 @@ SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SHELL_VALUED = {"--rcfile", "--init-file"}
 # A word that is a redirection, with its target attached (group 1) or in the next word.
 REDIRECT_WORD = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>&|>>|&>>?|<|>)(.*)\Z", re.S)
+REDIRECT_WORD_TO_ITS_BAR = re.compile(r"\d*(?:<<<|<<-?|<>|<&|>>&\||>&\||>>\||>&|>>|>\||&>>?\|?|<|>)(.*)\Z", re.S)
 MAX_DEPTH = 5
 WHY_VARIABLE = "its command is a variable or a substitution, known only as it runs"
 WHY_QUOTE = "it holds a quote that never closes"
@@ -3747,6 +4142,8 @@ WHY_EVAL_CD = "it changes directory in the shell around it, so where the command
 WHY_FILE = "it runs the script file %s, whose commands are in the file, not the command"
 WHY_EXECDIR = "it runs its command in the directory of each file it finds, which cannot be told"
 WHY_UNENDED = "its %s command never ends with ; or {} +"
+WHY_REDIRECTION_WORD = ("one of its quoted words opens on a redirection, and which of its words is the command "
+                        "line it runs cannot be told")
 WHY_BRACE = "its name is written with braces the shell expands, in a form that cannot be worked out before it runs"
 WHY_BRACE_WORD = "one of its words is written with braces the shell expands, in a form that cannot be worked out before it runs"
 
@@ -3809,14 +4206,6 @@ def count_starts(rest):
 
 
 def wrapped(rest):
-    """(wrapper, string, why) for one command, from its own name on (command_rest), that runs a string
-    as a command line, else None. wrapper names it (`bash -c`, `eval`, `env -S`, or the shell's name
-    when it reads its input, `direct` or `source` for a script file run by its path or sourced, the
-    runner's name for one whose count or duration cannot be read to its end);
-    string is the command line it runs, None when there is none to read; why is "" when the string
-    can be read, else the reason it cannot. A runner whose count cannot be read to its end has no
-    string and the reason given for words that cannot be cut, with texts to read all the same:
-    count_starts gives them."""
     rest = join_continuations(rest)
     name, _ = first_word(rest)
     if name is None:
@@ -3831,7 +4220,9 @@ def wrapped(rest):
         # the builtin the next word names, so `builtin eval '...'` and `builtin command bash -c
         # '...'` hand the same string over as those words do without it (claude-config#4507).
         # The record keeps builtin as its first word.
-        after = first_word(rest)[1]
+        read, after = first_word(rest)
+        if read is None:
+            return (name, None, WHY_QUOTE)
         return wrapped(command_rest(after)[0]) if after.strip() else None
     if name in POSITIONALS and count_starts(rest) is not None:
         # No one string is what it runs: the command may begin at any word behind the count's
@@ -3840,7 +4231,7 @@ def wrapped(rest):
     if name not in SHELLS and name not in ("eval", "env") and name not in ARGUMENT_RUNNERS:
         return _script_run(word, rest)
     try:
-        words = shell_split(rest)
+        words, bare = split_as_written(rest)
     except ValueError:
         if name == "env" and "-S" not in rest and "--split-string" not in rest:
             return None
@@ -3853,17 +4244,12 @@ def wrapped(rest):
     if name == "env":
         return _env_split_string(words)
     if name in ARGUMENT_RUNNERS:
-        # A redirection is the shell's, never the program's argument.
-        kept, k = [], 0
-        while k < len(words):
-            m = REDIRECT_WORD.match(words[k]) if k else None
-            if m:
-                k += 1 if m.group(1) else 2
-                continue
-            kept.append(words[k])
-            k += 1
-        return ARGUMENT_RUNNERS[name](kept)
-    use = _shell_use(words)
+        return _read_both_ways(ARGUMENT_RUNNERS[name], words, bare)
+    return _either_reading(_shell_runs(name, _shell_use(words, bare, REDIRECT_WORD_TO_ITS_BAR)),
+                           _shell_runs(name, _shell_use(words)))
+
+
+def _shell_runs(name, use):
     if use is None:
         return None
     has_c, reads_input, operands, _ = use
@@ -3875,7 +4261,84 @@ def wrapped(rest):
     return (name, None, WHY_INPUT)
 
 
-def _shell_use(words):
+def _past_redirections(words, bare, redirection):
+    kept, k = [], 0
+    while k < len(words):
+        m = redirection.match(words[k]) if k else None
+        if m and (bare is None or m.start(1) <= bare[k]):
+            k += 1 if m.group(1) else 2
+            continue
+        kept.append(words[k])
+        k += 1
+    return kept
+
+
+def _read_both_ways(reading, words, bare):
+    as_written = _past_redirections(words, bare, REDIRECT_WORD_TO_ITS_BAR)
+    found = reading(as_written)
+    as_before = _past_redirections(words, None, REDIRECT_WORD)
+    return found if as_before == as_written else _either_reading(found, reading(as_before))
+
+
+def _either_reading(found, before):
+    if before is None or before == found:
+        return found
+    if found is None:
+        return before
+    why = found[2] or before[2]
+    if found[1] is None or before[1] is None or found[1] == before[1]:
+        return (found[0], before[1] if found[1] is None else found[1], why)
+    text, told_apart = _both_in_one_text(before[1], found[1])
+    both = _TwoReadings(text)
+    both.readings = (before[1], found[1])
+    both.why = why
+    return (found[0], both, why if told_apart else why or WHY_REDIRECTION_WORD)
+
+
+class _TwoReadings(str):
+    pass
+
+
+LINE_AFTER = "shell_words_line_after"
+
+
+def _both_in_one_text(before, found):
+    alone = _cut_of(before)
+    if alone is None:
+        return before, False
+    in_a_shell_of_its_own = "(\n" + before + "\n)"
+    if _cut_of(in_a_shell_of_its_own + "\n" + LINE_AFTER) == alone + [("", LINE_AFTER)]:
+        return in_a_shell_of_its_own + "\n" + found, True
+    with_a_line_after = _cut_of(before + "\n" + LINE_AFTER)
+    if with_a_line_after and with_a_line_after[:-1] == alone and with_a_line_after[-1][1] == LINE_AFTER:
+        return before + "\n" + found, False
+    return before, False
+
+
+def _cut_of(text):
+    if "<<" in text:
+        return None
+    headers, _SUB_BODIED[0] = _SUB_BODIED[0], None
+    try:
+        cut = _commands_read(text, wholes=[],
+                             substitutions_read=(SUBSTITUTIONS_BASH_READS_IN_A_PARAMETER_WORD, set()))
+    except Unreadable:
+        return None
+    finally:
+        _SUB_BODIED[0] = headers
+    return [(d, t.strip()) for d, t in cut]
+
+
+def _string_records(string, d, depth, scripts, fields, unheld, feed, own):
+    inner, crude = [], False
+    for one in getattr(string, "readings", (string,)):
+        handed, handed_crude = _records(one, d, depth, scripts, fields, unheld, feed, own)
+        inner.extend(handed)
+        crude = crude or handed_crude
+    return inner, crude
+
+
+def _shell_use(words, bare=None, redirection=REDIRECT_WORD):
     """(has_c, reads_input, operands, asks_input) for a shell's words, its name first, or None for
     one that only prints its version or its help. has_c says it was given -c; reads_input that a
     redirection gives it an input or it was given -s; operands are its words that are no option and
@@ -3885,7 +4348,9 @@ def _shell_use(words):
     k = 1
     while k < len(words):
         w = words[k]
-        m = REDIRECT_WORD.match(w)
+        m = redirection.match(w)
+        if m and bare is not None and has_c and not operands and m.start(1) > bare[k]:
+            m = None
         if m:
             if w.lstrip("0123456789").startswith("<"):
                 reads_input = True
@@ -5775,7 +6240,8 @@ def _quoting_off_all(s):
     return "".join(out)
 
 
-def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True, read_as_commands=None, on_record=None):
+def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, braces=True, read_as_commands=None, on_record=None,
+             subshells_behind_closers=0):
     """(records, crude) for a command line: each record (dir, text, wrap, rest, assigns, field, depth), a
     wrapper's commands right after it (claude-config#1478). wrap is "" for a command that is no
     wrapper, the wrapper's name (`bash -c`, `eval`, ...) for one whose string was read, and that name
@@ -5805,21 +6271,27 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
     for none:
     the reading of the text such a command makes, whose substitutions the line's own reading
     has expanded already. A word cut by quoting is read plain (quoting_off), so every record's
-    text holds the word the shells run."""
+    text holds the word the shells run.
+    A command the reading started a second command inside of (commands()'s wholes) is a record as
+    typed too, after the others, so the words behind the cut are judged as that command's as well
+    as the start of one of their own."""
     again = getattr(_READING_AGAIN, "now", None)
     if again is None:
         _READING_AGAIN.now = _ReadAgain()
         try:
-            return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
+            return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                                 subshells_behind_closers)[:2]
         finally:
             _READING_AGAIN.last_left_ways_untried = _READING_AGAIN.now.left_ways_untried
             _READING_AGAIN.now = None
     if read_as_commands is not None or not (again.keeping or again.another_way):
-        return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)[:2]
-    asked = (s, cwd, depth, fields, feed, braces, scripts is None, unheld is None)
+        return _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                             subshells_behind_closers)[:2]
+    asked = (s, cwd, depth, fields, feed, braces, scripts is None, unheld is None, subshells_behind_closers)
     if on_record is not None:
         if asked not in again.kept:
-            _records(s, cwd, depth, None if scripts is None else [], fields, None if unheld is None else [], feed, braces)
+            _records(s, cwd, depth, None if scripts is None else [], fields, None if unheld is None else [], feed, braces,
+                     subshells_behind_closers=subshells_behind_closers)
         return _kept_and_new(again.kept[asked], on_record, scripts, unheld)
     kept = again.kept.get(asked) if again.another_way else None
     if kept is not None:
@@ -5830,7 +6302,8 @@ def _records(s, cwd, depth, scripts=None, fields=True, unheld=None, feed=True, b
             unheld.extend(left_unheld)
         return list(records), crude
     scripts_before, unheld_before = len(scripts or ()), len(unheld or ())
-    records, crude, starts = _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record)
+    records, crude, starts = _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record,
+                                           subshells_behind_closers)
     again.kept[asked] = (tuple(records), crude, tuple((scripts or ())[scripts_before:]), tuple((unheld or ())[unheld_before:]),
                          tuple((at, script - scripts_before) for at, script in starts))
     return records, crude
@@ -5855,7 +6328,7 @@ def _kept_and_new(kept, on_record, scripts, unheld):
     return out, crude
 
 
-def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record):
+def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_commands, on_record, subshells_behind_closers):
     again = _READING_AGAIN.now
     if read_as_commands is None:
         s = quoting_off(s, cwd)
@@ -5925,17 +6398,33 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
             k -= 1
         return s[spots[k]["start"]:spots[nth]["start"]], False
 
-    # A command the reading cut at a brace standing behind its name is a record as typed too,
-    # after the others (commands()'s wholes), so the words behind the brace are judged as that
-    # command's as well as the start of one of their own. nth is below zero for it: -1 for the
-    # first of them.
     blocks = []
-    for nth, (d, t) in list(enumerate(cut)) + [(-1 - j, whole[:2]) for j, whole in enumerate(wholes)]:
-        blocks.append((len(out), len(scripts or ())))
-        if fields:
-            rest, assigns, field = program_field(t)
+    to_read = [(nth, d, t, None) for nth, (d, t) in
+               list(enumerate(cut)) + [(-1 - j, whole[:2]) for j, whole in enumerate(wholes)]][::-1]
+    while to_read:
+        nth, d, t, behind = to_read.pop()
+        if behind is not None and behind[0] is _SUBSHELL_BEHIND:
+            if subshells_behind_closers >= MAX_DEPTH:
+                crude = True
+            else:
+                handed, handed_crude = _records(t, d, depth, scripts, fields, unheld, feed, behind[1],
+                                                subshells_behind_closers=subshells_behind_closers + 1)
+                out.extend(handed)
+                crude = crude or handed_crude
+            continue
+        first_reading = behind is None
+        if behind is None:
+            blocks.append((len(out), len(scripts or ())))
+            if fields:
+                rest, assigns, field = program_field(t)
+            else:
+                (rest, assigns), field = command_rest(t), ""
+            behind = _command_behind_what_names_it(t, rest)
+            if behind is not None:
+                to_read.append((nth, d, t, behind))
         else:
-            (rest, assigns), field = command_rest(t), ""
+            rest, assigns, passed = behind
+            field = (tool_field(rest, passed) or capitals_field(rest) or rtk_field(passed)) if fields else ""
         own = braces is True
         if braces == "top":
             spots = place()
@@ -5946,12 +6435,17 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
             else:
                 at = wholes[-1 - nth][2]
                 own = not any(len(p["scope"]) > 1 and p["start"] <= at < p["end"] for p in spots)
+        opened = _subshell_behind_a_closer(rest) if first_reading else None
+        if opened is not None:
+            to_read.append((nth, d, opened, (_SUBSHELL_BEHIND, own)))
         braced = []
         if own and "{" in t:
             braced, left_out = _brace_records((d, t, "", rest, assigns, field, depth), scripts, fields, unheld,
                                               feed, lambda: ahead(nth), made_seen)
             crude = crude or left_out
         found = wrapped(rest)
+        if found is not None and hasattr(found[1], "readings"):
+            found = (found[0], found[1], found[1].why)
         if found is None or (found[1] is not None and not found[2]):
             kept = glued_script(t)
             if kept:
@@ -5959,7 +6453,7 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
                 # (glued_script), with the commands of a string it hands a shell read after it.
                 inner = []
                 if found is not None and depth < MAX_DEPTH:
-                    inner = _records(found[1], d, depth + 1, scripts, fields, feed=feed, braces=own)[0]
+                    inner = _string_records(found[1], d, depth + 1, scripts, fields, None, feed, own)[0]
                 out.append((d, t, "direct\x1d" + kept, rest, assigns, field, depth))
                 out.extend(inner)
                 out.extend(braced)
@@ -6006,10 +6500,6 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
                 parts, spans, bodies = [], [], []
                 reading(s, cwd, heredocs=bodies, parts=parts, spans=spans)
                 fed = _Fed(s, cut, parts, spans, bodies)
-                # A command as typed is read among the commands the line would hold had no
-                # brace cut it. Where its first cut is no shell's reading the command that cut
-                # left at its start is no shell's either, so what cannot be told of that one is
-                # held back, and dropped once the command as typed has been read for the same.
                 typed_cut, typed_parts, typed_at, heads = _typed_parts(cut, parts, wholes)
                 fed_typed = _Fed(s, typed_cut, typed_parts, spans, bodies)
             reader, k = (fed, nth) if nth >= 0 else (fed_typed, typed_at[-1 - nth])
@@ -6039,7 +6529,7 @@ def _records_made(s, cwd, depth, scripts, fields, unheld, feed, braces, read_as_
             if depth >= MAX_DEPTH:
                 why = why or WHY_DEEP
             else:
-                inner, inner_crude = _records(string, d, depth + 1, scripts, fields, unheld, feed, own)
+                inner, inner_crude = _string_records(string, d, depth + 1, scripts, fields, unheld, feed, own)
                 # The string's commands are the line's, so a reading of it that may leave one out
                 # is one of the line that may.
                 crude = crude or inner_crude
@@ -6112,9 +6602,9 @@ def every_command(s, cwd="", scripts=None, feed=True, ways_left_untried=None):
     a script's lines as commands typed on the line; feed="builtin" leaves out all but those of a
     command whose first word is `builtin`, for such a caller that does not look behind that word."""
     out, reading_around = [], getattr(_READING_AGAIN, "now", None)
-    for d, t, wrap, _, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
+    for d, t, wrap, rest, _, _, depth in _records(s, cwd, 0, scripts, fields=False, feed=feed)[0]:
         wrapper, _, why = wrap.partition("\x1d")
-        out.append((d, t, wrapper, why, depth))
+        out.append((d, _text_from_the_command_behind(t, rest), wrapper, why, depth))
     if ways_left_untried is not None:
         ways_left_untried.append(_READING_AGAIN.last_left_ways_untried if reading_around is None else reading_around.left_ways_untried)
     return out
@@ -6785,14 +7275,17 @@ def _wrapper_strings(cut, depth=0, out=None):
     out = set() if out is None else out
     for _, t in cut:
         found = wrapped(command_rest(t)[0])
-        if found is None or found[1] is None or found[1] in out or depth >= MAX_DEPTH:
+        if found is None or found[1] is None or depth >= MAX_DEPTH:
             continue
-        out.add(found[1])
-        try:
-            inner = commands(found[1], typed=True)
-        except Unreadable:
-            inner = crude_commands(found[1])
-        _wrapper_strings(inner, depth + 1, out)
+        for string in (found[1],) + tuple(getattr(found[1], "readings", ())):
+            if string in out:
+                continue
+            out.add(string)
+            try:
+                inner = commands(string, typed=True)
+            except Unreadable:
+                inner = crude_commands(string)
+            _wrapper_strings(inner, depth + 1, out)
     return out
 
 
