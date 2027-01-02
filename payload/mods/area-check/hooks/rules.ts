@@ -778,6 +778,8 @@ export const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0,
 export const rankingKey = (repo: string, sha: string, ms: number): string => `${repo} ${sha} ${dayOf(ms)} v${RULE_VERSION}`
 
 export const GROWTH_READ_MS = 45_000
+export const LIST_READ_MS = 2_000
+export const LISTS_KEPT = 8
 export const GROWTH_STAND_IN_MS = 24 * 3_600_000
 
 export type KeptReading = { key: string; repo: string; rev: string; rule: number; at: number }

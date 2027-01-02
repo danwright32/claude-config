@@ -497,6 +497,18 @@ worktree and /private/tmp folders plus 5.1 GB of subagent transcripts):
   What the job removes is otherwise unchanged. Counts now run `tools/record-copy.py` first, which
   reads the kinds from `transcript_files` here, refuses a window longer than the records reach, and
   copies the window to `~/.claude/state/record-copies`, so a recount reads the same set.
+- **One reader states the window with every count (#5949).** The copy above was a step a count could
+  skip, and three December counts did: each listed the folder itself and gave the age of its oldest
+  file, a plugin's log, as its window, 261 days over transcripts kept 30 and 14. So the listing moved
+  out of `tools/record-copy.py` into `hooks/lib/transcript_records.py`, which says how far back each
+  kind reaches whenever it is asked for files. A kind reaches as far as the nearer of its oldest
+  record and the last removal less 14 days, since an old file left behind proves nothing about the
+  ones that went with its age. The counting tools under `tools/` use it.
+- **The check on a script that lists the folder itself tells and never refuses (#5949).** A refusal
+  was to be built only if no harmless past script would have been stopped. Of 293 past scripts that
+  name the folder, the rule meets 239, and 15 of those are no count: copies of installed libraries
+  and of their tests, and searches for one record. Refusing would need those told apart, which the text of a
+  script does not do, or an exemption for each. `hooks/lib/count_scripts.py` holds the rule.
 
 ### A live session's scratchpad is guarded at the hand back (#4056)
 
@@ -2278,6 +2290,20 @@ name their own organisation. The merge gate has no override, and the push refusa
 though the push gate's own `SKIP_SCANNERS_CHECK=1` still skips everything it does; the merge gate
 reads the commit messages too, so a message pushed past the one is judged by the other. Both now
 match work repository names as well (#2111, below the #2105 record).
+
+A pull request of 100 commits or more used to be refused at the merge, since gh's one answer holds
+100 of its commits and the rest would pass unread. The only way through was to squash the branch
+and force push, which sleep mode refuses, so a finished pull request waited for morning (#5965).
+The gate now reads every commit, 100 to a request, from GitHub's REST comparison of the base and
+head commits the pull request names, and reads the pull request once more after the last page. Two
+commits name a list no push can change, so the pages cannot shift under the read, and the second
+read catches a head that moved meanwhile. The route was chosen by measurement on a public pull
+request of 1,370 commits (2026-12-31): the pull request's own commit list stops at 250 in REST and
+in GraphQL, where it still states the total of 1,370, GraphQL's comparison stopped short as well,
+and the REST comparison gave all 1,370 in 14 pages of about a second each. A list is passed only
+when the count read, the total every page states and the pull request's own count are one number of
+distinct commits at an unmoved head; anything else, a failed page and a spent read budget included,
+refuses in its own words. That budget is what bounds the length: about a thousand commits fit.
 
 So does a copy of the tool with no scanner beside it (#1621). #1568 let that send go ahead with a
 notice, on the reasoning that only a copy run outside its checkout lacks the scanner and several

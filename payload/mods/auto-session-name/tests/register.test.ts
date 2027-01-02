@@ -5,6 +5,8 @@ import type {} from '../types/index.d.ts'
 import { githubRepo, repoName } from './mod-kit/hooks/repo.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { keysGoElsewhere } from '../hooks/midturn.ts'
+import type { Known } from '../hooks/known.ts'
+import { plainWhy } from '../hooks/heldback.ts'
 import { register } from '../hooks/register.ts'
 import { losesImage } from '../hooks/typing.ts'
 
@@ -21,7 +23,7 @@ type Repo = { root: string; remote: string | null } | null | 'throws'
 type LiveRecord = { sessionId?: string; bridgeSessionId?: string; name?: string; nameSource?: string; status?: string }
 type Connect = 'opens' | 'disconnects' | 'slow' | 'late' | 'silent' | 'canceled' | 'refused' | 'throws'
 type Account = { accountUuid: string; organizationUuid: string }
-type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
+type Opts = { replies?: Reply[]; rename?: Rename; messages?: Msg[]; messagesThrow?: boolean; holdHaiku?: Promise<void>; holdRename?: Promise<void>; repo?: Repo; kitFails?: boolean; dropsPrompts?: boolean; live?: LiveRecord | 'junk'; account?: Account; store?: Record<string, unknown>; storeFails?: boolean | string; reasonsWait?: Promise<void>; accountFailsAt?: number; label?: string; labelFails?: boolean; connect?: Connect | Connect[]; terminal?: Partial<Terminal> }
 type Step = 'process' | 'find' | 'box' | 'again'
 type Fails = 'missing' | 'refused' | 'hangs' | 'late'
 type Terminal = {
@@ -31,6 +33,7 @@ type Terminal = {
   box: { text: string; cursor: number }
   hasDialog: boolean
   editor: string
+  isConfigUnread: boolean
   fails: Partial<Record<'find' | 'type', Fails>>
   atStep: Partial<Record<Step, () => void | Promise<unknown>>>
   onType: (how: string) => Promise<void>
@@ -150,6 +153,7 @@ const world = (on: On, o: Opts = {}) => {
     logs: [] as string[],
     debug: [] as string[],
     messages: o.messages ?? exchange(),
+    agents: [] as { id: string; status: string }[],
     repo: o.repo ?? null,
     repoReads: 0,
     live: o.live as LiveRecord | 'junk' | undefined,
@@ -170,6 +174,7 @@ const world = (on: On, o: Opts = {}) => {
       box: { text: '', cursor: 0 },
       hasDialog: false,
       editor: 'normal',
+      isConfigUnread: false,
       fails: {},
       atStep: {},
       onType: async () => {},
@@ -207,8 +212,9 @@ const world = (on: On, o: Opts = {}) => {
     if (e.path !== `${RECORDS}/41.json` || w.live === undefined) return { deny: `ENOENT: no such file, '${e.path}'` } as never
     return { value: w.live === 'junk' ? '{"sessionId":' : JSON.stringify({ sessionId: w.id, ...w.live }) } as never
   })
-  on('store.get', ($, e) => (o.storeFails ? { deny: 'the store is locked' } : { value: w.store[e.key] }) as never)
-  on('store.set', ($, e) => {
+  on('store.get', ($, e) => (o.storeFails === true || (o.storeFails && e.key.startsWith(o.storeFails)) ? { deny: 'the store is locked' } : { value: w.store[e.key] }) as never)
+  on('store.set', async ($, e) => {
+    if (e.key.startsWith('held:')) await o.reasonsWait
     w.store[e.key] = e.value
     return { value: undefined } as never
   })
@@ -259,7 +265,9 @@ const world = (on: On, o: Opts = {}) => {
     const input = JSON.parse(e.argv[2] as string) as { root?: string | null; remote: string | null }
     return { value: { exitCode: 0, stdout: JSON.stringify({ github: githubRepo(input.remote), name: repoName(input) }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  on('session.messages', () => {
+  on('agent.list', () => ({ value: w.agents }) as never)
+  on('session.messages', ($, e) => {
+    if ((e as { agentId?: string }).agentId) return { deny: 'no saved transcript' } as never
     if (o.messagesThrow) return { deny: 'transcript unavailable' } as never
     return { value: w.messages } as never
   })
@@ -305,7 +313,7 @@ const world = (on: On, o: Opts = {}) => {
     return {}
   })
   on('session.append', ($, e, next) => next(e))
-  on('config.list', () => ({ value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
+  on('config.list', () => (w.terminal.isConfigUnread ? { deny: 'the settings are busy' } : { value: [{ key: 'editor', value: w.terminal.editor }] }) as never)
   on('prompt.read', () => ({ value: w.terminal.box }) as never)
   on('prompt.fill', async ($, e) => {
     if (e.text === '') await w.terminal.onBox?.()
@@ -2664,7 +2672,7 @@ test('a session turned off by hand and on again is connected again when that con
   drops(w)
   await w.clock.advance(MIN)
   await w.clock.settle()
-  expect(w.connects).toEqual(['First name', '', 'First name'])
+  expect(w.connects).toEqual(['First name', 'First name', 'First name'])
   expect(w.logs).toEqual([])
 })
 
@@ -2756,11 +2764,11 @@ const isBusy = async ($: T, on: On, terminal: Partial<Terminal> = {}, more: Opts
   return w
 }
 
-test('a switch during a turn connects the session at once, by typing /remote-control with no name (#6015)', withKit, async ($, on) => {
+test('a switch during a turn connects the session at once, by typing /remote-control with no name, and it runs under the session\'s name (#6015, #6143)', withKit, async ($, on) => {
   const w = await isBusy($, on)
   await looks(w)
   expect(w.terminal.typed).toEqual(['empty'])
-  expect(w.connects).toEqual([''])
+  expect(w.connects).toEqual(['First name'])
   expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
   await w.clock.advance(20 * MIN)
   expect(w.terminal.typed.length).toBe(1)
@@ -3030,10 +3038,10 @@ test('a dialog only the second look at the box shows stops the typing (#6015)', 
   expect(w.terminal.typed).toEqual([])
 })
 
-const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>) => {
+const holds = ($: T, w: World, tool: string, id: string, isAllowed: Promise<void>, done: Promise<void>, agentId?: string) => {
   w.terminal.onCheck = () => isAllowed
   w.terminal.onTool = () => done
-  return ($ as unknown as InTurn).tool.call({ tool, tool_use_id: id } as never)
+  return ($ as unknown as InTurn).tool.call({ tool, tool_use_id: id, ...(agentId ? { agentId } : {}) } as never)
 }
 const untilTyped = async (w: World) => {
   for (let s = 0; s < 60 && !w.terminal.typed.length; s++) {
@@ -3796,7 +3804,7 @@ test('a turn that ends while it types still connects the session, once (#6015)',
   await w.clock.advance(10 * MIN)
   await w.clock.settle()
   expect(w.terminal.typed).toEqual(['empty'])
-  expect(w.connects).toEqual([''])
+  expect(w.connects).toEqual(['First name'])
 })
 
 test('a session disconnected by hand while its tab is looked for is not connected (#6015)', withKit, async ($, on) => {
@@ -3907,6 +3915,28 @@ for (const [what, takes] of [
       expect(w.terminal.typed).toEqual(['empty'])
     })
   }
+}
+
+for (const [what, draw, isKept] of [
+  ['a pane with the keyboard', $ => drawsPane($, true), known => known.keyHolders.includes('question')],
+  ['the prompt in shell mode', $ => drawsHint($, { isShellMode: true }), known => known.isShellMode],
+] as [string, ($: T) => Promise<unknown>, (known: Known) => boolean][]) {
+  test(`what drawing ${what} tells is kept for a copy loaded later, though nothing can be written while it is drawn (#6138)`, withKit, async ($, on) => {
+    let isDrawing = false
+    let kept: Known | undefined
+    on('state.set', async ($, e, next) => {
+      if (isDrawing) return { deny: 'refused while a ui.render hook draws' } as never
+      if (e.key === 'known') kept = e.value as Known
+      return next(e)
+    })
+    const w = await isBusy($, on)
+    isDrawing = true
+    await draw($)
+    isDrawing = false
+    await w.clock.advance(1)
+    await w.clock.settle()
+    expect(!!kept && isKept(kept)).toBe(true)
+  })
 }
 
 test('a pane that takes the keyboard after the last look stops the typing (#6015)', withKit, async ($, on) => {
@@ -4148,7 +4178,7 @@ for (const [what, happens] of [
   })
 }
 
-test('nothing is typed in a turn that was already running when this mod loaded (#6015)', withKit, async ($, on) => {
+test('nothing is typed in a turn that was already running when this mod loaded, where no copy of it heard the turn start (#6015)', withKit, async ($, on) => {
   let isOldTurn = false
   on('state.get', async ($, e, next) => {
     const r = (await next(e)) as { value: object }
@@ -4197,5 +4227,619 @@ test('words put back where their image still is say nothing (#6015)', withKit, a
   }
   await afterTyping(w)
   expect(w.terminal.box.text).toBe('see [Image #1]')
+  expect(w.logs).toEqual([])
+})
+
+const queues = (on: On, wait: { asked: number; idle: Promise<void>; isConnected: () => boolean }) => {
+  on('command.run', { command: 'remote-control' }, async ($, e, next) => {
+    if (e.origin.kind === 'plugin') {
+      wait.asked += 1
+      await wait.idle
+      if (wait.isConnected()) return { text: '' }
+    }
+    return next(e)
+  })
+}
+const reloads = ($: T) => $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+
+for (const [what, before, live, given, ran] of [
+  ['a session that was never connected', {}, {}, '', 'First name'],
+  ['a session that lost its connection', { bridgeSessionId: 'e1' }, { bridgeSessionId: undefined }, '', 'First name'],
+  ['a connected session, where it opens the menu', {}, { bridgeSessionId: 'e1' }, '', ''],
+  ['a session, with a name given', {}, {}, 'Another name', 'Another name'],
+] as const) {
+  test(`/remote-control typed in ${what} runs with ${ran ? `"${ran}"` : 'nothing after it'} (#6143)`, withKit, async ($, on) => {
+    const w = world(on, { live: before, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    w.live = { ...(w.live as LiveRecord), ...live }
+    await runs($, 'remote-control', given)
+    expect(w.connects).toEqual([ran])
+    expect(w.logs).toEqual([])
+  })
+}
+
+test('/remote-control typed in a session with no name yet runs as typed (#6143)', withKit, async ($, on) => {
+  const w = world(on, { live: {}, replies: ['First name'] })
+  await start($, w)
+  await looks(w)
+  await runs($, 'remote-control')
+  expect(w.connects).toEqual([''])
+})
+
+test('/remote-control typed where the session record cannot be read runs as typed (#6143)', withKit, async ($, on) => {
+  const w = world(on, { live: {}, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  w.live = 'junk'
+  await runs($, 'remote-control')
+  expect(w.connects).toEqual([''])
+})
+
+test('/remote-control typed where the state store fails still runs (#6143)', withKit, async ($, on) => {
+  const broken = { is: false }
+  on('state.get', async ($, e, next) => (broken.is ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  const w = world(on, { live: {}, replies: ['First name'] })
+  await named($, w)
+  await looks(w)
+  broken.is = true
+  await runs($, 'remote-control')
+  expect(w.connects).toEqual([''])
+})
+
+const asksByName = async ($: T, on: On, more: Opts = {}) => {
+  const idle = gate()
+  const wait = { asked: 0, idle: idle.wait, isConnected: () => false }
+  queues(on, wait)
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: {}, ...more })
+  wait.isConnected = () => !!(w.live as LiveRecord).bridgeSessionId
+  takesTyping($, w)
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (wait.asked < 1) await oneLook(w)
+  await turnStarts($)
+  return { w, idle, wait }
+}
+
+test('a turn that starts while a request by name waits does not stop the typing, and the request does not run a second time (#6138)', withKit, async ($, on) => {
+  const { w, idle, wait } = await asksByName($, on)
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  await turnEnds($)
+  idle.open()
+  await settles(w, 20 * MIN)
+  expect(wait.asked).toBe(1)
+  expect(w.connects).toEqual(['First name'])
+  expect(w.menus).toBe(0)
+  expect(w.terminal.typed.length).toBe(1)
+  expect(args(w)).toEqual(['First name', 'First  name'])
+  expect(w.logs).toEqual([])
+})
+
+test('a session disconnected by hand while its request by name waits behind the turn is noted where mod-kit reads it, and is not asked for again (#6138)', withKit, async ($, on) => {
+  let noted: { sessionId?: string; offByHandAt?: number | null } = {}
+  on('state.set', ($, e, next) => {
+    if (e.plugin === 'auto-session-name' && e.key === 'record') noted = e.value as typeof noted
+    return next(e)
+  })
+  const { w, wait } = await asksByName($, on)
+  await looks(w)
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+  await disconnects($, w)
+  expect({ sessionId: noted.sessionId, isOff: !!noted.offByHandAt }).toEqual({ sessionId: 's1', isOff: true })
+  await turnEnds($)
+  await settles(w, 20 * MIN)
+  expect(wait.asked).toBe(1)
+  expect(w.connects).toEqual(['First name'])
+  expect(reasons(w).at(-1)?.why).toBe('it was disconnected by hand')
+})
+
+const tries = (w: World) => ((w.store['held:s1'] ?? []) as { why: string }[]).map(r => r.why).filter(why => /^(asked|typed)/.test(why))
+
+for (const [what, happens] of [
+  ['is seen connected before the turn ends', async ($, w) => (await looks(w), await turnEnds($))],
+  ['is seen connected only after the turn ended and the request was canceled', async ($, w) => (await untilTyped(w), await turnEnds($))],
+] as [string, ($: T, w: World) => Promise<unknown>][]) {
+  test(`a session typed into while a request by name waits, which ${what}, counts one typed try and none by name (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on)
+    await happens($, w)
+    idle.open()
+    await looks(w)
+    expect(args(w)).toEqual(['First name', 'First  name'])
+    drops(w)
+    await turnStarts($, 't2')
+    await settles(w, 3 * MIN)
+    expect(w.terminal.typed.length).toBe(2)
+    const sofar = ['asked by name (try 1)', 'typed /remote-control (try 1)', 'typed /remote-control (try 2)']
+    expect(tries(w)).toEqual(sofar)
+    drops(w)
+    await turnEnds($)
+    await settles(w, 2 * LOOK)
+    expect(tries(w)).toEqual([...sofar, 'asked by name (try 1)'])
+  })
+}
+
+test('a request by name canceled because the typing connected the session is no failed try when that connection is lost (#6138)', withKit, async ($, on) => {
+  const { w, idle } = await asksByName($, on)
+  await untilTyped(w)
+  await turnEnds($)
+  idle.open()
+  await looks(w)
+  drops(w)
+  await settles(w, 2 * MIN)
+  expect(tries(w)).toEqual(['asked by name (try 1)', 'typed /remote-control (try 1)', 'asked by name (try 1)'])
+})
+
+test('a message sent right after the typing, before the entry was seen, carries the name again though a request by name waits (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on)
+  await untilTyped(w)
+  expect((await prompt($, { session_title: 'First name' })).sessionTitle).toBe('First  name')
+})
+
+for (const connect of ['opens', 'slow'] as const) {
+  test(`a request by name that ${connect === 'slow' ? 'is still opening' : 'opened'} the entry after a typed try failed is what connected it (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, { app: 'vscode' }, { connect })
+    await looks(w)
+    await turnEnds($)
+    await looks(w)
+    w.connected()
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect(args(w)).toEqual(['First name'])
+    drops(w)
+    await settles(w, 2 * MIN)
+    w.connected()
+    await looks(w)
+    expect(args(w)).toEqual(['First name'])
+    expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
+test('a request by name that waited behind a turn nothing could be typed in connects the session once it ends (#6138)', withKit, async ($, on) => {
+  const { w, idle, wait } = await asksByName($, on, { terminal: { app: 'vscode' } })
+  await looks(w)
+  expect(w.connects).toEqual([])
+  await turnEnds($)
+  idle.open()
+  await settles(w, 20 * MIN)
+  expect(wait.asked).toBe(1)
+  expect(w.connects).toEqual(['First name'])
+})
+
+test('a request by name asked a moment before the turn began is given time to connect before anything is typed (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on)
+  await reloads($)
+  await w.clock.settle()
+  await settles(w, 5 * SECOND)
+  expect(w.terminal.typed).toEqual([])
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+})
+
+test('a mod loaded again during a turn still types in that turn (#6138)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  await reloads($)
+  await looks(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect((w.live as LiveRecord).bridgeSessionId).toBe('named-1')
+})
+
+for (const [what, tool] of [
+  ['a question', 'AskUserQuestion'],
+  ['a connected tool', 'mcp__lab__ping'],
+] as const) {
+  test(`after a reload nothing is typed while ${what} asked before it is under way, and it is once that ends (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    const isDone = gate()
+    const call = holds($, w, tool, 'u1', Promise.resolve(), isDone.wait)
+    await w.clock.settle()
+    await reloads($)
+    await untilStopped(w)
+    isDone.open()
+    await call
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+  })
+}
+
+test('after a reload nothing is typed while a call asked before it waits for a permission decision, and it is once the call runs (#6138)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isAllowed = gate()
+  const isDone = gate()
+  const call = holds($, w, 'Bash', 'u1', isAllowed.wait, isDone.wait)
+  await w.clock.settle()
+  await reloads($)
+  await untilStopped(w)
+  isAllowed.open()
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  isDone.open()
+  await call
+})
+
+for (const [what, ends] of [
+  ['ends its turn', $ => turnEnds($, 'a1')],
+  ['starts its next turn', $ => $.turn.start({ text: 'Go on', turnId: 'a1-2', agentId: 'a1' } as never)],
+  ['is listed as completed', async ($, w) => void (w.agents = [{ id: 'a1', status: 'completed' }])],
+] as [string, ($: T, w: World) => Promise<unknown>][]) {
+  test(`after a reload that lost the end of a subagent's call, nothing is typed while its agent waits, and it is once the agent ${what} (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on)
+    const never = gate()
+    w.agents = [{ id: 'a1', status: 'running' }]
+    const call = holds($, w, 'Bash', 'u1', never.wait, never.wait, 'a1')
+    await w.clock.settle()
+    await reloads($)
+    await untilStopped(w)
+    await ends($, w)
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+    never.open()
+    await call
+  })
+}
+
+for (const [what, takes, leaves] of [
+  ['a pane that took the keyboard before it has it', $ => opensPane($), $ => closesPane($)],
+] as [string, ($: T) => Promise<unknown>, ($: T, w: World) => Promise<unknown>][]) {
+  test(`after a reload nothing is typed while ${what} (#6138)`, withPane, async ($, on) => {
+    const w = await isBusy($, on)
+    await takes($)
+    await reloads($)
+    await untilStopped(w)
+    await leaves($, w)
+    await untilTyped(w)
+    expect(w.terminal.typed).toEqual(['empty'])
+  })
+}
+
+test('after a reload nothing is typed when what was running cannot be read (#6138)', withKit, async ($, on) => {
+  const broken = { is: false }
+  on('state.get', async ($, e, next) => (broken.is && (e as { key?: string }).key === 'known' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  const w = await isBusy($, on)
+  broken.is = true
+  await reloads($)
+  await untilStopped(w)
+  expect(w.debug.join('\n')).toContain('what is running could not be read')
+})
+
+for (const seconds of [5, 20, 40, 65, 95, 110, 170, 250]) {
+  test(`a connection by name lost ${seconds}s after it opened, just before a long turn, is back within the first wait (#6138)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: {} })
+    takesTyping($, w)
+    await named($, w)
+    await looks(w)
+    switchesAway(w)
+    while (w.connects.length < 1) await oneLook(w)
+    await settles(w, seconds * SECOND)
+    drops(w)
+    await settles(w, 6 * SECOND)
+    if (w.connects.length === 1) await turnStarts($)
+    await settles(w, 20 * SECOND)
+    await reloads($)
+    await settles(w, Math.max(0, 60 - seconds) * SECOND + 3 * LOOK)
+    expect((w.live as LiveRecord).bridgeSessionId).toBe('named-2')
+  })
+}
+
+type HeldBack = { at: number; turn: string | null; why: string }
+const reasons = (w: World, id = 's1') => (w.store[`held:${id}`] ?? []) as HeldBack[]
+
+test('each reason a reconnect is held back is recorded once, with its time and the turn, and nothing is said (#6025)', withKit, async ($, on) => {
+  const w = await isBusy($, on)
+  const isDone = gate()
+  const call = holds($, w, 'AskUserQuestion', 'u1', Promise.resolve(), isDone.wait)
+  await settles(w, 2 * MIN)
+  await reloads($)
+  await settles(w, 2 * MIN)
+  isDone.open()
+  await call
+  await settles(w, 2 * MIN)
+  expect(reasons(w).map(r => r.why)).toEqual([
+    'the connection was lost a moment ago',
+    'a call may still ask a question',
+    'typed /remote-control (try 1)',
+    'connected',
+  ])
+  expect(reasons(w).map(r => r.turn)).toEqual(['t', 't', 't', 't'])
+  const times = reasons(w).map(r => r.at)
+  expect(times).toEqual([...times].sort((a, b) => a - b))
+  expect((times[0] as number) >= w.dropped && (times[2] as number) - (times[1] as number) >= 3 * MIN).toBe(true)
+  expect(w.logs).toEqual([])
+})
+
+for (const [why, happens] of [
+  ['it was disconnected by hand', ($, w) => disconnects($, w)],
+  ['a dialog is open', async ($, w) => void (drops(w), (w.live = { ...(w.live as LiveRecord), status: 'waiting' }))],
+  ['its session record could not be read', async ($, w) => void (w.live = 'junk')],
+  ['the account signed in could not be read', async ($, w) => void (drops(w), (w.isAccountUnreadable = true))],
+] as [string, ($: T, w: World) => Promise<void>][]) {
+  test(`a session held back because ${why} has that recorded, with no turn running (#6025)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+    await named($, w)
+    await looks(w)
+    await happens($, w)
+    await looks(w)
+    await looks(w)
+    expect(reasons(w).at(-1)?.why).toBe(why)
+    expect(reasons(w).at(-1)?.turn).toBe(null)
+    expect(w.connects).toEqual([])
+  })
+}
+
+test('a request by name behind a turn is no failed try however long nothing can be typed in that turn (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on)
+  const isDone = gate()
+  const call = holds($, w, 'AskUserQuestion', 'u1', Promise.resolve(), isDone.wait)
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(tries(w)).toEqual(['asked by name (try 1)'])
+  isDone.open()
+  await call
+  await untilTyped(w)
+  expect(w.terminal.typed).toEqual(['empty'])
+  expect(tries(w)).toEqual(['asked by name (try 1)', 'typed /remote-control (try 1)'])
+  expect(reasons(w).some(r => /failed/.test(r.why))).toBe(false)
+})
+
+test('a request by name that still opens nothing once its turn is over fails three minutes after that turn ended (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on, { terminal: { app: 'vscode' } })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await settles(w, 10 * MIN)
+  await turnEnds($)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+test('a request by name behind a turn is no failed try while whether that turn runs cannot be read (#6138)', withKit, async ($, on) => {
+  const turnRecord = failsToRead(on)
+  const { w } = await asksByName($, on)
+  await reloads($)
+  turnRecord.isUnreadable = true
+  await settles(w, 10 * MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(reasons(w).some(r => /by name failed/.test(r.why))).toBe(false)
+})
+
+test('a copy loaded just after a long turn gives the request that waited behind it three minutes of its own (#6138)', withKit, async ($, on) => {
+  const { w } = await asksByName($, on, { terminal: { app: 'vscode' } })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await settles(w, 10 * MIN)
+  await turnEnds($)
+  await reloads($)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+for (const [what, terminal] of [
+  ['nothing could be typed in', { app: 'vscode' }],
+  ['whose Terminal tab could not be looked for', { isConfigUnread: true }],
+] as [string, Partial<Terminal>][]) {
+  test(`a request by name that opens the entry before it answers is what connected a session ${what} (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on, { terminal, connect: 'slow' })
+    await looks(w)
+    await turnEnds($)
+    idle.open()
+    await looks(w)
+    w.connected()
+    await looks(w)
+    expect(w.connects).toEqual(['First name'])
+    expect(args(w)).toEqual(['First name'])
+    drops(w)
+    await settles(w, 2 * MIN)
+    w.connected()
+    await looks(w)
+    expect(args(w)).toEqual(['First name'])
+    expect(tries(w)).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
+for (const [what, terminal] of [
+  ['could type nothing', { app: 'vscode' }],
+  ['may have typed', { fails: { type: 'late' } }],
+] as [string, Partial<Terminal>][]) {
+  test(`a request by name that opens its entry only after it counted as failed keeps its count, though an earlier try ${what} (#6138)`, withKit, async ($, on) => {
+    const w = await isBusy($, on, terminal, { connect: ['silent', 'opens'] })
+    w.terminal.onType = async () => {}
+    await looks(w)
+    await turnEnds($)
+    while (!w.debug.join('\n').includes('try 1 to connect by name failed')) await oneLook(w)
+    opens(w, 'e2')
+    await looks(w)
+    drops(w)
+    await settles(w, 2 * MIN)
+    expect(tries(w).filter(why => why.startsWith('asked'))).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
+test('a request by name that opens nothing with no turn running fails after three minutes (#6138)', withKit, async ($, on) => {
+  const stuck = gate()
+  const wait = { asked: 0, idle: stuck.wait, isConnected: () => false }
+  queues(on, wait)
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'] })
+  const hasFailed = () => reasons(w).some(r => r.why.startsWith('try 1 by name failed'))
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  while (wait.asked < 1) await oneLook(w)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(false)
+  await settles(w, 2 * MIN)
+  expect(hasFailed()).toBe(true)
+})
+
+test('a typed connection that opened late and was soon lost is held back for that loss, not for why the typing failed (#6025)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { fails: { type: 'late' } })
+  w.terminal.onType = async () => {}
+  await looks(w)
+  expect(reasons(w).at(-1)?.why).toContain('AppleEvent timed out')
+  opens(w, 'e2')
+  await oneLook(w)
+  drops(w)
+  await settles(w, 2 * LOOK)
+  expect(reasons(w).at(-1)?.why).toContain('the connection was lost soon after it opened')
+})
+
+for (const [what, look] of [
+  ['is still looking for the tab', async () => {}],
+  ['was given up before it typed', async w => {
+    for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
+    expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed (no connection opened)')
+  }],
+] as [string, (w: World) => Promise<void>][]) {
+  test(`a request by name that opens its entry while a typing try ${what} keeps its count (#6138)`, withKit, async ($, on) => {
+    const { w, idle } = await asksByName($, on)
+    const stuck = gate()
+    let isLooking = false
+    w.terminal.atStep.find = () => {
+      isLooking = true
+      return stuck.wait
+    }
+    for (let i = 0; i < 20 && !isLooking; i += 1) await oneLook(w)
+    expect(isLooking).toBe(true)
+    await look(w)
+    opens(w, 'e2')
+    await oneLook(w)
+    w.terminal.atStep = {}
+    stuck.open()
+    await turnEnds($)
+    idle.open()
+    await settles(w, 30 * SECOND)
+    expect(w.terminal.typed).toEqual([])
+    drops(w)
+    await settles(w, 2 * MIN)
+    expect(tries(w).filter(why => why.startsWith('asked'))).toEqual(['asked by name (try 1)', 'asked by name (try 2)'])
+  })
+}
+
+test('a connection made by hand after a try that typed nothing is not read as typed, so a slow one by name after it is not credited to the typing (#6138)', withKit, async ($, on) => {
+  const w = await isBusy($, on, { app: 'vscode' }, { connect: ['slow'] })
+  for (let i = 0; i < 20 && !reasons(w).at(-1)?.why.startsWith('try 1 by typing failed'); i += 1) await oneLook(w)
+  expect(reasons(w).at(-1)?.why).toContain('try 1 by typing failed')
+  const lostTyping = () => w.debug.filter(l => l.includes('by typing') && l.includes('lost soon after it opened')).length
+  opens(w, 'by-hand')
+  await oneLook(w)
+  drops(w)
+  await turnEnds($)
+  for (let i = 0; i < 20 && w.connects.length < 1; i += 1) await oneLook(w)
+  expect(w.connects).toEqual(['First name'])
+  await oneLook(w)
+  const before = lostTyping()
+  drops(w)
+  await settles(w, MIN)
+  expect(w.terminal.typed).toEqual([])
+  expect(lostTyping()).toBe(before)
+})
+
+for (const [what, blocks, why] of [
+  ['typed nothing', w => void (w.terminal.hasDialog = true), 'a dialog is open'],
+  ['failed before it typed', w => void (w.terminal.app = 'vscode'), 'try 2 by typing failed'],
+] as [string, (w: World) => void, string][]) {
+  test(`a try that ${what} leaves what an earlier one may have typed on record, so its late connection is still credited to the typing (#6138)`, withKit, async ($, on) => {
+    const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], terminal: { fails: { type: 'late' } }, connect: ['late'] })
+    const untilHeld = async (start: string) => {
+      for (let i = 0; i < 60 && !reasons(w).at(-1)?.why.startsWith(start); i += 1) await oneLook(w)
+      expect(reasons(w).at(-1)?.why).toContain(start)
+    }
+    takesTyping($, w)
+    w.terminal.onType = async () => {}
+    await named($, w)
+    await looks(w)
+    switchesAway(w)
+    while (w.connects.length < 1) await oneLook(w)
+    await turnStarts($)
+    await untilHeld('try 1 by typing failed')
+    blocks(w)
+    await untilHeld(why)
+    opens(w, 'e2')
+    await oneLook(w)
+    drops(w)
+    await settles(w, 2 * LOOK)
+    expect(reasons(w).at(-1)?.why).toContain('by typing failed (the connection was lost soon after it opened)')
+  })
+}
+
+test('a store that never answers a reason does not hold up the reconnect (#6025)', withKit, async ($, on) => {
+  const stuck = gate()
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], reasonsWait: stuck.wait })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await settles(w, 2 * MIN)
+  expect(w.connects).toEqual(['First name'])
+  stuck.open()
+  await settles(w, MIN)
+  expect(reasons(w).map(r => r.why)).toContain('asked by name (try 1)')
+})
+
+test('tries by name that fail are recorded with the wait after each, up to the last (#6025)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], connect: 'refused' })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await settles(w, 30 * MIN)
+  expect(reasons(w).map(r => r.why)).toEqual([
+    'the connection was lost a moment ago',
+    'asked by name (try 1)',
+    'try 1 by name failed, and it waits to try again',
+    'asked by name (try 2)',
+    'try 2 by name failed, and it waits to try again',
+    'asked by name (try 3)',
+    'try 3 by name failed, and it was the last',
+  ])
+})
+
+test('the reasons kept are the newest 30 of a session and those of the 100 sessions with the newest reasons, whatever order the store lists them in (#6025)', withKit, async ($, on) => {
+  const old = Array.from({ length: 30 }, (_, i) => ({ at: i, turn: null, why: `old ${i}` }))
+  const store: Record<string, unknown> = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`held:old-${i}`, [...old, { at: 1_000 - i, turn: null, why: 'last' }]]))
+  store['held:junk'] = 'not a list'
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], store })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await looks(w)
+  const kept = Object.keys(w.store).filter(k => k.startsWith('held:'))
+  expect(kept.length).toBe(100)
+  expect(kept.sort()).toEqual(['held:s1', ...Array.from({ length: 99 }, (_, i) => `held:old-${i}`)].sort())
+  w.store['held:s1'] = old
+  w.account = WORK
+  drops(w)
+  await looks(w)
+  expect(reasons(w).length).toBe(30)
+  expect(reasons(w)[0]?.why).not.toBe('old 0')
+})
+
+test('a session resumed after a connected one has its own connection recorded (#6025)', withKit, async ($, on) => {
+  const held = [{ at: 0, turn: null, why: 'a dialog is open' }]
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], store: { 'held:s1': held, 'held:s2': held } })
+  await named($, w)
+  await looks(w)
+  expect(reasons(w).map(r => r.why)).toEqual(['a dialog is open', 'connected'])
+  w.id = 's2'
+  opens(w, 'e1', { name: 'repo-7f', nameSource: 'derived' })
+  await send($, 'Something new to work on')
+  await looks(w)
+  expect(reasons(w, 's2').map(r => r.why)).toEqual(['a dialog is open', 'connected'])
+})
+
+test('a reason never holds the name of a home folder (#6025)', () => {
+  const home = `${'/Users'}/someone`
+  expect(plainWhy(`its record could not be read (${home}/.claude/sessions/1.json)`)).toBe('its record could not be read (~/.claude/sessions/1.json)')
+  expect(plainWhy('x'.repeat(500)).length).toBe(200)
+})
+
+test('a store that fails stops no reconnect and says nothing (#6025)', withKit, async ($, on) => {
+  const w = world(on, { live: { bridgeSessionId: 'e1' }, replies: ['First name'], storeFails: 'held:' })
+  await named($, w)
+  await looks(w)
+  switchesAway(w)
+  await looks(w)
+  expect(w.debug.join('\n')).toContain('could not record why this session is not connected again')
+  expect(w.connects).toEqual(['First name'])
   expect(w.logs).toEqual([])
 })

@@ -3,7 +3,7 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { KEPT_LOOK_MS, keptName, keptText, readKept, type GrowthReading } from '../hooks/kept.ts'
 import { DEADLINE_MS, GROWTH_READ_MS, RULE_VERSION, rankingKey } from '../hooks/rules.ts'
 import { weeklyLine } from '../hooks/weekly.ts'
-import { APP, DIR, ENGINE_KEEPS, ERRORS, KIT, SHA, SLACK, T0, TRACKED, editFor, growthReadLines, logsRun, refusal, world } from './world.ts'
+import { APP, DIR, ENGINE_KEEPS, ERRORS, ISSUES, KIT, SHA, SLACK, T0, TRACKED, editFor, growthReadLines, logsRun, refusal, world, type Issue, type R } from './world.ts'
 
 const FILE = `${DIR}/growth/dan%2Fapp.json`
 const NEXT = 'ffff00'
@@ -349,10 +349,220 @@ test('with the list of files itself cut, only the hold through a neighboring fil
   beside(w)
   const neighbor = await editFor($ as never, w, MAIL, 'c1', 100)
   expect(neighbor.result).toBe('done')
-  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint('ls-tree') } })
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
   const named = await editFor($ as never, w, SLACK, 'c2', 100)
   expect(refusal(named)).toContain('The area check held this Edit')
   expect(w.judged()[1]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'path' }] })
+  expect(listsRun(w)).toBe(1)
+})
+
+test('a list of files too slow for its own limit and then found cut by the longer read is remembered as cut, and not read again at that commit (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.tracked = padded(ENGINE_KEEPS)
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(w.judged()[0]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
+  expect(listsRun(w)).toBe(2)
+  await editFor($ as never, w, MAIL, 'c2', DEADLINE_MS + 100)
+  expect(w.judged()[1]).toMatchObject({ growth: { unread: cutPrint('ls-tree') }, files: { state: 'unlisted', why: cutPrint('ls-tree') } })
+  expect(listsRun(w)).toBe(2)
+})
+
+test('an edit beside a file an issue names is held while the print of history is cut and the list of files is slower than its own limit, since the longer read of the list is waited for (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.numstat = logOf(ENGINE_KEEPS + 1)
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(refusal(r)).toContain(`Its growth could not be read (${cutPrint('log')}).`)
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: cutPrint('log') } })
+  expect(listsRun(w)).toBe(2)
+})
+
+type W = ReturnType<typeof world>
+const SLOW_LIST_MS = 1_500
+const LIST_LIMIT_MS = 2_000
+const LISTS_HELD = 8
+const OTHER = `${APP}/src/svc/other.ts`
+const SVC: Issue = { number: 70, title: 'Split the client', body: 'src/svc/client.ts does three jobs', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
+const sedOf = (rel: string) => `sed -i '' 's/a/b/' ${rel}`
+const listsRun = (w: W) => w.ran.filter(l => l.includes(' ls-tree ')).length
+const bashFor = async ($: { tool: { call: (e: never) => Promise<unknown> } }, w: W, command: string, id: string, ms: number) => {
+  const p = $.tool.call({ tool: 'Bash', tool_use_id: id, command } as never)
+  await w.clock.advance(ms)
+  return (await p) as R
+}
+
+const HISTORY_UNREAD: [string, (w: W) => void, number, string][] = [
+  ['late', w => { w.ctl.logMs = SLOW_LOG_MS }, DEADLINE_MS + 100, 'not read within 7 seconds'],
+  ['late and the list of files slow, inside its own limit', w => { w.ctl.logMs = SLOW_LOG_MS; w.ctl.listMs = SLOW_LIST_MS }, DEADLINE_MS + 100, 'not read within 7 seconds'],
+  ['failing', w => { w.ctl.historyFails = 'fatal: bad object' }, 100, 'git log failed: fatal: bad object'],
+]
+for (const [state, set, wait, unread] of HISTORY_UNREAD) {
+  test(`an edit beside a file an issue names is held with the history ${state}, its growth still said to be unread (#6081)`, KIT, async ($, on) => {
+    const w = world($, on)
+    set(w)
+    beside(w)
+    const r = await editFor($ as never, w, MAIL, 'c1', wait)
+    expect(refusal(r)).toContain('The area check held this Edit')
+    expect(refusal(r)).toContain(`Its growth could not be read (${unread}).`)
+    expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread }, files: { state: 'listed', count: 5 } })
+    expect(w.limits.filter(([l]) => l.includes(' ls-tree ')).map(([, ms]) => ms)).toEqual([LIST_LIMIT_MS])
+  })
+
+  test(`an edit to the file an issue names is held as before with the history ${state} (#6081)`, KIT, async ($, on) => {
+    const w = world($, on)
+    set(w)
+    const r = await editFor($ as never, w, SLACK, 'c1', wait)
+    expect(refusal(r)).toContain(`Its growth could not be read (${unread}).`)
+    expect(w.judged()[0]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'path' }], growth: { unread }, files: { state: 'listed', count: 5 } })
+  })
+
+  test(`a command writing a file beside one an issue names is held with the history ${state}, as the edit is (#6081)`, KIT, async ($, on) => {
+    const w = world($, on)
+    set(w)
+    beside(w)
+    const r = await bashFor($ as never, w, sedOf('src/lib/mail.ts'), 'b1', wait)
+    expect(refusal(r)).toContain('The area check held this Bash command, which writes src/lib/mail.ts.')
+    expect(refusal(r)).toContain(`Its growth could not be read (${unread}).`)
+    expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread }, files: { state: 'listed', count: 5 } })
+  })
+}
+
+const standIn = async ($: unknown, w: W) => {
+  w.files[OTHER] = 'x'
+  await editFor($ as never, w, STRIPE, 'c1', 100)
+  w.ctl.sha = NEXT
+  w.ctl.tracked = [TRACKED, 'src/svc/client.ts'].join('\n')
+  w.ctl.logMs = SLOW_LOG_MS
+}
+const STOOD_IN: [string, string, string, { n: number; how: string }][] = [
+  ['an edit beside a file an issue names only at the new head is held', OTHER, 'src/svc/other.ts', { n: 70, how: 'folder' }],
+  ['an edit to the file an issue names is held as before', SLACK, 'src/lib/slack.ts', { n: 41, how: 'path' }],
+]
+for (const [what, file, rel, match] of STOOD_IN) {
+  test(`${what} while a reading of another commit stands in, matched by the list of files at the new head (#6081)`, KIT, async ($, on) => {
+    const w = world($, on, { issues: [...ISSUES, SVC] })
+    await standIn($, w)
+    const r = await editFor($ as never, w, file, 'c2', DEADLINE_MS + 100)
+    expect(refusal(r)).toContain('The area check held this Edit')
+    expect(refusal(r)).toContain(`read at commit ${SHA}, not the newest`)
+    expect(w.judged()[1]).toMatchObject({ path: rel, decision: 'held', why: ['issues'], matches: [match], head: NEXT, growthHead: SHA, files: { state: 'listed', count: 6 } })
+  })
+}
+
+test('a command writing a file beside one an issue names is held while a reading of another commit stands in, as the edit is (#6081)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [...ISSUES, SVC] })
+  await standIn($, w)
+  const r = await bashFor($ as never, w, sedOf('src/svc/other.ts'), 'b1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Bash command, which writes src/svc/other.ts.')
+  expect(w.judged()[1]).toMatchObject({ path: 'src/svc/other.ts', decision: 'held', why: ['issues'], matches: [{ n: 70, how: 'folder' }], head: NEXT, growthHead: SHA, files: { state: 'listed', count: 6 } })
+})
+
+const TWIN: Issue = { number: 60, title: 'Split the big module', body: 'big.ts does everything', labels: [{ name: 'tech-debt' }, { name: 'priority-p2' }] }
+const TWO_BIGS = [TRACKED, 'legacy/big.ts'].join('\n')
+
+test('an edit to a file an issue names by a name two files share is still held with the history late, as it was when no list told the two apart (#6081)', KIT, async ($, on) => {
+  const w = world($, on, { issues: [...ISSUES, TWIN] })
+  w.ctl.tracked = TWO_BIGS
+  w.ctl.logMs = SLOW_LOG_MS
+  const r = await editFor($ as never, w, BIG, 'c1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'held', why: ['issues'], matches: [{ n: 60, how: 'basename' }], growth: { unread: 'not read within 7 seconds' }, files: { state: 'listed', count: 6 } })
+})
+
+for (const [what, cut, git] of LIST_READ_WHOLE) {
+  test(`an edit to a file an issue names by a name two files share goes by the list alone while ${what} is cut, as it did before the list was read on its own (#6081)`, KIT, async ($, on) => {
+    const w = world($, on, { issues: [...ISSUES, TWIN] })
+    w.ctl.tracked = TWO_BIGS
+    cut(w)
+    const first = await editFor($ as never, w, BIG, 'c1', 100)
+    expect(first.result).toBe('done')
+    expect(w.judged()[0]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint(git) }, files: { state: 'listed', count: 6 } })
+    const later = await editFor($ as never, w, BIG, 'c2', 100)
+    expect(later.result).toBe('done')
+    expect(w.judged()[1]).toMatchObject({ path: 'src/big.ts', decision: 'quiet', matches: [], growth: { unread: cutPrint(git) } })
+  })
+}
+
+test('a list of files too slow for its own limit, then read whole by the longer read while the edit still waits on a late history, holds the edit beside a named file (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  w.ctl.listMs = LIST_LIMIT_MS + 500
+  beside(w)
+  const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(refusal(r)).toContain('The area check held this Edit')
+  expect(w.judged()[0]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], growth: { unread: 'not read within 7 seconds' }, files: { state: 'listed', count: 5 } })
+  expect(listsRun(w)).toBe(2)
+})
+
+test('with the list of files failing to be read, an edit beside a named file passes, every such pass is logged saying the folder match was not done, and the file is held once the list is read (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.listFails = 'fatal: not a tree object'
+  beside(w)
+  const unlisted = { state: 'unlisted', why: 'git ls-tree failed: fatal: not a tree object' }
+  for (const id of ['c1', 'c2']) {
+    const r = await editFor($ as never, w, MAIL, id, 100)
+    expect(r.result).toBe('done')
+  }
+  expect(w.judged().map(j => [j.path, j.decision, j.matches, j.files])).toEqual([
+    ['src/lib/mail.ts', 'quiet', [], unlisted],
+    ['src/lib/mail.ts', 'quiet', [], unlisted],
+  ])
+  const named = await editFor($ as never, w, SLACK, 'c3', 100)
+  expect(refusal(named)).toContain('The area check held this Edit')
+  expect(w.judged()[2]).toMatchObject({ path: 'src/lib/slack.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'path' }], files: unlisted })
+  w.ctl.listFails = undefined
+  const held = await editFor($ as never, w, MAIL, 'c4', 100)
+  expect(refusal(held)).toContain('The area check held this Edit')
+  expect(w.judged()[3]).toMatchObject({ path: 'src/lib/mail.ts', decision: 'held', why: ['issues'], matches: [{ n: 41, how: 'folder' }], files: { state: 'listed', count: 5 } })
+})
+
+test('a list of files that outlasts its own limit is stopped there: with the history late too, and the longer read of the list not done either, the edit beside a named file passes at the edit\'s deadline, its record saying why the folder match was not done (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.logMs = SLOW_LOG_MS
+  w.ctl.listMs = DEADLINE_MS + 1_000
+  beside(w)
+  const r = await editFor($ as never, w, MAIL, 'c1', DEADLINE_MS + 100)
+  expect(r.result).toBe('done')
+  expect(w.judged()[0]).toMatchObject({
+    path: 'src/lib/mail.ts',
+    decision: 'quiet',
+    matches: [],
+    growth: { unread: 'not read within 7 seconds' },
+    files: { state: 'unlisted', why: `git ls-tree was still running after ${LIST_LIMIT_MS} ms` },
+  })
+  expect(w.limits.find(([l]) => l.includes(' ls-tree '))?.[1]).toBe(LIST_LIMIT_MS)
+  expect(w.judged()[0]?.ms as number).toBeLessThanOrEqual(DEADLINE_MS + 100)
+})
+
+test('the list of files is kept by commit: one read at a head serves later edits there, is never matched at another head, and only the newest few heads are kept (#6081)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.historyFails = 'fatal: bad object'
+  beside(w)
+  const at = async (sha: string, tracked: string, id: string) => {
+    w.ctl.sha = sha
+    w.ctl.tracked = tracked
+    await editFor($ as never, w, MAIL, id, 100)
+    return w.judged().at(-1)
+  }
+  const without = TRACKED.split('\n').filter(p => p !== 'src/lib/slack.ts').join('\n')
+  expect(await at(SHA, TRACKED, 'c1')).toMatchObject({ decision: 'held', head: SHA, matches: [{ n: 41, how: 'folder' }] })
+  expect(await at(SHA, TRACKED, 'c2')).toMatchObject({ decision: 'held', head: SHA })
+  expect(listsRun(w)).toBe(1)
+  expect(await at(NEXT, without, 'c3')).toMatchObject({ decision: 'quiet', head: NEXT, matches: [], files: { state: 'listed', count: 4 } })
+  expect(listsRun(w)).toBe(2)
+  expect(await at(SHA, TRACKED, 'c4')).toMatchObject({ decision: 'held', head: SHA, files: { state: 'listed', count: 5 } })
+  expect(listsRun(w)).toBe(2)
+  for (let n = 1; n < LISTS_HELD; n += 1) await at(`dddd0${n}`, TRACKED, `d${n}`)
+  expect(listsRun(w)).toBe(2 + LISTS_HELD - 1)
+  await at(SHA, TRACKED, 'c5')
+  expect(listsRun(w)).toBe(2 + LISTS_HELD - 1)
+  for (let n = 1; n <= LISTS_HELD; n += 1) await at(`eeee0${n}`, TRACKED, `e${n}`)
+  await at(SHA, TRACKED, 'c6')
+  expect(listsRun(w)).toBe(2 + LISTS_HELD - 1 + LISTS_HELD + 1)
 })
 
 test('an edit that joins the read a session start began, which then ends cut, is unread from that read and starts no second one', KIT, async ($, on) => {

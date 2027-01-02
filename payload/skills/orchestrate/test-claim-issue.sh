@@ -1618,6 +1618,15 @@ reg() {
 }
 new_case
 reg "$SESSION" 10000
+reg "$OTHER_SESSION" 600000
+theirs 600 claim fix/3317-their-try >"$FAKE/markers"
+run check "$REPO" 3317 "$MINE"
+is "#6115 no process record of the session asking: a claim whose session has gone quiet holds, exit 1" 1 "$code"
+has "#6115 no process record of the session asking: says what the records lack" "name no running process for session" "$out"
+lacks "#6115 no process record of the session asking: never stale" "stale claim" "$out"
+printf '{"pid":%s,"sessionId":"%s"}\n' "$$" "$SESSION" >"$CLAUDE_PROCESS_SESSIONS_DIR/$$.json"
+new_case
+reg "$SESSION" 10000
 reg "$OTHER_SESSION" 60000 closed
 theirs 600 claim fix/3317-their-try >"$FAKE/markers"
 run check "$REPO" 3317 "$MINE"

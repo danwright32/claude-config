@@ -3,9 +3,11 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { MORNING_CHANGED } from '../hooks/pickers.ts'
 import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
+import { AS_IT_REALLY_WAS, REFUSED, type Before, type Picker } from './refused-questions.ts'
 import { isDans } from './mod-kit/hooks/origin.ts'
 import { checkOffAnswered, offTheDialog } from '../hooks/register.ts'
 import { GO_TO_SLEEP, itemChoices, openQuestionsIn, SKIP_QUESTION } from '../hooks/mod-kit/openquestions.ts'
+import { NEEDS_LISTED } from '../hooks/mod-kit/needsdan.ts'
 import { dialogOf } from '../hooks/mod-kit/asked.ts'
 import { rowsAt } from '../hooks/mod-kit/shown.ts'
 import { allowanceCall } from '../hooks/mod-kit/ghallowance.ts'
@@ -72,7 +74,11 @@ const world = (on: On, his: { answer?: string; response?: string; away?: true } 
     if (his.away) return { result: { questions: [], answers: {}, afkTimeoutMs: 60_000 } } as never
     return { result: { questions: [], answers: his.answer === undefined ? { engine: 'picker' } : { [asked]: his.answer }, ...(his.response === undefined ? {} : { response: his.response }) } } as never
   })
-  on('prompt.submit', ($, e) => ({ text: e.text }))
+  const beneath: { drops?: string } = {}
+  on('prompt.submit', ($, e) => {
+    delivered = e.context ?? []
+    return beneath.drops === undefined ? { text: e.text } : { drop: beneath.drops }
+  })
   on('prompt.section', ($, e) => ({ text: e.text }))
   on('ui.invalidate', () => ({ value: undefined }) as never)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -87,7 +93,7 @@ const world = (on: On, his: { answer?: string; response?: string; away?: true } 
     const { origin } = JSON.parse(e.argv[2] as string)
     return { value: { exitCode: 0, stdout: JSON.stringify(isDans(origin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
-  return { logs, reachedEngine }
+  return Object.assign(beneath, { logs, reachedEngine })
 }
 
 type T$ = {
@@ -212,7 +218,7 @@ test('a call of two questions says which one is not his, and never names the one
   expect(w.reachedEngine).toEqual([])
 })
 
-test('a question he said he would settle is asked only on words he typed in this session (#5715)', KIT, async ($, on) => {
+test('a question he said he would settle is asked on words he typed in this session, and never on words he did not type (#5715)', KIT, async ($, on) => {
   const w = world(on)
   expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('"quote"')
   await type($ as never, 'Go ahead, but let me pick the retention.')
@@ -272,6 +278,236 @@ const toolSays = async ($: T$, tool: string, input: object, result: unknown, { a
   await session.append({ ...row, door: 'tool-result', uuid: `${id}-result`, message: { type: 'user', role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...(isRefused ? { is_error: true } : {}), content: result }] } } as never)
 }
 const SAVE = { command: 'shipit save harbor-intake', description: 'Save the new version of the workflow' }
+
+const says = async ($: T$, text: string, agentId?: string) => {
+  const { session } = $ as unknown as { session: { append: (e: never) => Promise<unknown> } }
+  await session.append({ origin: { kind: 'engine' }, ...(agentId ? { agentId } : {}), door: 'response', uuid: `reply-${++said}`, message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text }] } } as never)
+}
+const handsOver = (on: On, carried: unknown) =>
+  on('state.get', ($, e, next) => ((e as { plugin?: string; key?: string }).plugin === 'handoff' && (e as { key?: string }).key === 'carried' ? ({ value: { value: carried, version: 1 } } as never) : next(e)))
+const pickerOf = (p: Picker) => ({ question: p.question, header: 'Pick', multiSelect: false, options: [...p.options] })
+const goesThrough = async ($: T$, before: readonly Before[]) => {
+  for (const b of before) {
+    if ('he' in b) await type($, b.he)
+    if ('pasted' in b) await type($, `${b.around ?? ''}\n\n<pasted_content id="p1">\n${b.pasted}\n</pasted_content id="p1">`)
+    if ('session' in b) await says($, b.session)
+    if ('tool' in b) await toolSays($, b.tool, b.input, b.result)
+    if ('refused' in b) expect(refused(await ask($, pickerOf(b.refused), { metadata: b.refused.metadata ?? {} }))).toMatch(/^Nothing was asked/)
+  }
+}
+
+for (const one of [...REFUSED, ...AS_IT_REALLY_WAS])
+  test(`a real refusal, in invented words: ${one.name} ${one.reaches ? 'reaches him' : 'is still refused'} (#6126, #5797)`, KIT, async ($, on) => {
+    const w = world(on, { answer: one.asks.options[0]?.label ?? '' })
+    handsOver(on, one.before.flatMap(b => ('handedOver' in b ? [b.handedOver] : [])))
+    await goesThrough($ as never, one.before)
+    const answer = refused(await ask($ as never, pickerOf(one.asks), { metadata: one.asks.metadata ?? {} }))
+    expect(answer === undefined).toBe(one.reaches)
+    if (one.says !== undefined) expect(answer).toContain(one.says)
+    expect(w.reachedEngine).toEqual(one.reaches ? ['AskUserQuestion'] : [])
+  })
+
+test('after he asks where the picker is, the refused question goes through once, and a different one never does (#6126)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  const UNSTATED = { ...QUESTION }
+  const OTHER = { ...QUESTION, question: 'Should the Harbor header be blue or green on the new page?' }
+  expect(refused(await ask($ as never, UNSTATED, {}))).toMatch(/^Nothing was asked/)
+  await type($ as never, 'why no picker?')
+  expect(refused(await ask($ as never, OTHER, {}))).toMatch(/^Nothing was asked/)
+  expect((await ask($ as never, UNSTATED, {})).result?.answers).toEqual({ [UNSTATED.question]: '7 days' })
+  expect(refused(await ask($ as never, UNSTATED, {}))).toMatch(/^Nothing was asked/)
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('a question he was away for or typed at stays let through until he answers it (#6126)', KIT, async ($, on) => {
+  const his: { answer?: string; away?: true } = { away: true }
+  const w = world(on, his)
+  await ask($ as never, QUESTION, {})
+  await type($ as never, 'no picker?')
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  delete his.away
+  his.answer = 'what does 7 days cost?'
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  his.answer = '7 days'
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
+  expect(w.reachedEngine.length).toBe(3)
+})
+
+test('a message not typed by him, and one about something else, let nothing through (#6126)', KIT, async ($, on) => {
+  const w = world(on)
+  await ask($ as never, QUESTION, {})
+  await type($ as never, 'no picker?', 'plugin')
+  await type($ as never, '<pasted_content id="a">no picker?</pasted_content id="a">')
+  await type($ as never, 'the picker manners mod is missing a test')
+  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
+  expect(w.reachedEngine).toEqual([])
+})
+
+test('the checks on how a picker is laid out and read still hold a question he asked to see (#6126)', KIT, async ($, on) => {
+  const w = world(on)
+  await ask($ as never, QUESTION, {})
+  await type($ as never, 'no picker?')
+  expect(refused(await ask($ as never, QUESTION, { questions: [QUESTION, QUESTION] }))).toMatch(/^Ask one question per call/)
+  expect(refused(await ask($ as never, QUESTION, { answers: { [QUESTION.question]: '7 days' } }))).toContain('without answers already filled in')
+  const UNREAD = { ...QUESTION, question: `${QUESTION.question} It is for o/r#12. ${'The registry keeps every record it is given. '.repeat(60)}` }
+  await ask($ as never, UNREAD, {})
+  await type($ as never, 'no picker?')
+  expect(refused(await ask($ as never, UNREAD, {}))).toContain('would not reach Dan as written')
+  expect(w.reachedEngine).toEqual([])
+})
+
+let delivered: readonly string[] = []
+const beside = async ($: T$, text: string, kind: string | object = 'composer') => {
+  delivered = []
+  await type($, text, kind)
+  return delivered.join('\n')
+}
+
+test('a message that brings a refused question back tells the session, beside it, which question to ask again now, and that it may be wanting none (#6182)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await ask($ as never, QUESTION, {})
+  const line = await beside($ as never, 'no picker?')
+  expect(line).toContain(`"${QUESTION.question}"`)
+  for (const part of ['is not checked this once', 'AskUserQuestion', 'in the same words', 'wants no question']) expect(line).toContain(part)
+  expect(await beside($ as never, 'still no picker?')).toContain(`"${QUESTION.question}"`)
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+  expect(await beside($ as never, 'no picker?')).toBe('')
+})
+
+const OTHER = { ...QUESTION, question: 'Which folder should the harbor copy go to first?' }
+const THIRD = { ...QUESTION, question: 'Should the quarry backup be switched off on weekends?' }
+const ON_ISSUE = 'It is for o/r#12.'
+const BACKGROUND = Array.from({ length: 100 }, (_, i) => `The registry tells keeper${'abcdefghij'[i % 10]}${'klmnopqrst'[Math.floor(i / 10)]} of it.`).join(' ')
+const TOO_LONG = { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE} ${BACKGROUND}` }
+const HIDDEN = { ...QUESTION, question: `${QUESTION.question} It is for\u200b o/r#12.` }
+const HIDDEN_IN_A_WORD = { ...QUESTION, question: `${QUESTION.question.replace('record', 'rec\u200bord')} ${ON_ISSUE}` }
+const KINDS_REFUSED: readonly { kind: string; first: object; words: RegExp; says: readonly string[]; fixed: object }[] = [
+  { kind: 'for its reason', first: { questions: [QUESTION] }, words: /^Nothing was asked/, says: ['for its reason', 'in the same words'], fixed: QUESTION },
+  { kind: 'for several questions in one call', first: { questions: [QUESTION, OTHER] }, words: /^Ask one question per call/, says: ['more than one question', 'by itself in the call'], fixed: QUESTION },
+  { kind: 'for answers filled in', first: { questions: [QUESTION], answers: { [QUESTION.question]: '7 days' } }, words: /answers already filled in/, says: ['answers already filled in', 'with no answers filled in'], fixed: QUESTION },
+  { kind: 'as too long to read', first: { questions: [TOO_LONG] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+  { kind: 'as holding a hidden character', first: { questions: [HIDDEN] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+  { kind: 'as holding a hidden character inside a word', first: { questions: [HIDDEN_IN_A_WORD] }, words: /would not reach Dan as written/, says: ['would not reach him as written', `word for word: "${QUESTION.question}"`], fixed: { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` } },
+]
+for (const one of KINDS_REFUSED)
+  test(`a question refused ${one.kind}: the line says what to put right, the same call is still refused, and following the line gets it asked (#6182)`, KIT, async ($, on) => {
+    const w = world(on, { answer: '7 days' })
+    expect(refused(await ask($ as never, {}, one.first))).toMatch(one.words)
+    const line = await beside($ as never, 'no picker?')
+    for (const part of [...one.says, 'every other check still holds']) expect(line).toContain(part)
+    expect(line).not.toMatch(/whatever it was refused for|\u200b/)
+    if (one.kind !== 'for its reason') {
+      expect(refused(await ask($ as never, {}, one.first))).toMatch(one.words)
+      expect(w.reachedEngine).toEqual([])
+    }
+    expect(refused(await ask($ as never, THIRD, {}))).toMatch(/^Nothing was asked/)
+    expect((await ask($ as never, one.fixed, {})).deny).toBeUndefined()
+    expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+    expect(refused(await ask($ as never, one.fixed, {}))).toMatch(/^Nothing was asked/)
+  })
+
+test('one of several questions that is also too long is asked once both are put right, and a different question on the same subject is not (#6182)', KIT, async ($, on) => {
+  const w = world(on, { answer: '7 days' })
+  await ask($ as never, {}, { questions: [TOO_LONG, OTHER] })
+  await beside($ as never, 'no picker?')
+  expect(refused(await ask($ as never, TOO_LONG, {}))).toContain('would not reach Dan as written')
+  expect(refused(await ask($ as never, { ...QUESTION, question: `Should the registry keep every record it is given? ${ON_ISSUE}` }, {}))).toMatch(/^Nothing was asked/)
+  expect(refused(await ask($ as never, { ...QUESTION, question: `${QUESTION.question} It is for o/r#13.` }, {}))).toMatch(/^Nothing was asked/)
+  expect((await ask($ as never, { ...QUESTION, question: `${QUESTION.question} ${ON_ISSUE}` }, {})).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('a question too long to read with no sentence that ends in a question mark is promised nothing about its reason (#6182)', KIT, async ($, on) => {
+  world(on)
+  await ask($ as never, { ...QUESTION, question: `Pick how long o/r#12 keeps a record. ${BACKGROUND}` }, {})
+  const line = await beside($ as never, 'no picker?')
+  expect(line).toContain('give it a true reason')
+  expect(line).not.toContain('is not checked')
+})
+
+test('a question written in plain words is named the same way, one refused before it is named too, and a long one is cut short (#6182)', KIT, async ($, on) => {
+  world(on)
+  const PLAIN = 'Want me to list the files in the Harbor reports folder once, using the uploads connection?'
+  await says($ as never, `It works.\n\n${PLAIN}`)
+  const one = await beside($ as never, 'where is the picker?')
+  expect(one).toContain(`"${PLAIN}"`)
+  expect(one).not.toContain('" or "')
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'where is the picker?')).toContain(`"${QUESTION.question}" or "${PLAIN}"`)
+  const LONG = `Should the Harbor registry keep ${'every one of the old records '.repeat(20)}for 7 days?`
+  await ask($ as never, { ...QUESTION, question: LONG }, {})
+  const long = await beside($ as never, 'where is the picker?')
+  expect(long).toContain(LONG.slice(0, 150))
+  expect(long).not.toContain(LONG.slice(0, 250))
+})
+
+test('no line goes beside a message with nothing refused, one about something else, one that is not his typing, or one that was dropped (#6182)', KIT, async ($, on) => {
+  const w = world(on)
+  expect(await beside($ as never, 'no picker?')).toBe('')
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'the picker manners mod is missing a test')).toBe('')
+  for (const kind of ['plugin', 'peer', 'task-notification', { kind: 'peer', from: 'agent-1' }]) expect(await beside($ as never, 'no picker?', kind)).toBe('')
+  expect(await beside($ as never, '<pasted_content id="a">no picker?</pasted_content id="a">')).toBe('')
+  expect(w.reachedEngine).toEqual([])
+  w.drops = 'a hook beneath dropped it'
+  expect(await type($ as never, 'no picker?')).toEqual({ drop: 'a hook beneath dropped it' } as never)
+})
+
+test('no line goes beside a message whose mark could not be kept, since the question would be refused again (#6182)', KIT, async ($, on) => {
+  world(on)
+  on('state.set', async ($, e, next) => {
+    const kept = e as unknown as { key?: string; value?: { wanted?: unknown } }
+    return kept.key === 'missed' && kept.value?.wanted !== undefined ? ({ deny: 'state store unavailable' } as never) : next(e)
+  })
+  await ask($ as never, QUESTION, {})
+  expect(await beside($ as never, 'no picker?')).toBe('')
+  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
+})
+
+test("a question an agent of the session wrote in its own reply is not one put to him (#6126)", KIT, async ($, on) => {
+  const w = world(on)
+  await says($ as never, QUESTION.question, 'agent-1')
+  await type($ as never, 'no picker?')
+  expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
+  await says($ as never, QUESTION.question)
+  await type($ as never, 'no picker?')
+  expect((await ask($ as never, QUESTION, {})).deny).toBeUndefined()
+  expect(w.reachedEngine).toEqual(['AskUserQuestion'])
+})
+
+test('what was refused could not be kept: he is told once, and the refusal stands as before (#6126)', KIT, async ($, on) => {
+  const w = world(on)
+  on('state.set', async ($, e, next) => ((e as { key?: string }).key === 'missed' ? ({ deny: 'state store unavailable' } as never) : next(e)))
+  for (let i = 0; i < 2; i++) expect(refused(await ask($ as never, QUESTION, {}))).toMatch(/^Nothing was asked/)
+  await type($ as never, 'no picker?')
+  expect(w.logs.filter(l => l.includes('could not keep which question was refused')).length).toBe(1)
+})
+
+test('words carried over that he pasted there count only where they tell the session to ask him, and what the handoff could not carry is said (#5797)', KIT, async ($, on) => {
+  const w = world(on)
+  const carried: unknown[] = [{ said: ['Go ahead, but let me pick the retention.'], pasted: ['Ask me before the retention of a closed session is set.'] }]
+  handsOver(on, carried)
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect((await ask($ as never, HE_ASKED, quoting('Ask me before the retention of a closed session is set'))).deny).toBeUndefined()
+  carried.splice(0, 1, { missing: 'that handoff was saved without them' })
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('could not be read (that handoff was saved without them)')
+  await type($ as never, 'let me pick the retention')
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+  expect(w.reachedEngine.length).toBe(3)
+})
+
+test('a handoff record that cannot be read is said in the refusal, and the words of this session still count (#5797)', KIT, async ($, on) => {
+  world(on)
+  on('state.get', ($, e, next) => {
+    if ((e as { plugin?: string }).plugin === 'handoff') return { deny: 'state store unavailable' } as never
+    return next(e)
+  })
+  expect(refused(await ask($ as never, HE_ASKED, quoting('let me pick the retention')))).toContain('What he typed in the session that handed over to this one could not be read (')
+  await type($ as never, 'let me pick the retention')
+  expect((await ask($ as never, HE_ASKED, quoting('let me pick the retention'))).deny).toBeUndefined()
+})
 
 test("a step a tool will not take without a person's yes is asked on the tool's own words, and refused without them (#6058)", KIT, async ($, on) => {
   const w = world(on, { answer: 'Run the test' })
@@ -1584,4 +1820,22 @@ test('nothing of the morning picker is written onto an issue it names: scope mod
   await askAbout($ as never, MORNING_MERGE.question)
   await w.settle()
   expect(w.edits.length).toBe(1)
+})
+
+test('the steps card refusal leaves nothing behind that a picker can quote as a tool asking for a yes (#6161)', KIT, async ($, on) => {
+  const w = world(on, { answer: 'Merge it' })
+  const kept: unknown[] = []
+  on('state.set', async (_$, e, next) => {
+    if ((e as { key?: string }).key === 'toolSaid') kept.push(e)
+    return next(e)
+  })
+  const refusal = `Nothing was pinned: step 1 ("May I merge the held harbor import?") only asks Dan for a yes or a decision. Where it needs him, ask with AskUserQuestion, or pin it again with "needs" set to one of ${NEEDS_LISTED}.`
+  const quote = "it will not go on without a person's own yes"
+  const merge = { ...QUESTION, question: 'May I merge the held harbor import, which deletes the record of a real customer?\n\nNeeds you: a tool asks for a yes.' }
+  for (const tool of ['mcp__manual-steps__steps', 'mcp__harbor__save']) {
+    await toolSays($ as never, tool, { heading: 'Harbor' }, refusal, { refused: true })
+    expect(kept).toEqual([])
+    expect(refused(await ask($ as never, merge, { metadata: { needs: 'tool-asked', quote } }))).toContain('"tool-asked" is not true of this question')
+  }
+  expect(w.reachedEngine).toEqual([])
 })

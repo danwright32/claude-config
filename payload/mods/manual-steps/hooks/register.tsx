@@ -3,7 +3,7 @@ import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
 import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, isAskedByStep, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -15,6 +15,8 @@ import { errorText, missingOf, skewNews } from './mod-kit/skew.ts'
 import { HOLD_MAX_MS, whileHeld } from './mod-kit/held.ts'
 import { turnNow } from './mod-kit/turnnow.ts'
 import { askFault } from './mod-kit/shown.ts'
+import { NEEDS, heardOf, interviewRunning, servedFrom, textsFrom } from './mod-kit/needsdan.ts'
+import { askingFault, onlyAsks, passedAs, passedOn, withoutKind, type Given } from './asking.ts'
 
 // The manual steps card (#614), settled with Dan on 2026-10-03 (spec) and 2026-10-04 (design
 // rounds, docs/mods-design.md "Manual steps"). Claude hands steps over through the `steps` tool,
@@ -771,7 +773,12 @@ const STEP_SCHEMA = {
     needs: {
       type: 'string',
       description:
-        'Only when this step uses something an earlier step makes: what, in a few words, naming that step (for example "the password made in step 1"). The card draws the "Needs:" label itself, so do not write it.',
+        'Only when this step uses something an earlier step makes: what, in a few words, naming that step (for example "the password made in step 1"). The card draws the "Needs:" label itself, so do not write it. On a step that only asks Dan for a yes or a decision, give here instead the kind of reason it needs him, as a picker\'s metadata "needs" does, which is judged and never drawn: one of '
+        + `${Object.keys(NEEDS).join(', ')}.`,
+    },
+    quote: {
+      type: 'string',
+      description: 'Only on a step that asks, where its needs is he-asked or tool-asked: the words that prove it, as a picker takes them, copied from what Dan typed or from what the tool returned.',
     },
     checked: {
       type: 'string',
@@ -784,7 +791,7 @@ const STEP_SCHEMA = {
 
 // The two tools' words, exported so a test can hold them to what Dan asked of them (#872).
 export const STEPS_DESCRIPTION =
-  'Pin manual steps for Dan as a card he works through, instead of listing them in your reply. Put on the card only a step Dan can do now; a step waiting on something else (a merge, a deploy, a later session) stays in the issue, not on the card. Check every step against the current state first (the hand-off rule). Each step needs its direct link, or where there is no page a location Dan can find (the app and the window), plus its actions as a list, one action per item, and any value to paste. Every step is shown open at once, each with its own Done, so Dan can work ahead: where a step uses something an earlier step makes, say so in its needs. The card labels them "Where:", "What to do:" and "Needs:" and numbers the actions, so write no labels or numbers. Pinning replaces the card. When Dan presses Done you receive "step N done": check it took where you can and call steps_done.'
+  'Pin manual steps for Dan as a card he works through, instead of listing them in your reply. The card is for what he does himself, never for asking his permission: where you would ask whether you may do something, or which way to go, do what you recommend and list it under "Decided for you". A step that only asks him for a yes or a decision is refused, with nothing pinned, unless its needs is a kind of reason that is true of it, by the same check a picker gets, with the words as its quote for he-asked and tool-asked. Put on the card only a step Dan can do now; a step waiting on something else (a merge, a deploy, a later session) stays in the issue, not on the card. Check every step against the current state first (the hand-off rule). Each step needs its direct link, or where there is no page a location Dan can find (the app and the window), plus its actions as a list, one action per item, and any value to paste. Every step is shown open at once, each with its own Done, so Dan can work ahead: where a step uses something an earlier step makes, say so in its needs. The card labels them "Where:", "What to do:" and "Needs:" and numbers the actions, so write no labels or numbers. Pinning replaces the card. When Dan presses Done you receive "step N done": check it took where you can and call steps_done.'
 export const VERDICT_DESCRIPTION =
   'Record whether the open manual step took, after Dan pressed Done ("step N done") or said he did it: checked when you verified it, per-you when it cannot be checked, not-done when you checked and it did not take (the step opens again). Only the open step (the first one not finished) takes checked, per-you or not-done. When Dan says a step other than the open one is done, do not guess which he means and do not record the steps before it to reach it: a call naming any other step is refused, so ask Dan which step he means, then record only the open one. Steps are recorded in order. When Dan pressed Done on a later step while an earlier one is unfinished, that call is refused too: ask Dan whether every earlier step is done; on a yes record each in order, the open step first, and on a no record nothing. The card shows when each step finished, and tells a step Dan pressed Done on from one you recorded per you. withdrawn takes any unfinished step off the card undone, at any time, when it cannot be done now; the card shows it as taken off, not done.'
 export const VERDICT_INPUT = {
@@ -833,6 +840,36 @@ const heldElsewhere = async ($: EngineInterface, card: StepsCard, pinnedAt?: num
   if (!taken.length) return undefined
   const one = taken.length === 1
   return `${one ? 'This step is' : 'These steps are'} already on the steps card of another session open on this Mac, which shows ${one ? 'it' : 'them'} to Dan and checks ${one ? 'it' : 'them'}: ${taken.join(', ')}. A step belongs to the one session whose card holds it, so nothing was pinned. Pin any other steps without ${one ? 'it' : 'them'}, and say in one line which session's card holds ${one ? 'it' : 'them'}.`
+}
+
+const judgeAsking = async ($: EngineInterface, steps: readonly StepsStep[], given: unknown): Promise<{ refusal: string } | { steps: StepsStep[] }> => {
+  const prior = (await $.state.get(cardRef)).value?.steps ?? []
+  const asks = (s: StepsStep): boolean => s.finished === undefined && onlyAsks(s)
+  const reasons: readonly Given[] = Array.isArray(given) ? given : []
+  const marked = (isJudged: boolean): { steps: StepsStep[] } => ({
+    steps: steps.map((s, i) => {
+      const was = asks(s) ? passedAs(s, prior) : undefined
+      if (was === undefined && !(isJudged && asks(s))) return withoutKind(s)
+      const on = was === undefined ? passedOn(reasons[i] ?? {}) : was.passedOn
+      return withoutKind({ ...s, isAskPassed: true, ...(on === undefined ? {} : { passedOn: on }) })
+    }),
+  })
+  if (!steps.some(s => asks(s) && passedAs(s, prior) === undefined)) return marked(false)
+  try {
+    const interview = (await $.state.get({ plugin: 'picker-manners', key: 'interview' } as never)).value as unknown
+    const lastAnswerAt = (await $.state.get({ plugin: 'picker-manners', key: 'interviewAt' } as never)).value as unknown
+    if (interviewRunning(interview, lastAnswerAt, await now($))) return marked(false)
+    const said = (await $.state.get({ plugin: 'picker-manners', key: 'said' } as never)).value as unknown
+    const pasted = (await $.state.get({ plugin: 'picker-manners', key: 'pasted' } as never)).value as unknown
+    const quoted = (await $.state.get({ plugin: 'picker-manners', key: 'quoted' } as never)).value as unknown
+    const toolSaid = (await $.state.get({ plugin: 'picker-manners', key: 'toolSaid' } as never)).value as unknown
+    const carried = await $.state.get({ plugin: 'handoff', key: 'carried' } as never).then(({ value }) => value as unknown, (err: unknown) => ({ missing: message(err) }))
+    const refusal = askingFault(steps, reasons, { heard: heardOf(said, pasted, carried), served: servedFrom(quoted), toolSaid: textsFrom(toolSaid) }, prior)
+    return refusal === undefined ? marked(true) : { refusal }
+  } catch (err) {
+    $.ui.log(`Manual steps pinned a step that only asks Dan without judging its reason, because what he said could not be read: ${message(err)}`)
+    return marked(false)
+  }
 }
 
 const lostRace = async ($: EngineInterface, card: StepsCard, prior: StepsCard | null, pinnedAt: number, before: number | null): Promise<string | undefined> => {
@@ -943,6 +980,11 @@ const QUESTION_PLACE = 'This session, at the prompt: type your answer'
 const QUESTION_TITLE_MAX = 300
 
 const pinQuestion = async ($: EngineInterface, question: string): Promise<void> => {
+  const shown = (await $.state.get(cardRef)).value ?? null
+  if (shown !== null && holdOf(shown) === 'shown' && isAskedByStep(shown, question)) {
+    $.ui.log(`Manual steps left a question to Dan off the card because a step on the card already asks it: "${clipped(question, QUESTION_TITLE_MAX)}"`)
+    return
+  }
   const step = { title: clipped(question, QUESTION_TITLE_MAX), location: QUESTION_PLACE, sessionOnly: true, noDone: true }
   const pinned = await pinStep($, { heading: QUESTION_HEADING, step }, { isQuestion: true })
   if (pinned.deny === undefined && pinned.value.isShown) return
@@ -1327,8 +1369,11 @@ export const register: Register = on => {
   on('tool.call', { tool: TOOL }, async ($, e) => {
     const refused = await $.modkit.screen(e)
     if (refused) return refused
-    const made = cardFrom(e)
-    if ('refusal' in made) return { deny: made.refusal }
+    const read = cardFrom(e)
+    if ('refusal' in read) return { deny: read.refusal }
+    const judged = await judgeAsking($, read.card.steps, (e as { steps?: unknown }).steps)
+    if ('refusal' in judged) return { deny: judged.refusal }
+    const made = { card: { ...read.card, steps: judged.steps } }
     // #4593: a step belongs to the one session whose card holds it, which checks it and shows it.
     const taken = await heldElsewhere($, made.card)
     if (taken) return { deny: taken }

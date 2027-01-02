@@ -138,6 +138,9 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     refuse?: boolean
     slowLogOnce?: boolean
     logMs?: number
+    historyFails?: string
+    listMs?: number
+    listFails?: string
     logsRunning: number
     logsPeak: number
     kept: Record<string, string>
@@ -289,7 +292,10 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
     return { value: { tool: `mcp__area-check__${e.name}` } } as never
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('prompt.submit', ($, e) => ({ text: e.text, context: e.context ?? [] }) as never)
+  on('prompt.submit', ($, e) => {
+    delivered = e.context ?? []
+    return { text: e.text } as never
+  })
   // Core, standing in (mod-kit's tests/core.ts): the tool.check chain over every plugin decides
   // whether the call may run; beneath every plugin's hook a settings hook may refuse it.
   const core = standInCore($ as Engine, on, () => (ctl.refuse ? { decision: 'deny', reason: 'refused beneath' } : { decision: 'allow' }))
@@ -454,6 +460,7 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
       if (argv[3] === 'merge-base' && argv[4] === '--is-ancestor') return answer({ exitCode: ctl.unrelated.includes(argv[5] as string) ? 1 : 0, stdout: '', stderr: '' })
       if (sub === 'rev-parse --is-shallow-repository') return answer(ok(`${ctl.isShallow ?? false}\n`))
       const isGrowthLog = GROWTH_LOG.test(sub)
+      if (isGrowthLog && ctl.historyFails) return answer({ exitCode: 128, stdout: '', stderr: ctl.historyFails })
       if (isGrowthLog && ctl.logMs !== undefined) {
         const answered = ctl.numstat ?? NUMSTAT
         ctl.logLimits.push(timeoutMs)
@@ -477,7 +484,15 @@ export const world = ($: unknown, on: On, init: Init = {}) => {
         }
         return answer(ok(ctl.numstat ?? NUMSTAT))
       }
-      if (argv[3] === 'ls-tree') return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
+      if (argv[3] === 'ls-tree') {
+        if (ctl.listMs !== undefined) {
+          const ms = Math.min(ctl.listMs, timeoutMs ?? Infinity)
+          await clock.sleep(ms)
+          if (ms < ctl.listMs) return { deny: `git ls-tree was still running after ${ms} ms` } as never
+        }
+        if (ctl.listFails) return answer({ exitCode: 128, stdout: '', stderr: ctl.listFails })
+        return answer(ok((ctl.tracked ?? TRACKED) + '\n'))
+      }
       if (argv[3] === 'grep') return answer(ok((ctl.lines ?? 'origin/main:src/big.ts:2400\n').replace(/^origin\/main:/gm, `${argv[6]}:`)))
     }
     if (argv[0] === 'gh' && argv[1] === 'issue' && argv[2] === 'list') {
@@ -534,6 +549,12 @@ export const askDan = async ($: T$, call: string, extra: object = {}) =>
     metadata: { source: `area-check:${call}` },
     ...extra,
   } as never)) as R
+let delivered: readonly string[] = []
+export const besideTyped = async ($: T$, text: string): Promise<string> => {
+  delivered = []
+  await $.prompt.submit({ text, origin: { kind: 'composer' }, wait: false } as never)
+  return delivered.join(' ')
+}
 export const said = (r: R) => [...(r.context ?? []), typeof r.result === 'string' ? r.result : '', r.text ?? ''].join(' ')
 export const REASON = 'This only renames a local variable inside one function.'
 export const SLACK = `${APP}/src/lib/slack.ts`

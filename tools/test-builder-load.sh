@@ -12,6 +12,7 @@ set -uo pipefail
 suite_deadline_arm || exit $?
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/../payload/hooks/lib/test_locks_out.sh" || { echo "FAIL: lib/test_locks_out.sh is missing"; printf 'SUITE-RESULT passed=0 failed=1\n'; exit 1; }
 TOOL="$DIR/builder-load.py"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -32,7 +33,7 @@ P="$WORK/projects"
 CC="$P/-Users-someone-Apps-claude-config"
 WT="$P/-Users-someone-Apps-claude-config--claude-worktrees-fix-1"
 PRIV="$P/-Users-someone-Apps-zanzibar-secret-plans"
-mkdir -p "$CC/sessaaaa1111/subagents" "$WT/sessbbbb2222/subagents" "$PRIV/sesscccc3333/subagents"
+mkdir -p "$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents" "$WT/bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb/subagents" "$PRIV/sesscccc3333/subagents"
 
 # a <id> <timestamp> <input> <cache read> <cache write> [content]: one invented assistant line.
 a(){ printf '{"type":"assistant","timestamp":"%s","message":{"id":"%s","role":"assistant","model":"m-one","usage":{"input_tokens":%d,"cache_read_input_tokens":%d,"cache_creation_input_tokens":%d,"output_tokens":1},"content":%s}}\n' "$2" "$1" "$3" "$4" "$5" "${6:-[]}"; }
@@ -44,7 +45,7 @@ meta(){ printf '%s\n' "$2" > "${1%.jsonl}.meta.json"; }
 # Builder b1, the earliest builder. Its first call reads payload/CLAUDE.md, which touches payload/
 # but is not a project CLAUDE.md; its second reads the project CLAUDE.md. It reloads the
 # instructions after its first request and hands back saying it stopped at the context line.
-B1="$CC/sessaaaa1111/subagents/agent-b1.jsonl"
+B1="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-b1.jsonl"
 {
   printf '{"type":"user","timestamp":"2026-10-20T09:00:00Z","message":{"role":"user","content":"brief one"}}\n'
   a msg_b1a 2026-10-20T09:00:01Z 0 50000 10000 "$(tool Read '{"file_path":"/Users/someone/Apps/claude-config/payload/CLAUDE.md"}')"
@@ -60,7 +61,7 @@ meta "$B1" '{"agentType":"builder","finished":true}'
 # command after it is, and the next request jumps 20,000. Its work then passes the line, and the
 # context line notice reaches it.
 notice(){ printf '{"type":"attachment","timestamp":"%s","attachment":{"type":"hook_additional_context","content":"%s"}}\n' "$1" "$2"; }
-B2="$WT/sessbbbb2222/subagents/agent-b2.jsonl"
+B2="$WT/bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb/subagents/agent-b2.jsonl"
 {
   printf '{"type":"assistant","timestamp":"2026-10-20T10:00:00Z","message":{"id":"msg_syn","role":"assistant","model":"<synthetic>","usage":{"input_tokens":0,"cache_read_input_tokens":777000,"cache_creation_input_tokens":777,"output_tokens":0},"content":[]}}\n'
   a msg_b2a 2026-10-20T10:00:01Z 0 1000 1000
@@ -86,7 +87,7 @@ meta "$B3" '{"agentType":"builder"}'
 # General purpose g1: its brief is a list of text blocks. A Grep whose pattern names payload/ is not
 # a touch; the NotebookEdit of a notebook under payload/ after it is. Its last text, not a hand
 # back, names the context line without saying it stopped there.
-G1="$CC/sessaaaa1111/subagents/agent-g1.jsonl"
+G1="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-g1.jsonl"
 {
   printf '{"type":"user","timestamp":"2026-10-20T09:29:59Z","message":{"role":"user","content":[{"type":"text","text":"abc"},{"type":"text","text":"de"},{"type":"image"}]}}\n'
   a msg_g1a 2026-10-20T09:30:00Z 0 30000 60000 "$(tool Grep '{"pattern":"payload/","path":"/Users/someone/Apps/claude-config/src"}')"
@@ -98,7 +99,7 @@ meta "$G1" '{"agentType":"general-purpose","finished":true}'
 # General purpose g2: an instructions attachment before its first request is not a reload. A Glob
 # whose pattern names payload/ is a touch. The other form of the context line notice reaches it, and
 # its last text says it is handing back at the line.
-G2="$CC/sessaaaa1111/subagents/agent-g2.jsonl"
+G2="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-g2.jsonl"
 {
   instructions 2026-10-20T09:40:00Z
   a msg_g2a 2026-10-20T09:40:01Z 0 20000 60000 "$(tool Glob '{"pattern":"payload/**/*.sh"}')"
@@ -108,14 +109,14 @@ G2="$CC/sessaaaa1111/subagents/agent-g2.jsonl"
 meta "$G2" '{"agentType":"general-purpose","finished":true}'
 
 # Run u1 has no meta file, so its type is unknown. It starts exactly at --since, which is inside.
-U1="$CC/sessaaaa1111/subagents/agent-u1.jsonl"
+U1="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-u1.jsonl"
 a msg_u1a 2026-10-20T00:00:00Z 0 0 1000 > "$U1"
 
 # Outside the window: o1 one second before --since, o2 exactly at --until.
-O1="$CC/sessaaaa1111/subagents/agent-o1.jsonl"
+O1="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-o1.jsonl"
 a msg_o1a 2026-10-19T23:59:59Z 0 111111 0 > "$O1"
 meta "$O1" '{"agentType":"builder","finished":true}'
-O2="$CC/sessaaaa1111/subagents/agent-o2.jsonl"
+O2="$CC/aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/subagents/agent-o2.jsonl"
 a msg_o2a 2026-10-21T00:00:00Z 0 222222 0 > "$O2"
 meta "$O2" '{"agentType":"builder","finished":true}'
 
@@ -124,6 +125,15 @@ out="$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00 --runs)"; rc=
 exits "a measured window exits 0" 0 "$rc" "$out"
 
 check "the window is stated" $'WINDOW\tsince=2026-10-20T00:00:00\tuntil=2026-10-21T00:00:00' "$out"
+check "#5949 how far back the agent records reach is stated with the result" "; the oldest record was last written " "$(grep 'agent records: ' <<< "$out")"
+absent "#5949 nothing is said of Dan's own sessions, which this count never reads" "own sessions" "$out"
+check "#5949 the window stated is the one asked for, to its own end" "Window asked for: 1 day, from " "$out"
+mkdir -p "$P/-proj-shut/s9"
+if locks_out "a folder of records that cannot be listed" "$P/-proj-shut"; then
+  check "#5949 a folder of records that cannot be listed is said with the result" "1 folder of records could not be read" \
+    "$(run --since 2026-10-20T00:00:00 --until 2026-10-21T00:00:00)"
+fi
+chmod 755 "$P/-proj-shut"; rm -rf "$P/-proj-shut"
 check "every transcript is accounted for, the untyped run among them" \
   $'FILES\ttranscripts=8\toutside_window=2\tunreadable=0\tin_window_no_requests=0\tin_window_measured=6\tuntyped=1' "$out"
 absent "a run starting before --since is outside" "111111" "$out"
@@ -178,8 +188,8 @@ check "the private looking project is printed as an alias" $'START_BY_PROJECT\to
 check "worktree folders of claude-config count as claude-config" $'START_BY_PROJECT\tclaude-config\truns=2\tmedian=61000' "$out"
 absent "no project name other than claude-config" "zanzibar" "$out"
 absent "no part of a private project name" "secret" "$out"
-absent "no session id" "sessaaaa1111" "$out"
-absent "no session id of a worktree run" "sessbbbb2222" "$out"
+absent "no session id" "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa" "$out"
+absent "no session id of a worktree run" "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb" "$out"
 absent "no path" "$WORK" "$out"
 absent "no transcript file name" "agent-" "$out"
 absent "no home path" "/Users/" "$out"
@@ -216,17 +226,18 @@ check "and the runs of other types since then" $'in_window_measured=3\tuntyped=0
 absent "the type file's time is not printed as a date" "BUILDER_TYPE_WRITTEN" "$out"
 absent "and no path" "$WORK" "$out"
 told="$out"
+rows(){ grep $'\t' <<< "$1"; }
 
 # The same transcripts with the type file rewritten later still, and with no type file at all.
 H2="$WORK/home-later"; typefile "$H2" 1793059200   # 2026-10-27T00:00:00Z
 out="$(trun "$T" "$H2" --since type)"
 check "a run with a type file rewritten later still printed a whole report" $'\nEND' "$out"
 check "a run with a type file rewritten later printed a whole report" $'\nEND' "$told"
-if [ -n "$told" ] && [ "$out" = "$told" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
+if [ -n "$(rows "$told")" ] && [ "$(rows "$out")" = "$(rows "$told")" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
   echo "FAIL: a later rewrite of the type file changes what --since type measures"; fi
 out="$(trun "$T" "$WORK/home-none" --since type)"
 check "a run with no type file printed a whole report" $'\nEND' "$out"
-if [ -n "$told" ] && [ "$out" = "$told" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
+if [ -n "$(rows "$told")" ] && [ "$(rows "$out")" = "$(rows "$told")" ]; then pass=$((pass + 1)); else fail=$((fail + 1))
   echo "FAIL: with no type file --since type measures something else"; fi
 
 out="$(trun "$T" "$H" --since type --before-days 1)"; rc=$?
@@ -281,6 +292,19 @@ out="$(trun "$T" "$H" --since type)"; rc=$?
 exits "no builder run exits 1" 1 "$rc" "$out"
 check "and says so" "NO BUILDER RUN: no run of type builder is on record" "$out"
 absent "and measures no window" "WINDOW" "$out"
+
+: > "$WORK/a-file"
+ln -s "$WORK/type-none" "$WORK/a-link"
+while IFS='|' read -r root why; do
+  out="$(python3 -I "$TOOL" --root "$WORK/$root" --since 2026-10-20T00:00:00 2>&1)"; rc=$?
+  exits "a root that cannot be read exits 1 ($root)" 1 "$rc" "$out"
+  check "and says which reason it was ($root)" "NO TRANSCRIPTS ROOT: $why" "$out"
+  absent "and names no path ($root)" "$WORK" "$out"
+done <<'ROWS'
+not-there|there is no records folder at the path given
+a-file|the path given is not a folder
+a-link|the records folder at the path given is a link
+ROWS
 
 # A transcripts folder named anything at all is read, and its project folders still found.
 E="$WORK/elsewhere/-Users-someone-Apps-claude-config/sessdddd4444/subagents"; mkdir -p "$E"

@@ -57,6 +57,7 @@ plant(){
   # A live session: open in the registry, every file old, a bulky folder in it.
   note "$NOTES/-p/$LIVE/handoff.md"; big "$NOTES/-p/$LIVE/t1/fixtures/a.bin"
   record "$LIVE" null "$(( NOW * 1000 ))"
+  printf '{"pid":%s,"sessionId":"%s"}\n' "$$" "$LIVE" > "$H/sessions/$$.json"
   # An ended session: closed in the registry and quiet for four days.
   E="$NOTES/-p/$ENDED"
   note "$E/handoff.md"
@@ -242,8 +243,11 @@ ok "open list, a fresh record that cannot be read: it says unmeasured and why, a
 ok "open list, a fresh record that cannot be read: the checkout list is still written whole" '[ "$(tail -1 "$CKL")" = "end	2" ]'
 plant
 big "$L/t3/fixtures/a.bin"; age "$L" 40
-printf '{"pid":%s,"sessionId":"77777777-7777-4777-8777-777777777777","cwd":"%s"}\n' "$$" "$L/t3/fixtures/work" > "$H/sessions/$$.json"
+sleep 600 >/dev/null 2>&1 &
+other_pid=$!
+printf '{"pid":%s,"sessionId":"77777777-7777-4777-8777-777777777777","cwd":"%s"}\n' "$other_pid" "$L/t3/fixtures/work" > "$H/sessions/$other_pid.json"
 out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+{ kill "$other_pid"; wait "$other_pid"; } 2>/dev/null
 ok "#4564 open list: a folder a running session with no registry record works in is left out" "! grep -q '$L/t3' '$OPENL'"
 ok "#4564 control: the open session's other bulky folder is still named" "grep -q '$L/t1/fixtures' '$OPENL'"
 plant
@@ -261,6 +265,11 @@ plant; rm -f "$REG/$ENDED.json"
 printf '{"pid":' > "$H/sessions/$$.json"
 out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
 ok "#4564 a process record that cannot be read: a session with no registry record keeps its folders" "[ -e '$E/t1/fixtures' ]"
+plant; rm -f "$REG/$ENDED.json" "$H/sessions/$$.json"
+out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?
+ok "#6115 no process record of a session known to run: a session with no registry record keeps its folders" "[ -e '$E/t1/fixtures' ]"
+ok "#6115 no process record of a session known to run: exits 1, and the summary says failed and why" '[ $rc -eq 1 ] && has "KEEP-RULES-SUMMARY	failed	" "$out" && has "name no running process for session $LIVE, which the session registry saw within the last 5 minutes" "$out"'
+ok "#6115 no process record of a session known to run: the open list says unmeasured and names no folder" "grep -q '^unmeasured	.*name no running process' '$OPENL' && ! grep -q '^folder	' '$OPENL'"
 plant
 rm -rf "$REG"
 out="$(CLAUDE_HOME="$H" python3 -B "$JOB" remove --now "$NOW" 2>&1)"; rc=$?

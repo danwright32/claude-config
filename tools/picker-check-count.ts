@@ -21,11 +21,13 @@
 // number this session offered, which lives in memory, so every picker in the shape it reads is
 // counted (an upper bound); and a record older than Claude Code keeps is gone.
 //
-// Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read.
-import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
+// Exit codes, each distinct (L11): 0 counted, 2 bad arguments, 3 the folder could not be read,
+// 5 python3 could not be run.
+import { closeSync, openSync, readSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
+import { mainSessions, NoPython } from './lib/session-records.ts'
 import { askFault } from '../payload/mods/mod-kit/hooks/shown.ts'
 import { guardAsks } from '../payload/mods/mod-kit/hooks/designquestions.ts'
 import { biggerSpareRows } from '../payload/mods/mod-kit/hooks/biggerisbetter.ts'
@@ -190,26 +192,29 @@ const main = (): number => {
   const pickers: Picker[] = []
   let files = 0
   let unread = 0
+  let reach = ''
   try {
-    for (const project of readdirSync(projects)) {
-      const dir = join(projects, project)
-      if (!statSync(dir).isDirectory()) continue
-      for (const name of readdirSync(dir)) {
-        if (!name.endsWith('.jsonl')) continue
-        files++
-        try {
-          pickers.push(...pickersIn(name, linesOf(join(dir, name))))
-        } catch {
-          unread++
-        }
+    const { paths, statement } = mainSessions(projects)
+    reach = statement
+    for (const path of paths) {
+      files++
+      try {
+        pickers.push(...pickersIn(basename(path), linesOf(path)))
+      } catch {
+        unread++
       }
     }
   } catch (err) {
+    if (err instanceof NoPython) {
+      console.error(`picker-check-count: ${err.message}`)
+      return 5
+    }
     console.error(`picker-check-count: ${projects} could not be read (${err instanceof Error ? err.message : String(err)}), so nothing was counted.`)
     return 3
   }
   const { rows, all, unguarded } = count(pickers)
   console.log(`picker-check-count: ${files} session records read in ${projects}${unread ? `, ${unread} more could not be read` : ''}; ${all} pickers of the main conversation reached the dialog, ${unguarded} of them read by no guard below.`)
+  console.log(reach)
   console.log('A picker can be counted under more than one guard. Refused is what the shared check (mod-kit hooks/shown.ts, askFault) refuses of the call as the dialog got it.')
   for (const g of GUARDS) {
     const r = rows.get(g.name) as Row
