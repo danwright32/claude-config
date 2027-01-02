@@ -353,6 +353,25 @@ if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-thi
 shares="$(grep -cE '/ *3([^0-9]|$)|SLOW_SHARE *=' "$HERE/lib/hook-time.pl")"
 if [ "$shares" = 1 ]; then pass; else fail "a third of the limit is written $shares times in hook-time.pl, not once"; fi
 
+echo "hook-time: a limit over 10 s and up to 60 s is judged as 10 s, so a longer limit never hides a run that was slow before it (#5138)"
+for limit in 10 11 15 30 60; do
+  printf '%s\n' "2026-12-31T04:24:00-0500	at-bar.sh	3333	$limit	1.0" "2026-12-31T04:24:00-0500	past-bar.sh	3334	$limit	1.0" > "$ALL"
+  report="$(slow_report)"
+  if [ "$(has_line "at-bar.sh	1	3333	3333	$limit	")" = 1 ] && [ "$(has_line "past-bar.sh	1	3334	3334	$limit	yes")" = 1 ]; then pass; else fail "with a limit of $limit s, 3333 ms should not be slow and 3334 ms should: $report"; fi
+done
+printf '%s\n' "2026-12-31T04:24:00-0500	long-at.sh	60000	180	1.0" "2026-12-31T04:24:00-0500	long-past.sh	60001	180	1.0" "2026-12-31T04:24:00-0500	just-over.sh	20000	61	1.0" > "$ALL"
+report="$(slow_report)"
+if [ "$(has_line "long-at.sh	1	60000	60000	180	")" = 1 ] && [ "$(has_line "long-past.sh	1	60001	60001	180	yes")" = 1 ] && [ "$(has_line "just-over.sh	1	20000	20000	61	")" = 1 ]; then pass; else fail "a limit over 60 s should still be judged by a third of itself: $report"; fi
+fresh_state
+sed 's/"timeout": 7/"timeout": 30/' "$S/settings.json" > "$S/settings.thirty" && mv "$S/settings.json" "$S/settings.seven" && mv "$S/settings.thirty" "$S/settings.json"
+aged_run seven.sh 400
+aged_run seven.sh 200
+if [ "$(rows "$ALL")" = 2 ] && [ "$(cut -f 4 "$ALL" | sort -u)" = 30 ] && [ "$(rows "$SLOW")" = 1 ] && [ "$(cat "$SLOW")" = "$(head -1 "$ALL")" ]; then pass; else fail "of runs of 4 s and 2 s under a limit of 30 s, the first alone should be in the slow record: [$(cat "$SLOW" 2>/dev/null)] of [$(cat "$ALL" 2>/dev/null)]"; fi
+printf '%s\n' "2026-12-31T04:24:00-0500	a.sh	15000	30	1.0" "2026-12-31T04:25:00-0500	a.sh	29800	30	1.0" > "$SLOW"
+report="$(slow_report)"
+if [ "$(has_line "2026-12-31	a.sh	2	1	29800	30")" = 1 ]; then pass; else fail "only a run that reached its own limit of 30 s should count as at its limit: $report"; fi
+mv "$S/settings.seven" "$S/settings.json"
+
 echo "hook-time: an empty slow record and one that cannot be read are two different lines (#6163)"
 none_said="The slow record holds no run"
 unread_said="The slow record cannot be read"
