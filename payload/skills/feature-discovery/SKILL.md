@@ -55,8 +55,8 @@ Find out whether the project announces: `node ~/.claude/hooks/lib/dev-update-reg
 announce-channel <owner/name>` prints a `channel` when its entry in this Mac's dev update registry
 names one. With no channel, do not put the picker. Where people use the app and the feature changes
 what they must or can do, tell Dan in one line: that nobody will be told where the entry names no
-channel, or that it could not be told and why where the registry could not be read. That file's last
-section says which is which.
+channel, or that it could not be told and why where the registry could not be read or what the entry
+names is no channel. That file's last section says which is which.
 
 With a channel, ask Dan with ONE AskUserQuestion picker of one question, in the main session:
 

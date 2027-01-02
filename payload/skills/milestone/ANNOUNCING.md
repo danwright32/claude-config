@@ -77,6 +77,10 @@ merge refuses a no beside the announce label.
 2. **When the pull request is written.** Each pull request answers for what it changes itself, and
    the session writing it decides without asking Dan. A phase agents cannot use yet is a no whose
    reason says so. Where Dan answered `Not announcing` for the feature, that is the reason.
+   One pull request is not the session's to decide: the one that closes the last open issue of a
+   milestone whose description says `Announce to agents: yes`. It carries the announcement for the
+   whole feature, and the merge refuses it without one unless an earlier pull request of the
+   milestone merged with it, or Dan declines in the picker the refusal gives.
 
 ## Whether the repository announces
 
