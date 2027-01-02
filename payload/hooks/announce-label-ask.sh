@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 . "${BASH_SOURCE[0]%/*}/lib/hook-time.sh" 2>/dev/null || true
-# Refuse a session's ordinary command to put the changelog/announce label on a pull request until
-# Dan has approved the wording that pull request would carry (claude-config#3666; his words for the
-# feature: "it should ask me before applying the label"). And refuse a write to the record of what
-# he approved, which only his own answer in the picker adds to, and a session's command that runs
+# Refuse a session's ordinary command to put the changelog/announce label on a pull request whose
+# post for agents the merge would refuse. Dan's approval of the wording is not asked here or at the
+# merge (claude-config#6204, his answer of 2027-01-01, replacing claude-config#3666). And refuse a
+# write to the record of announcements, which only a hook adds to, and a session's command that runs
 # the library that writes that record in any form but the two that only read (claude-config#3703).
 #
 # The rule, the commands it reads and its messages live in announce_label_gate.py. This is only the
@@ -18,12 +18,12 @@
 #
 # This is the EARLY refusal, for the ordinary routes. A label put on by a route it cannot read (a
 # name built at run time, a script, GitHub's own page) is not seen here and still cannot merge: the
-# merge gate, require-changelog-tag.sh, is what holds that an announcement merges only on wording
-# Dan approved.
+# merge gate, require-changelog-tag.sh, is what holds that an announcement merges only with a post
+# it takes.
 #
 # Every refusal is a deny, never a question: a permission prompt shows the command and not the
 # wording, and sleep mode can answer one with Dan asleep (db-write-ask.sh). No override: the remedy
-# is always open, ask him with the picker the refusal describes.
+# is always open, put the wording right.
 #
 # Seams, for the tests: ANNOUNCE_APPROVALS_DIR (read by lib/announce-approval.py) names another
 # record, and ANNOUNCE_LABEL_GITHUB_SECONDS shortens the wait on GitHub (it can only shorten it).
@@ -60,7 +60,7 @@ judged_call "$payload" || pair_in_call || exit 0
 case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}" ;; *) HERE=. ;; esac
 HERE="$(cd "${HERE:-/}" && pwd)"
 
-JUDGES="one that puts the changelog/announce label on a pull request, or writes the record of the announcement wording Dan approved, or runs the library that writes it, or runs the milestone helper or the dev update's gather.js, before which Dan's answer about announcing the feature is read into that record"
+JUDGES="one that puts the changelog/announce label on a pull request, or writes the record of announcements, or runs the library that writes it, or runs the milestone helper or the dev update's gather.js, before which Dan's answer about announcing the feature is read into that record"
 
 # The shared reader cleans the payload before python3 parses it (claude-config#1944). Past the test
 # above this may be a call it judges, so a library that will not load is refused, naming the file

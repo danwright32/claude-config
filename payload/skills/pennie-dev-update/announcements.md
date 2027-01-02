@@ -80,8 +80,9 @@ __CLAUDE_HOME__/hooks/no-network-run.sh node __CLAUDE_HOME__/skills/pennie-dev-u
 Where it answers `draftable` true, add "Draft it now" to that announcement's picker as a fourth
 option, and it has written the wording, exactly as gathered, to `messageFile`. Where it answers
 false, the picker keeps its three options and what the read showed is followed by its `said`, word
-for word: an announcement whose wording was changed in its pull request after Dan approved it, or
-whose approval cannot be read on this Mac, is never drafted, and Dan must be asked again about it.
+for word: an announcement whose wording was changed in its pull request after it merged, or whose
+merged wording cannot be read on this Mac's record, is never drafted from here. Show Dan the wording
+its description holds now: he settles it with one of the three options.
 The check is the one the is it live card makes (`hooks/lib/announce-compare.js`): the wording's
 hash against the hash its pull request merged on.
 
@@ -90,8 +91,9 @@ When Dan picks "Draft it now":
 1. Call `slack_send_message_draft` with `channel_id` the announcement's `channel`, no `thread_ts`,
    and `message` set to exactly the contents of `messageFile`, every line and blank line as
    written. Read the file for it; never retype the post from the gathered output or the picker.
-   Do not run `/no-ai-tells` or `lint-post.js` on it and do not change a word: the wording is
-   already approved. Never send or schedule it: the draft tool is the only Slack call made here.
+   Do not run `/no-ai-tells` or `lint-post.js` on it and do not change a word: a draft counts only
+   when it is the wording the pull request merged on, and the draft is where Dan reads and changes
+   it. Never send or schedule it: the draft tool is the only Slack call made here.
    This is the one call that drafts an announcement, the same one the is it live card asks for.
 2. Write the tool's answer, exactly as it returned it, to `answerFile`, then ask what it left:
 
@@ -118,7 +120,8 @@ recorded wording, is not counted, could not be checked, is kept with its wording
 not saved at all.
 
 The announcement never goes through `lint-post.js`, which refuses @here for the managers' post:
-the post for agents opens with @here on purpose and its wording is already Dan's. It is never
+the post for agents opens with @here on purpose, and its wording is the one its pull request
+merged on. It is never
 pasted into the managers' post either; the change appears there as its `## Changelog` sentence,
 like any change managers notice (section 5).
 
@@ -139,7 +142,7 @@ and the record holds neither an announcement that merged for it nor his "Not ann
 - "Not announcing" settles the milestone, and no announcement already listed for agents: one that is
   listed needs its own press ("Settling it in every session", above). After "Announce it", do what
   the end of `how` says: open an issue in that milestone for the announcement and merge the pull
-  request that closes it under `changelog/announce`, its wording approved by Dan as always.
+  request that closes it under `changelog/announce`, carrying its post under `## Announcement`.
 - **Say every `unread` entry to Dan in its own words**, never that nothing is owed there, and go on
   with the run.
 

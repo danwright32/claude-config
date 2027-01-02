@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Refuse the changelog/announce label on wording Dan has not approved (claude-config#3666).
+"""Refuse the changelog/announce label on a post the merge would refuse, and a write to the record.
 
-A pull request labelled changelog/announce carries the post for agents, and Dan approves that exact
-wording first (lib/announce-approval.py says how he is asked and what counts). The merge gate holds
-that an announcement merges only on wording he approved. This is the early refusal: a session's
-ordinary command to put the label on a pull request is refused until he has, so the label is never
-sitting on wording nobody asked him about.
+A pull request labeled changelog/announce carries the post for agents under `## Announcement`. The
+merge gate (require-changelog-tag.sh) judges what that post may hold. This is the early refusal: a
+session's ordinary command to put the label on a pull request is refused while the post it would
+sit on is one the merge gate would refuse, so the label is never sitting on a post that cannot
+merge. Dan's approval of the wording is not asked for here or at the merge (claude-config#6204,
+his answer of 2027-01-01, replacing claude-config#3666): the announcement is saved as a Slack
+draft only he can send.
 
 Two calls are read and never refused for what they are: a Bash call naming the milestone helper,
 create-milestone.sh (claude-config#3669), or the dev update's gather.js (claude-config#3805), and not
@@ -16,18 +18,13 @@ reads the record only, finds them.
 Judged here, each only when the command names the label:
   gh pr create --label, gh pr edit --add-label, gh issue edit --add-label (gh's issue edit answers
     for a pull request's number too)
-      The wording the command would leave must be wording he approved for that repository: the
-      Announcement block of its --body, or of the file its --body-file names, or, for an edit that
-      gives neither, of the description GitHub holds now. A form the wording cannot be read from
-      (--fill, a template, a body on standard input, a body file the same command writes, more
-      than one pull request) is refused with the form to use. One approval covers one pull request
-      (Dan, 2026-11-25): the pull request that used an approval keeps it, and any other, or a
-      command naming none by number, goes through only while an approval of that wording is
-      unused. This hook asks and records nothing; the merge gate records which one uses it.
-      And the wording must be wording the merge would not refuse for what it holds, approved or
-      not (claude-config#3846): the block is put to the merge gate's own judge
-      (lib/changelog-entry.js's announcement-refusal, through the library), and wording it
-      refuses is refused here with the gate's code and words, before any approval is looked for.
+      The wording the command would leave must be a post the merge would not refuse for what it
+      holds (claude-config#3846): the Announcement block of its --body, or of the file its
+      --body-file names, or, for an edit that gives neither, of the description GitHub holds now,
+      is put to the merge gate's own judge (lib/changelog-entry.js's announcement-refusal, through
+      the library), and wording it refuses is refused here with the gate's code and words. A form
+      the wording cannot be read from (--fill, a template, a body on standard input, a body file
+      the same command writes, more than one pull request) is refused with the form to use.
   gh api writing to repos/<owner>/<name>/issues/<number>/labels
       The same, from the description GitHub holds. Any other gh api write naming the label is
       refused with the form to use, since nothing here can place it.
@@ -36,17 +33,18 @@ Judged here, each only when the command names the label:
       wording read for any, so it is always refused, with the form to use.
 Taking the label off, reading it and naming it in text put it on nothing and pass. So does making
 the label (gh label create, gh label clone, gh api writing to repos/<owner>/<name>/labels): it puts
-it on no pull request, so there is no wording to read and nothing to approve, and the merge gate
-still holds what merges (Dan, 2026-11-25: "Always allow it").
+it on no pull request, so there is no wording to read, and the merge gate still holds what merges
+(Dan, 2026-11-25: "Always allow it").
 
-And the record of what he approved, whatever the command names:
+And the record (the wording each announcement merged on, the issues it closed, and Dan's answers
+about whether a feature is announced), whatever the command names:
   Edit, Write, MultiEdit, NotebookEdit of a file under the record's folder
   a Bash command naming that folder that is not one only reading it (lib/db-apply-approval.py's
     _only_reads)
   a Bash command that runs lib/announce-approval.py, the library that writes the record, in any
     form but the two that only read: `list`, and `check` without --claim and with every value
-    written out (claude-config#3703). Refused: `check --claim` and `used`, which are the merge
-    gate's and write; a command or flag the shell fills in at run time; the file run through
+    written out (claude-config#3703). Refused: `used`, which is the merge gate's and writes, and
+    `check --claim`, which writes; a command or flag the shell fills in at run time; the file run through
     `python -m` or named in a program handed to `python -c`; and the file named in a heredoc
     body. A command that names the file and runs none of it (git, grep, a suite, a compile) passes.
     A review found the library's check command writing an approval from a made up transcript, and
@@ -108,9 +106,11 @@ UNREAD_BODY_FLAGS = {"--fill", "-f", "--fill-first", "--fill-verbose", "--templa
 BODY_FLAGS = ("--body", "-b", "--body-file", "-F")
 BODY_BYTES = 1024 * 1024
 # Each bound is this hook's own. ONE command of a call is judged (_one_judgment refuses a second),
-# so the most one run can wait is one read of the remote, one of GitHub, one hash and one judging
-# of the wording by the merge gate's rules (the library's 5 for the two together, claude-config#3846)
-# and the library's check (12): 37 seconds, inside the 45 the hook is registered with. So a slow
+# so the most one run that judges a label can wait is one read of the remote (5), one of GitHub
+# (15), and one hash and one judging of the wording by the merge gate's rules (the library's 5 for
+# the two together, claude-config#3846): 25 seconds. A call that runs a record reader by name and
+# names no label has his pickers read back instead, inside the library's own 12. Both are inside
+# the 45 the hook is registered with. So a slow
 # GitHub is refused in words and never by the harness cutting the hook short. Without the limit of
 # one, each further command in a call brought reads of its own and the sum had no ceiling.
 GITHUB_SECONDS = 15
@@ -124,7 +124,7 @@ PULL_URL = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(?:pull|issues)/
 ISSUE_LABELS = re.compile(r"repos/([^/]+)/([^/]+)/issues/(\d+)/labels")
 REPO_LABELS = re.compile(r"repos/([^/]+)/([^/]+)/labels")
 # What a command that cannot be read is judged by. Making the label (gh label create, gh label
-# clone) is not among them: it needs no approval, read or unread.
+# clone) is not among them: it puts the label on no pull request.
 CRUDE_WRITE = re.compile(r"\bgh\b[^\n]*(?:--add-label|--label|\s-l\s|\bapi\b|\blabel\s+edit\b)")
 
 USE_BODY_FILE = ("Give the description with --body-file <file>, a file written in a command of its own, so the "
@@ -211,8 +211,8 @@ def _github(selector, repo_flag, folder):
     if not isinstance(view, dict) or not isinstance(view.get("body"), str):
         said = envelope.get("error") or ("no such pull request was found" if envelope.get("notFound") else "")
         raise Refuse("the wording this pull request carries could not be read from GitHub"
-                     + (" (" + str(said)[:200] + ")" if said else "") + ", so whether Dan approved it could not be "
-                     "told. " + USE_BODY_FILE)
+                     + (" (" + str(said)[:200] + ")" if said else "") + ", so whether the merge would take it "
+                     "could not be told. " + USE_BODY_FILE)
     m = PULL_URL.match(view.get("url") or "")
     number = view.get("number")
     if not isinstance(number, int) or isinstance(number, bool):
@@ -221,8 +221,8 @@ def _github(selector, repo_flag, folder):
 
 
 def _repo(args, envs, place, cwd):
-    """The repository a create posts to: its --repo or -R, GH_REPO, else the origin of the directory
-    it runs in. Refuse when none can be told."""
+    """The repository a command leaves to gh to fill in: its --repo or -R, GH_REPO, else the origin of
+    the directory it runs in. Refuse when none can be told."""
     named = scan.flag_values(args, "--repo", "-R")
     if named:
         return named[-1]
@@ -241,9 +241,9 @@ def _repo(args, envs, place, cwd):
         slug = ran[1].strip() if ran else ""
         if approval.repo_key(slug):
             return slug
-    raise Refuse("the repository this command posts to could not be told (no --repo, and the directory it runs in "
-                 "has no GitHub origin), so no approval of Dan's could be looked up for it. Name it with --repo "
-                 "owner/name.")
+    raise Refuse("the repository this command leaves to gh to fill in could not be told (GH_REPO is not set, and the "
+                 "directory it runs in has no GitHub origin), so the pull request it labels could not be read. Write "
+                 "the repository out in the endpoint, as repos/owner/name/issues/<number>/labels.")
 
 
 def _given_body(kind, args, command, place, cwd, environ):
@@ -290,53 +290,28 @@ def _given_body(kind, args, command, place, cwd, environ):
     return None
 
 
-def _number(selector):
-    """The pull request a command names by number or by link, or None (a branch, or nothing)."""
-    m = PULL_URL.match(selector or "")
-    if m:
-        return int(m.group(3))
-    return int(selector) if (selector or "").isdigit() else None
-
-
-def _wording_approved(repo, body, payload, notes, pr=None):
-    """Refuse unless the Announcement block of body, a description as bytes, is wording Dan approved
-    for repo, under an approval that pull request pr may use: one approval covers one pull request
-    (Dan, 2026-11-25), so the pull request that used one keeps it, and any other, or a command that
-    names none by number (a create, an edit by branch that gives its own description), is covered
-    only while an approval of that wording is unused. Nothing is recorded here: the merge gate
-    records which pull request uses an approval.
-
-    And refuse wording the merge would refuse for what it holds, approved or not
-    (claude-config#3846): the block is judged by the merge gate's own judge, asked through the
-    library (refusal_of), before any approval is looked for. An approval of such wording could
-    never be used, so the label on it only moves the refusal to the merge, where Dan is asked a
-    second time. This is what stops an approval this Mac's record held before that rule, which
-    the record holds as a hash and no wording. An answer of the judge that cannot be read is
-    refused too (L98)."""
-    # One bound for the two questions asked of lib/changelog-entry.js, the hash and the judging,
-    # so this hook's longest wait is what it was (the sum above GITHUB_SECONDS).
+def _wording_mergeable(body):
+    """Refuse unless the Announcement block of body, a description as bytes, is a post the merge
+    would not refuse for what it holds (claude-config#3846): the block is judged by the merge
+    gate's own judge, asked through the library (refusal_of). An answer of the judge that cannot
+    be read is refused too (L98)."""
     deadline = time.monotonic() + approval.HASH_SECONDS
     answer, why = approval.hash_of(body, True, deadline)
     if why is not None:
-        raise Refuse("the wording could not be hashed (" + why + "), so whether Dan approved it could not be told.")
+        raise Refuse("the wording could not be read (" + why + "), so whether the merge would refuse it could not be told.")
     if not answer["found"]:
         raise Refuse("the description it would leave has no `## Announcement` block, and the label is for a pull "
-                     "request carrying the post for agents that Dan approved. Write the post under that heading "
-                     "first. " + approval.HOW_TO_ASK)
+                     "request carrying the post for agents. Write the post under that heading first, and check it "
+                     "with `" + approval.JUDGE_COMMAND + "`.")
     if not answer["hash"]:
-        raise Refuse("the `## Announcement` block of the description it would leave is empty, so there is no wording "
-                     "Dan could have approved. " + approval.HOW_TO_ASK)
+        raise Refuse("the `## Announcement` block of the description it would leave is empty, so there is no post "
+                     "for agents to draft. Write the post under that heading first, and check it with `"
+                     + approval.JUDGE_COMMAND + "`.")
     refusal, untold = approval.refusal_of(body, True, deadline)
     if untold is not None:
         raise Refuse(untold + ", and the label goes on no wording that nobody could judge. Run the command again.")
     if refusal["refused"]:
-        raise Refuse(approval.refused_why(refusal) + " No approval of Dan's covers wording the merge would refuse, one "
-                     "he gave of this very wording included, so put the wording right and ask him again. "
-                     + approval.HOW_TO_ASK)
-    verdict = approval.check(repo, answer["hash"], payload, pr)
-    notes.extend(verdict["notes"])
-    if verdict["approved"] is not True:
-        raise Refuse(verdict["why"] + " " + verdict["how"])
+        raise Refuse(approval.refused_why(refusal) + " Put the wording right, then put the label on.")
 
 
 _judged = 0
@@ -354,7 +329,7 @@ def _one_judgment():
                      "--add-label " + LABEL + "`.")
 
 
-def _judge_put(kind, args, envs, place, command, cwd, payload, notes, writes):
+def _judge_put(kind, args, place, command, cwd, writes):
     long_flag, short_flag = PUTS[kind]
     # The one letter form is read after other one letter flags too (`-dl`): a label found there that
     # gh would read otherwise can only refuse more.
@@ -364,7 +339,7 @@ def _judge_put(kind, args, envs, place, command, cwd, payload, notes, writes):
     environ = dict(os.environ)
     body = _given_body(kind, args, command, place, cwd, environ)
     if kind == ("pr", "create"):
-        return _wording_approved(_repo(args, envs, place, cwd), body, payload, notes)
+        return _wording_mergeable(body)
     named = _positionals(args, EDIT_VALUE_FLAGS)
     if len(named) > 1:
         raise Refuse("it names more than one pull request, and each carries wording of its own. Put the label on "
@@ -380,19 +355,19 @@ def _judge_put(kind, args, envs, place, command, cwd, payload, notes, writes):
                          "description GitHub holds now may not be the one the label would sit on. Put the label on "
                          "in a command of its own, once the other has run: `gh pr edit <number> --add-label " + LABEL
                          + "`.")
-        repo, held, number = _github(selector, repo_flag, _run_dir(place, cwd))
-        return _wording_approved(repo, held.encode("utf-8", "replace"), payload, notes, number)
-    _wording_approved(repo_flag or _repo(args, envs, place, cwd), body, payload, notes, _number(selector))
+        held = _github(selector, repo_flag, _run_dir(place, cwd))[1]
+        return _wording_mergeable(held.encode("utf-8", "replace"))
+    _wording_mergeable(body)
 
 
 def _judge_rename(args):
-    """gh label edit: renaming another label onto this one is refused, whatever is approved."""
+    """gh label edit: renaming another label onto this one is always refused."""
     if LABEL in _labels(scan.flag_values([a.lower() for a in args], "--name", "-n")):
         raise Refuse("it renames another label to " + LABEL + ", which puts the label on every pull request "
                      "carrying that one with no wording read for any of them. " + USE_PR_EDIT)
 
 
-def _judge_api(args, cwd, payload, notes):
+def _judge_api(args, cwd):
     """One gh api write, in a command that names the label somewhere."""
     names = LABEL in " ".join(args).lower()
     # A body it reads from a file or standard input names its labels where the words here cannot.
@@ -411,8 +386,8 @@ def _judge_api(args, cwd, payload, notes):
     m = ISSUE_LABELS.fullmatch(endpoint)
     if m and (names or unseen):
         _one_judgment()
-        repo, held, number = _github(m.group(3), repo_of(m), cwd)
-        return _wording_approved(repo, held.encode("utf-8", "replace"), payload, notes, number)
+        held = _github(m.group(3), repo_of(m), cwd)[1]
+        return _wording_mergeable(held.encode("utf-8", "replace"))
     if REPO_LABELS.fullmatch(endpoint):
         # Making the label in a repository: it goes on no pull request, so nothing is judged.
         return
@@ -422,7 +397,7 @@ def _judge_api(args, cwd, payload, notes):
                  "read here. " + USE_PR_EDIT)
 
 
-def judge_label(command, cwd, payload, notes, typed=None):
+def judge_label(command, cwd, typed=None):
     """None, or why the command may not put the label on what it names.
 
     typed is the command with its words left as typed, where the caller holds it: the tests of
@@ -440,11 +415,11 @@ def judge_label(command, cwd, payload, notes, typed=None):
         found, apis, writes = scan.gh_writes(command, cwd, dict(os.environ), KINDS)
         for kind, args, envs, place in found:
             if kind in PUTS:
-                _judge_put(kind, args, envs, place, command, cwd, payload, notes, writes)
+                _judge_put(kind, args, place, command, cwd, writes)
             else:
                 _judge_rename(args)
         for args in apis:
-            _judge_api(args, cwd, payload, notes)
+            _judge_api(args, cwd)
     except Refuse as e:
         return str(e)
     except scan.ReaderMissing as e:
@@ -460,7 +435,7 @@ def judge_label(command, cwd, payload, notes, typed=None):
 
 
 def judge_record(command, cwd):
-    """None, or why a Bash command naming the record of what Dan approved may write it."""
+    """None, or why a Bash command naming the record may write it."""
     name = approval.RECORD_NAME
     if name not in command.lower():
         return None
@@ -603,16 +578,16 @@ def judge_library(command, cwd):
     return None
 
 
-RECORD_IS = "the record of the announcement wording Dan approved (state/" + approval.RECORD_NAME + ")"
-LIBRARY_RULE = ("It is not a session's to run that way: only a hook writes his approval there, when it reads his "
-                "answer in this session's own picker, as the label goes on or at the merge. A session may read the "
-                "record for one pull request with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list --repo "
-                "<owner/name> --pr <number>`, or ask whether a wording is on "
-                "it with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " check --repo <owner/name> --hash <sha256>`, "
-                "without --claim and with each value written out. " + approval.HOW_TO_ASK)
-RECORD_RULE = ("It is not a session's to write: only his own answer in the picker adds to it, when a hook reads that "
-               "answer and writes his approval there. Read it for one pull request with `python3 "
-               "~/.claude/hooks/lib/announce-approval.py list --repo <owner/name> --pr <number>`. " + approval.HOW_TO_ASK)
+RECORD_IS = ("the record of the wording each announcement merged on and of Dan's answers about announcing a "
+             "feature (state/" + approval.RECORD_NAME + ")")
+LIBRARY_RULE = ("It is not a session's to run that way: only a hook writes there, the merge gate when it lets an "
+                "announcement through and the hook that reads his answer in a picker about announcing a feature. A "
+                "session may read the record for one pull request with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE
+                + " list --repo <owner/name> --pr <number>`.")
+RECORD_RULE = ("It is not a session's to write: only a hook adds to it, the merge gate when it lets an announcement "
+               "through and the hook that reads his answer in a picker about announcing a feature. Read it for one "
+               "pull request with `python3 ~/.claude/hooks/lib/" + LIBRARY_FILE + " list --repo <owner/name> --pr "
+               "<number>`.")
 
 
 def deny(reason):
@@ -650,12 +625,10 @@ def main():
     notes = []
     if any(name in command.lower() for name in RECORD_READERS) and LABEL not in command.lower():
         notes += approval.read_answers(data)
-    why = judge_label(command, cwd, data, notes, typed)
+    why = judge_label(command, cwd, typed)
     if why:
-        # True of every refusal below it: wording he never approved, an approval another pull
-        # request used, and a form that cannot be read (L11).
-        return deny("this command would put " + LABEL + " on a pull request with no approval of Dan's covering it, or "
-                    "in a way that cannot be checked: " + why)
+        return deny("this command would put " + LABEL + " on a pull request whose post for agents the merge would "
+                    "refuse, or in a way that cannot be checked: " + why)
     if notes:
         text = " ".join(notes)
         json.dump({"systemMessage": text,

@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
-# Note every picker Dan answers in a main session, so his answer about an announcement can be
-# found later: his approval of its wording, or whether the feature is announced to agents at all
-# (claude-config#3742, #3789, #3669).
+# Note every picker Dan answers in a main session, so his answer about whether a feature is
+# announced to agents can be found later (claude-config#3742, #3789, #3669). Nobody approves an
+# announcement's wording before the merge any more (claude-config#6204), so no hook reads a note
+# back for that.
 #
 # PostToolUse on AskUserQuestion. It asks lib/announce-approval.py to note the picker on this Mac's
 # record by its ids alone: the session, its transcript and the picker. That library says what a note
 # is and what it is not.
 #
-# WHY IT EXISTS. An approval used to reach the record only when a later hook read the session's
-# transcript: the label hook, on a command putting the label on, or the merge gate, on a typed
-# merge. The merge helper (lib/merge-when-ready.sh) hands the gates a payload naming no transcript,
-# so on any flow where neither followed his answer the merge was refused, told to ask him, and
-# asking him again changed nothing. With the note on the record, whoever asks next reads the noted
-# picker back from the transcript of the session that asked him, the helper included.
+# WHY IT EXISTS. An answer of his used to reach the record only when a later hook read the
+# session's transcript. The merge helper (lib/merge-when-ready.sh) hands the gates a payload naming
+# no transcript, so on any flow where no such hook followed his answer the merge was refused, told
+# to ask him, and asking him again changed nothing. With the note on the record, whoever asks next
+# reads the noted picker back from the transcript of the session that asked him, the helper
+# included. It was built for his approval of an announcement's wording, which the merge asked for
+# until claude-config#6204, and it serves his answer about a feature the same way.
 #
 # WHY EVERY PICKER, AND WHY IN SILENCE (claude-config#3789). This hook cannot tell what a picker
 # asked. Measured on the installed hook, 2026-11-26: for two pickers, one sent with metadata naming
@@ -21,12 +23,12 @@
 # first built (#3780) the hook noted only a picker it could tell was an announcement's and said a
 # notice for one it could not tell, so it noted none and spoke after every picker. So it tells
 # nothing: every picker is noted the same way and nothing is said. The hook that next reads the
-# transcript (the label hook, the merge gate) judges each noted picker there, an announcement's by
-# the rules the library holds and any other settled as none of its business, once. The picker that
-# asks whether a feature is announced to agents at all (claude-config#3669) is the library's second
-# source: it is noted here like any other, by its ids alone, and judged there by its own rules.
+# transcript (the label hook on a call that runs a record reader by name, the merge gate) judges
+# each noted picker there: the one that asks whether a feature is announced to agents at all
+# (claude-config#3669) by the rules the library holds for it, and any other settled as none of its
+# business, once.
 #
-# WHAT IT DOES NOT DO. It does not read his answer, and a note approves nothing. The answer is in
+# WHAT IT DOES NOT DO. It does not read his answer, and a note records no answer. The answer is in
 # the payload this hook is handed, and it is deliberately not taken from there: a payload is
 # whatever the caller hands over, so a run of this hook by hand could say anything. His answer is
 # read from the transcript when a hook next asks the library.
@@ -36,10 +38,9 @@
 # IT SPEAKS ONLY WHEN THE NOTE COULD NOT BE WRITTEN: the record cannot be reached or appended to,
 # the hook was not handed the session, its transcript and the picker's id, or the library could not
 # be asked at all. That is the one case where an answer of his would be lost, and the hook still
-# cannot tell what the picker asked, so the notice says what reads his answer in for each of the
-# two pickers a note is read back for (his approval of an announcement's wording, and whether a
-# feature is announced to agents) and that nothing is lost if it asked anything else. It never
-# blocks: the picker is already answered. The notice
+# cannot tell what the picker asked, so the notice says what reads his answer in for the one
+# picker a hook reads a note back for (whether a feature is announced to agents) and that nothing
+# is lost if it asked anything else. It never blocks: the picker is already answered. The notice
 # goes through lib/hook-notice.sh as one JSON object on exit 0, with the same words for Dan
 # (systemMessage) and for the session (the additionalContext of PostToolUse), and on standard error
 # too, for the debug log.
@@ -60,11 +61,10 @@ HERE="$(cd "${HERE:-/}" && pwd)"
   printf '{"systemMessage": "%s (lib/hook-notice.sh is missing beside this hook)"}\n' "${1//[^A-Za-z0-9 .,:;()\/_=+#-]/}"; exit 0; }
 
 SAYS="The picker Dan just answered could not be noted on this Mac's record"
-# Two pickers are read back from a note (the library's NOTED_SOURCES): the one that asks him to
-# approve an announcement's wording, and the one that asks whether a feature is announced to agents
-# at all (claude-config#3669). The hook cannot tell which this was, so the one notice says what
-# reads his answer in for each.
-THEN="That matters only if the picker asked him one of two things. If it asked him to approve an announcement's wording: a merge of that pull request through lib/merge-when-ready.sh will not find his approval until a hook reads this session's transcript, which a command putting the label on does: \`gh pr edit <number> --add-label changelog/announce\`, run in this session. If it asked him whether a feature is announced to agents: a session that names no transcript of its own (a merge through lib/merge-when-ready.sh) will not find his answer until a hook reads this session's transcript, which a Bash call that runs create-milestone.sh or the dev update's gather.js by name does, and so does a merge typed in this session. Either way he does not need to be asked again. If the picker asked him anything else, nothing is lost and there is nothing to do."
+# One picker is read back from a note by a hook: the one that asks whether a feature is announced
+# to agents at all (claude-config#3669). The hook cannot tell whether this was it, so the notice
+# says what reads his answer in if it was.
+THEN="That matters only if the picker asked him whether a feature is announced to agents: a session that names no transcript of its own (a merge through lib/merge-when-ready.sh) will not find his answer until a hook reads this session's transcript, which a Bash call that runs create-milestone.sh or the dev update's gather.js by name does, and so does a merge typed in this session. He does not need to be asked again. If the picker asked him anything else, nothing is lost and there is nothing to do."
 # say <why>: the notice, for a failure that stops the library being asked at all. Nothing is parsed
 # on these paths, so a subagent's picker is told by the one key only a subagent's payload carries,
 # as a JSON key and never as text inside a question (where its quotes are escaped).

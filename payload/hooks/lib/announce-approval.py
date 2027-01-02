@@ -1,11 +1,29 @@
-"""Whether Dan approved the exact wording of an announcement (claude-config#3666).
+"""This Mac's record of announcements for agents (claude-config#3666, #6204).
 
-A pull request labelled changelog/announce carries the post for agents under `## Announcement`, and
-once it is live that post is drafted in the announcements channel. Dan's words for this feature: "it
-should ask me before applying the label". So the wording is approved by him, in a picker, after it
-was opened in front of him, and this file says whether a given wording is one he approved. The merge
-gate (require-changelog-tag.sh) asks it for every announce pull request, and announce-label-ask.sh
-asks it before the label goes on one.
+A pull request labeled changelog/announce carries the post for agents under `## Announcement`, and
+once it is live that post is drafted in the announcements channel. Nobody approves that wording
+before the merge (Dan, 2027-01-01, by picker: "Remove it", claude-config#6204): the post is only
+ever saved as a Slack draft that Dan sends, and he reads and changes it there. What runs now:
+  - the merge gate (require-changelog-tag.sh) judges the post by the gate's own rules and has this
+    file write a `used` line before the merge (mark_used): the repository, the pull request, the
+    hash of the wording it merges on and the issues it closes. lib/announce-compare.js reads those
+    lines (`list`) to say whether wording is what a pull request merged on.
+  - the label hook (announce-label-ask.sh) asks for the one hash of a wording (hash_of) and the
+    gate's verdict on it (refusal_of), and asks for no approval.
+  - whether a feature is announced to agents at all is still Dan's answer in a picker, read and
+    recorded here (WHETHER A FEATURE IS ANNOUNCED AT ALL, below).
+
+FROM HERE TO "WHETHER A FEATURE IS ANNOUNCED AT ALL" THIS DESCRIBES THE APPROVAL OF WORDING AS IT
+WAS ASKED UNTIL claude-config#6204, and the code that judged it (check, check with claim,
+HOW_TO_ASK, the reading of a wording picker), which no hook calls now. That code is kept, with its
+suite (hooks/test-announce-approval.sh), until claude-config#6216 removes it, so read the present
+tense below as the past. Two parts of it are still live as written: EVERY PICKER IS NOTED WHEN HE
+ANSWERS IT, which the picker about a feature relies on, and the shape of a `used` line.
+
+Dan's words for the feature as first built: "it should ask me before applying the label". So the
+wording was approved by him, in a picker, after it was opened in front of him, and this file said
+whether a given wording was one he approved. The merge gate asked it for every announce pull
+request, and announce-label-ask.sh asked it before the label went on one.
 
 HOW DAN IS ASKED. The session writes the post to a file, runs /no-ai-tells on it, runs
 `node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal <file>` and changes the wording
@@ -230,9 +248,10 @@ session's pickers from whatever transcript its standard input named and wrote wh
 made up transcript left a line saying Dan approved wording he never saw. So:
   - the command line a session can run, `list` and `check` without --claim, reads the record and
     nothing else: no standard input, no transcript, no picker, and it writes nothing.
-  - an approval is written only when a hook asks: the merge gate through `check --claim`, with the
-    payload Claude Code handed it, and the label hook in process (check() with a payload). The hook
-    that notes his answer (`answered`) writes a note and never an approval.
+  - an approval was written only when a hook asked: the merge gate through `check --claim`, with the
+    payload Claude Code handed it, and the label hook in process (check() with a payload). Neither
+    asks now (claude-config#6204), so nothing writes one. The hook that notes his answer
+    (`answered`) writes a note and never an approval.
   - whoever asks, a picker counts only from a session transcript (.jsonl) under the projects folder
     Claude Code keeps them in, beside the state folder the record is in (transcripts_dir). A
     transcript anywhere else is not read, and the answer names it and that folder.
@@ -250,21 +269,22 @@ it, as many as there are approvals, are the ones covered. So:
   - the pull request that used it may try its merge again without asking him;
   - a different pull request carrying the same wording is not approved, and asks him again;
   - a `used` line approves nothing by itself: with no approval behind it, it covers nothing.
-The merge gate asks with claim: holding a lock on the record (flock, which a holder that dies
-releases), it reads the record again, decides, and writes the pull request's claim, a `used` line
+The merge gate asked with claim: holding a lock on the record (flock, which a holder that dies
+releases), it read the record again, decided, and wrote the pull request's claim, a `used` line
 with "claim": true, in that same hold, so of two pull requests reaching the gate at once on one
-approval exactly one is let through. When the claim cannot be written the merge is REFUSED, saying
-what could not be written and where (Dan, 2026-11-25, by picker: "Refuse the merge"): the next pull
-request with the same wording could not be told from this one. The claim is written whoever makes
-the call, a subagent included, since a merge by anyone uses the approval. The label hook asks
-without claim and writes no use: it passes the pull request's number when the command names one,
-and a command naming none (a create) is approved only while an approval is unused.
+approval exactly one was let through. When the claim could not be written the merge was REFUSED,
+saying what could not be written and where (Dan, 2026-11-25, by picker: "Refuse the merge"): the
+next pull request with the same wording could not be told from this one. The label hook asked
+without claim and wrote no use.
 
-After the claim the merge gate reads the issues the pull request closes and adds a `used` line
-naming each with its milestone, for the later check that a feature Dan said yes to announcing does
-not finish under another label (or one saying why they could not be read). These lines are written
-BEFORE the merge runs, so they say the gate let the merge go ahead, never that GitHub merged it: a
-reader that needs "merged" asks GitHub about the pull request.
+WHAT THE MERGE GATE WRITES NOW (claude-config#6204). It asks for no approval and writes no claim.
+It reads the issues the pull request closes and has mark_used write a `used` line naming the
+wording's hash and each issue with its milestone, for the later check that a feature Dan said yes
+to announcing does not finish under another label (or a line saying why they could not be read).
+When the line cannot be written the merge is still REFUSED, saying what could not be written and
+where. The line is written whoever makes the call, a subagent included, and BEFORE the merge runs,
+so it says the gate let the merge go ahead, never that GitHub merged it: a reader that needs
+"merged" asks GitHub about the pull request.
 
 WHAT IT CANNOT SEE. A write to the file, between the open and his answer, by something the
 transcript does not name it in (a script building the name at run time, a subagent's own tools).
@@ -369,7 +389,9 @@ notes his answer:
   announce-approval.py check --repo <owner/name> --hash <sha256> [--pr <number>]
                                                                      the record's answer; standard input is not read
   announce-approval.py check --repo <owner/name> --hash <sha256> --pr <number> --claim
-                                                                     the hook payload on standard input
+                                                                     the hook payload on standard input; the
+                                                                     merge gate's until claude-config#6204,
+                                                                     and no hook's now
   announce-approval.py used --repo <owner/name> --hash <sha256> --pr <number> [--closes <json>] [--unread <why>]
   announce-approval.py answered                                      the PostToolUse payload on standard input
 And four about whether a feature is announced (claude-config#3669, #3805), each reading the record
@@ -517,10 +539,13 @@ def how_to_ask_feature(repo, feature, milestone=None):
             "beside it.")
 
 
-# What the command line without --claim says beside "not approved", so a session that has just asked
-# him is not told his answer does not exist.
-RECORD_ONLY = ("this command reads the record only: a picker of his in this session is read, and written to the "
-               "record, when a hook asks, which is when the label goes on or the merge runs")
+# What the command line without --claim says beside "not approved", so a session that runs it is not
+# sent to ask him for an approval nothing reads (claude-config#6204).
+RECORD_ONLY = ("this command reads the record only, and no hook reads or records an approval of wording any more "
+               "(claude-config#6204): the merge records the wording the pull request carries, and nobody approves "
+               "it beforehand")
+NOTHING_TO_ASK = ("Do not ask Dan to approve the wording: a changelog/announce pull request merges once its post "
+                  "passes the merge gate's own rules, which `" + JUDGE_COMMAND + "` judges.")
 
 
 _PARTS = {}
@@ -637,7 +662,7 @@ def read_record():
     except FileNotFoundError:
         return [], None
     except OSError as e:
-        return None, ("the record of the wording Dan approved, " + path + ", could not be read ("
+        return None, ("this Mac's record of announcements, " + path + ", could not be read ("
                       + type(e).__name__ + ")")
     out = []
     for line in raw.split("\n"):
@@ -742,7 +767,7 @@ def _covers(count, users, pr):
 
 
 def _unwritable(path, e):
-    return ("the record of the wording Dan approved, " + path + ", could not be written ("
+    return ("this Mac's record of announcements, " + path + ", could not be written ("
             + type(e).__name__ + (": " + e.strerror if e.strerror else "") + ")")
 
 
@@ -762,7 +787,7 @@ def _append(entries):
     except OSError as e:
         return _unwritable(path, e)
     if written != len(data):
-        return ("the record of the wording Dan approved, " + path + ", took only " + str(written) + " of the "
+        return ("this Mac's record of announcements, " + path + ", took only " + str(written) + " of the "
                 + str(len(data)) + " bytes written to it")
     return None
 
@@ -1874,6 +1899,7 @@ def check(repo, digest, payload, pr=None, claim=False):
         # transcript is read, so nothing a caller hands over can be taken for his answer, and
         # nothing is written.
         found, untaken, closed, unlooked = [], [], [], RECORD_ONLY
+        out["how"] = NOTHING_TO_ASK
         entries, unreadable = read_record()
     else:
         found, untaken, closed, unlooked, entries, unreadable = _harvest(payload, out["notes"], key)
@@ -1950,19 +1976,29 @@ def check(repo, digest, payload, pr=None, claim=False):
 def mark_used(repo, digest, pr, closes=None, unread=None):
     """Record that the merge gate let pull request pr of repo through on digest: None, or why the
     line could not be written. closes is [{issue, milestone}] for the issues it closes, or None with
-    unread saying why they could not be read. Beside its claim (check, with claim), one pull request
-    and one wording get at most two lines: one saying its issues could not be read, when that came
-    first, and one naming them. A merge tried again adds nothing it already said, and an unread line
-    never follows a read one."""
+    unread saying why they could not be read. The latest line of a pull request is the wording it
+    merged on (lib/announce-compare.js, claimedWording), so a line is written whenever that latest
+    line holds another hash, wording the pull request recorded before included. While the latest
+    holds this hash, one wording gets at most two lines (beside a claim line from before
+    claude-config#6204, which no hook writes now): one
+    saying its issues could not be read, when that came first, and one naming them. A merge tried
+    again adds nothing it already said, and an unread line never follows a read one."""
     key = repo_key(repo)
     if key is None or not isinstance(digest, str) or not SHA.fullmatch(digest) or not isinstance(pr, int):
         return "the used line names no repository as owner/name, no hash or no pull request number"
     entries, why = read_record()
     if entries is None:
         return why
-    mine = [e for e in entries
-            if e.get("kind") == "used" and e.get("repo") == key and e.get("hash") == digest and e.get("pr") == pr
-            and e.get("claim") is not True]
+    mine = []
+    for e in entries:
+        if e.get("kind") != "used" or e.get("repo") != key or e.get("pr") != pr:
+            continue
+        if not isinstance(e.get("hash"), str) or not e.get("hash"):
+            continue
+        if e.get("hash") != digest:
+            mine = []
+        elif e.get("claim") is not True:
+            mine.append(e)
     if any(e.get("closes") is not None for e in mine) or (closes is None and mine):
         return None
     return _append([{"kind": "used", "repo": key, "hash": digest, "pr": pr, "closes": closes,
@@ -2684,8 +2720,8 @@ def finishes(repo, pr, answer, payload=None, unmerged=(), spent=None):
             why.append("about " + (json.dumps(u["feature"]) if u["feature"] else "a feature it did not name") + ": " + u["why"])
     out["state"] = "owed"
     out["why"] = ". ".join(w.rstrip(".") for w in why) + "."
-    out["how"] = ("Either label this pull request changelog/announce, with its post under `## Announcement` in wording "
-                  "he approved, or " + ". Or ".join(h.rstrip(".") for h in how) + ".")
+    out["how"] = ("Either label this pull request changelog/announce, with its post under `## Announcement`, or "
+                  + ". Or ".join(h.rstrip(".") for h in how) + ".")
     return out
 
 
@@ -2785,8 +2821,8 @@ def main(argv):
     command, args = (argv[1] if len(argv) > 1 else ""), argv[2:]
     if command == "check":
         # Without --claim this is the question a session can ask: the record only, with standard
-        # input not read at all. With it, it is the merge gate's, which carries the payload Claude
-        # Code handed the gate (claude-config#3703).
+        # input not read at all. With it, it was the merge gate's until claude-config#6204, which
+        # carried the payload Claude Code handed the gate (claude-config#3703). No hook runs it now.
         payload = None
         if "--claim" in args:
             try:
