@@ -2802,7 +2802,23 @@ for one) is still asked once at bedtime and closed if unanswered.
   merges can still both be let through where both asks read the night after both have written and
   neither merge has landed, which takes both to be sent again in the same instant once each is
   older than the five minutes. A held call is taken off the morning's list only in the session that
-  sends it again, in the same words.
+  sends it again, in the same words, and since #6133 only once that call has run: `noLongerHeld` in
+  `hooks/register.ts` is the one place a row comes off for having run, and it is asked after the
+  call comes back, for every call sleep mode let through, a merge or not. Until then the row came
+  off as this hook let the call through, before the hooks beneath had answered, so a merge another
+  guard then refused was lost to the morning. The row is found by the key it was kept under: the
+  command's text, or the tool and its input for a connector's call. A call a hook beneath refuses,
+  one that throws and one that comes back as an error keep their row. A refusal at Claude Code's
+  permission prompt or by auto mode's check reaches this hook as an errored result with no deny,
+  as a command that ran and failed does (#3811), so it keeps the row too. A row kept as banned
+  never comes off this way, whatever else it carries, and the reader's own refusal of a database
+  change is kept as banned. A row with the mark of a database change (#6116) that is not banned
+  comes off once its call ran in the foreground. Started in the background (`run_in_background`,
+  or a result that names a `backgroundTaskId`) it stays, since nothing shows it ran; a merge or a
+  workflow start comes off either way, as the merge helper always runs in the background. Sleep
+  mode is read again once the call is back, and a call that ended after sleep mode did leaves its
+  row, so the morning still names it. Taking a row off never changes the call's result, and a
+  list that cannot be written is logged.
 - A workflow started, and a run rerun, where the repository may not deploy (#4925, #4919,
   `hooks/mergedeploy.ts` and `hooks/nightruns.ts`). The workflow rule applies to a repository
   whose night entry is merge only. The rerun rule applies to every repository that may not deploy
@@ -2980,7 +2996,7 @@ for one) is still asked once at bedtime and closed if unanswered.
   (`ONE_RERUN`, `ONE_START`), a rerun that could not be read, a repository to name in the
   command, and a start that could not be read where the entry lists a workflow and the start
   does not name another. The corrected
-  call has other text, and the morning's row is taken away only by the same text going through
+  call has other text, and the morning's row is taken away only by the same text having run
   (`noLongerHeld`), so a kept row would have offered Dan a rerun or a start that already ran
   (the review of f42309729). None of those refusals says the call waits for the morning, and its
   card says Claude sends it again the way the refusal says. Every other refusal is kept: one

@@ -517,6 +517,10 @@ export type Opts = {
   vanishOnSpawn?: string
   /** A tool call naming this text is refused by a guard beneath the mod (#1108). */
   refusedBeneath?: string
+  erroredBeneath?: string
+  throwsBeneath?: string
+  backgroundedBeneath?: string
+  whileRunning?: (said: string) => void
   /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
   monitorNoTask?: string[]
   /**
@@ -1243,7 +1247,13 @@ export const world = (on: On, o: Opts = {}) => {
     const command = (e as { command?: string }).command
     // A call a guard beneath refuses (#1108): it never ran, so it wrote nothing.
     if (o.refusedBeneath && String(command ?? (e as { file_path?: string }).file_path).includes(o.refusedBeneath)) return { deny: 'refused beneath' } as never
-    w.reached.push(String(command ?? (e as { file_path?: string }).file_path ?? e.tool))
+    const said = String(command ?? (e as { file_path?: string }).file_path ?? e.tool)
+    o.whileRunning?.(said)
+    if (o.throwsBeneath && said.includes(o.throwsBeneath)) throw new Error('the tool threw')
+    w.reached.push(said)
+    if (o.erroredBeneath && said.includes(o.erroredBeneath)) return { isError: true, result: 'Exit code 1', text: 'Exit code 1' } as never
+    if ((e as { run_in_background?: unknown }).run_in_background === true) return { result: { stdout: '', stderr: '' }, text: 'Command running in background with ID: bash_1' } as never
+    if (o.backgroundedBeneath && said.includes(o.backgroundedBeneath)) return { result: { stdout: '', stderr: '', backgroundTaskId: 'bash_2' }, text: 'ran' } as never
     // A Monitor's task, named as Claude Code's result names it, here by the call's own id so a test
     // can list it in a stop's background_tasks under that id.
     if (e.tool === 'Monitor') {

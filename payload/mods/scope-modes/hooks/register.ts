@@ -3267,11 +3267,16 @@ const keepForWake = ($: EngineInterface, h: HeldItem) =>
     if (row === was) return held
     return was ? held.map(x => (x.call === h.call ? row : x)) : [...held, row]
   })
-const noLongerHeld = async ($: EngineInterface, raw: string, what: string): Promise<void> => {
+const startedInBackground = (input: Record<string, unknown>, result: unknown): boolean =>
+  input.run_in_background === true || typeof (result as { backgroundTaskId?: unknown } | undefined)?.backgroundTaskId === 'string'
+const noLongerHeld = async ($: EngineInterface, call: string, inBackground: boolean): Promise<void> => {
+  const ran = (h: HeldItem) => h.call === call && !h.banned && (h.database === undefined || !inBackground)
   try {
-    if ((await heldList($)).some(h => h.call === raw && !isRefused(h))) await changeHeld($, list => list.filter(h => h.call !== raw || isRefused(h)))
+    if (!(await heldList($)).some(ran)) return
+    if ((await sleepNow($)).state !== 'asleep') return
+    await changeHeld($, list => list.filter(h => !ran(h)))
   } catch (err) {
-    $.ui.log(`scope-modes: ${what} let through could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
+    $.ui.log(`scope-modes: a held call that then ran could not be taken off what this session held overnight (${msg(err)}); the morning may still name it`, { to: 'debug' })
   }
 }
 const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
@@ -7084,7 +7089,7 @@ export const register: Register = on => {
     // An overnight proposal being filed (#1389), claimed for this session first: where it is
     // recorded filed once gh made it. The words are a cheap first look; the reader decides.
     let filing: { dir: string } | null = null
-    const go = async (cleanups: readonly ScopeModesCleanup[] = []) => {
+    const go = async (cleanups: readonly ScopeModesCleanup[] = [], letThroughAsleep = false) => {
       // The morning picker this mod built (#4561), told to the letter by what its own state keeps:
       // its rows are read from it, and never by the numbers in a label.
       let ownMorning: KeptMorning | undefined
@@ -7145,6 +7150,7 @@ export const register: Register = on => {
       if (working && !r.deny) await noteOwnWork($, raw, working)
       // A call refused here or beneath never ran, so it wrote nothing (#1108).
       if (mayWrite && !r.deny) await noteWritten($, tool, input, raw, stashed)
+      if (letThroughAsleep && !r.deny && !r.isError) await noLongerHeld($, heldCall(tool, input, raw), startedInBackground(input, r.result))
       // The same call as one the check gave no verdict on tonight (#3158), watched for its result
       // once nothing here or beneath turned it away; a refusal by the check still to come forgets it.
       if (refusedCalls.size && toolUseId && !r.deny) {
@@ -7321,7 +7327,6 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${stopped.what}: ${stopped.why}.`, safeWay: stopped.again ? 'Claude sends the same command again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: stopped.deny }
       }
-      await noLongerHeld($, raw, 'a workflow start or rerun')
     }
     // Asked last, once nothing else refuses the call, so the night's record holds only merges that
     // were let through (#4920). A stop that throws refuses, as every check here does.
@@ -7345,9 +7350,8 @@ export const register: Register = on => {
         await $.modkit.blocked({ toolUseId, guard: 'Asleep', reason: `Asleep, so this would not ${held.what}: ${held.why}.`, safeWay: held.again ? 'Claude sends the merge again as the refusal says.' : 'Claude leaves it for the morning report.' })
         return { deny: held.deny }
       }
-      await noLongerHeld($, raw, 'a merge')
     }
-    return go(verdict?.cleanups ?? [])
+    return go(verdict?.cleanups ?? [], asleep)
     // #3655: a hook cut for time, or one that throws outside the try above, is refused here. A
     // TaskStop is the one call this catch does not refuse (`mine`): by the same decision (#1495,
     // "when scope modes' own check of a TaskStop errors, the stop is let through") the catch answers
