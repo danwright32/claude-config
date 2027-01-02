@@ -737,8 +737,9 @@ def _base(word):
     return word.rsplit("/", 1)[-1]
 
 
-FETCHERS = ("npx", "bunx")
-FETCHES_A_PACKAGE = FETCHERS + ("pnpx", "pnpm")
+FILES_ARE_READ_THROUGH = ("npx", "bunx")
+FETCHERS = FILES_ARE_READ_THROUGH + ("pnpx",)
+FETCHES_A_PACKAGE = FETCHERS + ("pnpm",)
 
 
 def _package(word):
@@ -1978,18 +1979,24 @@ def night_client(finding):
     return None
 
 
-def _past_fetchers(words):
+FETCHER_FLAGS_WITH_NO_VALUE = ("-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent", "--verbose",
+                               "--offline", "--prefer-offline", "--bun", "--")
+
+
+def _past_fetchers(words, fetchers=FETCHERS):
     fetched = False
     while words:
         prog = _base(words[0])
-        if prog in FETCHERS:
+        if prog in fetchers:
             rest = words[1:]
         elif prog == "pnpm" and words[1:2] == ["dlx"]:
             rest = words[2:]
         else:
             break
-        words, fetched = [w for k, w in enumerate(rest) if k or not w.startswith("-")], True
-    return [_package(words[0])] + words[1:] if fetched and words else words
+        words, fetched = [w for k, w in enumerate(rest) if k or w not in FETCHER_FLAGS_WITH_NO_VALUE], True
+    if not fetched or not words:
+        return words
+    return ["--" if words[0].startswith("-") else _package(words[0])] + words[1:]
 
 
 FEEDS_A_COMMAND = {"xargs": "its input", "parallel": "its input or the words after `:::`"}
@@ -2045,7 +2052,9 @@ def _client_file(here, name):
 
 
 def _run_files(words, here, sw, depth=0):
-    words = _past_fetchers(words)
+    fetched = _past_fetchers(words, FILES_ARE_READ_THROUGH)
+    if fetched and _base(fetched[0]) in CLIENTS:
+        words = fetched
     if not words:
         return []
     prog = _base(words[0])
@@ -2129,46 +2138,111 @@ def plain_run(command, sw, cwd):
     return None if workdir is None else (workdir, flags)
 
 
-NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT = "target", "through", "beside"
+NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, BESIDE_AN_UNKNOWN = "target", "through", "beside", "unknown"
+SET_IN_FRONT, NOT_PLAIN, READ_ANOTHER_WAY = "front", "plain", "operator"
+SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
+START_AND_STATUS_VALUED = {"-x", "--exclude", "--override-name"}
+ARGUMENTS_ARE_DATA = ("cd", "echo", "pwd", "true", "ls", "mkdir", "sleep")
+GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
+GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
+QUOTED = "\0"
+QUOTED_AS_WRITTEN = re.compile(r"'[^'$`\0]*'|\"[^\"$`\\\0]*\"")
+PLAIN_WORDS = re.compile(r"(?:[A-Za-z0-9_./:@=,+%*?\0 \t\n-]|(?<![^ \t\n])~/|(?<![^ \t\n])2>&1(?![^ \t\n;])|&&|\|\||;)*")
+SHELL_READS_ANOTHER_WAY = re.compile(r">&?[|!]|<\d*-\d*>")
+STARTS_WITH_EQUALS = re.compile(r"(?:^|\s)=")
+PATTERN_MAY_BECOME_AN_OPTION = re.compile(r"(?:^|\s)(?:[-" + QUOTED + r"]\S*)?[*?]")
+THE_SHELL_WRITES_THE_WORD = re.compile(r"[\[{(^]|\S#")
 
 
 def _is_up(words):
+    words = " ".join(words).split()
     return any(list(pair) in LOCAL_BY_DEFAULT for pair in zip(words, words[1:]))
+
+
+def _is_plain(command):
+    unquoted = QUOTED_AS_WRITTEN.sub(QUOTED, command)
+    return bool("\0" not in command and PLAIN_WORDS.fullmatch(unquoted)
+                and not STARTS_WITH_EQUALS.search(unquoted) and not PATTERN_MAY_BECOME_AN_OPTION.search(unquoted))
+
+
+def _a_word_may_become_a_flag(sent):
+    unquoted = QUOTED_SPAN.sub(QUOTED, sent)
+    return bool(THE_SHELL_WRITES_THE_WORD.search(unquoted) or PATTERN_MAY_BECOME_AN_OPTION.search(unquoted))
+
+
+def _runs_nothing_it_is_handed(text, sw):
+    words = sw.command_words(text)
+    if not words:
+        return False
+    git_run = sw.git_command(words)
+    if git_run is not None:
+        sub, _, after = git_run
+        bare = "/" not in words[0] and words[1:] == [sub] + after
+        return bare and sub in GIT_ARGUMENTS_ARE_DATA and not any(_abbreviates(w, GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM) for w in after)
+    return words[0] in ARGUMENTS_ARE_DATA
+
+
+def _abbreviates(word, flags):
+    name = word.split("=", 1)[0]
+    return len(name) > 2 and any(flag.startswith(name) for flag in flags)
 
 
 def _not_local(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
-    faults, local = [], False
+    faults, local, named_outside, through_pnpx, unknown, headed = [], False, False, False, None, None
     try:
         if sw.read_crudely(command, here):
             return [(NOT_ITS_OWN_COMMAND, "")]
         for _, text, wrapper, why, _ in sw.every_command(command, here):
-            if not CLIENT_WORD.search(text):
-                continue
+            names = bool(CLIENT_WORD.search(text))
             shown = " ".join(text.split())[:80]
+            if not (why or wrapper) and _runs_nothing_it_is_handed(text, sw):
+                named_outside = named_outside or names
+                continue
+            if not names:
+                unknown = shown if unknown is None else unknown
+                continue
             if why or wrapper:
                 faults.append((NOT_ITS_OWN_COMMAND, shown))
                 continue
-            words = _past_fetchers(sw.command_words(strip_redirects(sw.command_rest(text, [])[0])))
-            if not words or any("$" in w or "`" in w for w in words):
+            runners = []
+            rest, settings = sw.command_rest(text, runners)
+            sent = strip_redirects(rest)
+            words = _past_fetchers(sw.command_words(sent))
+            through_pnpx = through_pnpx or words != _past_fetchers(sw.command_words(sent), FILES_ARE_READ_THROUGH)
+            if words and _base(words[0]) == "supabase" and _a_word_may_become_a_flag(sent):
                 faults.append((NOT_ITS_OWN_COMMAND, shown))
                 continue
-            if _base(words[0]) != "supabase":
+            if not words or any("$" in w or "`" in w for w in words) or _base(words[0]) != "supabase":
                 faults.append((NOT_ITS_OWN_COMMAND if _is_up(words) else BESIDE_A_CLIENT, shown))
                 continue
+            if (settings or runners) and headed is None:
+                headed = shown
             path, flags = _supabase_words(words, SUPABASE_VALUED)
             targets = sorted({name for name, _, _ in flags} & SUPABASE_TARGETS)
             if targets:
                 faults.append((NAMES_A_TARGET, targets[0]) if _is_up(path) else (BESIDE_A_CLIENT, shown))
                 continue
-            at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-            if not _flag_on(flags, "--local") and (at is None or path[at:at + 2] not in LOCAL_BY_DEFAULT):
+            if _flag_on(flags, "--local") or path[:2] in LOCAL_BY_DEFAULT:
+                local = True
+            elif _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
+                named_outside = True
+            else:
                 faults.append((BESIDE_A_CLIENT, shown))
-                continue
-            local = True
     except Exception:
         return [(NOT_ITS_OWN_COMMAND, "")]
-    return faults if faults or local else [(NOT_ITS_OWN_COMMAND, "")]
+    if not local:
+        return faults or [(NOT_ITS_OWN_COMMAND, "")]
+    operator = SHELL_READS_ANOTHER_WAY.search(QUOTED_SPAN.sub(QUOTED, command))
+    if operator:
+        faults.append((READ_ANOTHER_WAY, operator.group(0)))
+    if (named_outside or through_pnpx) and not _is_plain(command):
+        faults.append((NOT_PLAIN, ""))
+    if named_outside and headed is not None:
+        faults.append((SET_IN_FRONT, headed))
+    if named_outside and unknown is not None:
+        faults.append((BESIDE_AN_UNKNOWN, unknown))
+    return faults
 
 
 def supabase_runs_local(command, sw, cwd):
@@ -2177,7 +2251,7 @@ def supabase_runs_local(command, sw, cwd):
 
 def why_up_is_not_local(command, sw, cwd):
     faults = _not_local(command, sw, cwd)
-    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT):
+    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, READ_ANOTHER_WAY, BESIDE_A_CLIENT, SET_IN_FRONT, BESIDE_AN_UNKNOWN, NOT_PLAIN):
         for fault in faults:
             if fault[0] == kind:
                 return fault

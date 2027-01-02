@@ -12,13 +12,11 @@ export type DesignRoundSubject = {
   carriedFrom?: string
 }
 
-/** A look changing edit refused until Dan answers "Skip design rounds for this issue?" or settles a round (#978). */
 export type DesignRoundPending = {
   /** The refused call's tool_use_id, which the dialog's `metadata.source` names. */
   id: string
   /** The tool the refused call used. */
   tool: string
-  /** The files it would change how they look, as Dan reads them. */
   files: string[]
   /** What has no settled round and no skip yet; Dan's Skip them answers every one. */
   subjects: DesignRoundSubject[]
@@ -28,8 +26,8 @@ export type DesignRoundPending = {
   key: string
   /** The call written out whole (rules.ts callText), which a pass must match exactly, the key being a hash. */
   call: string
-  /** Set when a subagent's call was refused: the agent is told to make the change again, not the main loop. */
   agent?: true
+  found?: { files: string[]; digest: string }
 }
 
 /** Dan's Not a look change for one refused call (#1010), kept in the mod's store under `pass:<its key>`. */
@@ -48,6 +46,7 @@ export type DesignRoundPass = {
   onScreen: string
   /** The call written out whole (rules.ts callText): only a call whose own text this is goes through. */
   call: string
+  foundDigest?: string
 }
 
 /**
