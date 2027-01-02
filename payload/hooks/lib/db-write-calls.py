@@ -1994,7 +1994,9 @@ def _past_fetchers(words, fetchers=FETCHERS):
         else:
             break
         words, fetched = [w for k, w in enumerate(rest) if k or w not in FETCHER_FLAGS_WITH_NO_VALUE], True
-    return [_package(words[0])] + words[1:] if fetched and words else words
+    if not fetched or not words:
+        return words
+    return ["--" if words[0].startswith("-") else _package(words[0])] + words[1:]
 
 
 FEEDS_A_COMMAND = {"xargs": "its input", "parallel": "its input or the words after `:::`"}
@@ -2137,7 +2139,7 @@ def plain_run(command, sw, cwd):
 
 
 NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, BESIDE_AN_UNKNOWN = "target", "through", "beside", "unknown"
-SET_IN_FRONT, NOT_PLAIN = "front", "plain"
+SET_IN_FRONT, NOT_PLAIN, READ_ANOTHER_WAY = "front", "plain", "operator"
 SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
 START_AND_STATUS_VALUED = {"-x", "--exclude", "--override-name"}
 ARGUMENTS_ARE_DATA = ("cd", "echo", "pwd", "true", "ls", "mkdir", "sleep")
@@ -2146,7 +2148,7 @@ GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
 QUOTED = "\0"
 QUOTED_AS_WRITTEN = re.compile(r"'[^'$`\0]*'|\"[^\"$`\\\0]*\"")
 PLAIN_WORDS = re.compile(r"(?:[A-Za-z0-9_./:@=,+%*?\0 \t\n-]|(?<![^ \t\n])~/|(?<![^ \t\n])2>&1(?![^ \t\n;])|&&|\|\||;)*")
-SHELL_READS_ANOTHER_WAY = re.compile(r">[|!]|<\d*-\d*>")
+SHELL_READS_ANOTHER_WAY = re.compile(r">&?[|!]|<\d*-\d*>")
 STARTS_WITH_EQUALS = re.compile(r"(?:^|\s)=")
 PATTERN_MAY_BECOME_AN_OPTION = re.compile(r"(?:^|\s)(?:[-" + QUOTED + r"]\S*)?[*?]")
 THE_SHELL_WRITES_THE_WORD = re.compile(r"[\[{(^]|\S#")
@@ -2231,8 +2233,9 @@ def _not_local(command, sw, cwd):
         return [(NOT_ITS_OWN_COMMAND, "")]
     if not local:
         return faults or [(NOT_ITS_OWN_COMMAND, "")]
-    if SHELL_READS_ANOTHER_WAY.search(QUOTED_SPAN.sub(QUOTED, command)):
-        faults.append((NOT_ITS_OWN_COMMAND, ""))
+    operator = SHELL_READS_ANOTHER_WAY.search(QUOTED_SPAN.sub(QUOTED, command))
+    if operator:
+        faults.append((READ_ANOTHER_WAY, operator.group(0)))
     if (named_outside or through_pnpx) and not _is_plain(command):
         faults.append((NOT_PLAIN, ""))
     if named_outside and headed is not None:
@@ -2248,7 +2251,7 @@ def supabase_runs_local(command, sw, cwd):
 
 def why_up_is_not_local(command, sw, cwd):
     faults = _not_local(command, sw, cwd)
-    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, SET_IN_FRONT, BESIDE_AN_UNKNOWN, NOT_PLAIN):
+    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, READ_ANOTHER_WAY, BESIDE_A_CLIENT, SET_IN_FRONT, BESIDE_AN_UNKNOWN, NOT_PLAIN):
         for fault in faults:
             if fault[0] == kind:
                 return fault

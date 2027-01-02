@@ -769,7 +769,8 @@ for fetcher in npx pnpx bunx "pnpm dlx"; do
   for flag in -y --yes --no --no-install -q --quiet -s --silent --verbose --offline --prefer-offline --bun; do
     run "a migration up through $fetcher behind a flag known to take no value goes ahead: $flag" "$PASSES" "$fetcher $flag supabase migration up"
   done
-  for flag in --package=x -p=x --call=x -c --shell-mode -p --package --call -C --dir --filter --reporter -w --workspace --cwd --registry --not-a-flag-we-know; do
+  for flag in --package=x -p=x --call=x -c --shell-mode -p --package --call -C --dir --filter --reporter -w --workspace --cwd --registry --not-a-flag-we-know \
+    --registry=https://example.com/supabase --prefix=apps/supabase --workspace=packages/supabase -C/supabase; do
     run "a migration up behind a flag that has $fetcher fetch another package, hands its words to a shell, or may take the next word as its value, is not read as local: $flag" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "$fetcher $flag supabase migration up"
   done
 done
@@ -956,6 +957,14 @@ supabase config push migration up && supabase migration up
 supabase migration up >| f --linked
 supabase migration up >! f --linked
 supabase migration up <-> --linked
+supabase migration up >&| f --linked
+supabase migration up >>&| f --linked
+npx supabase migration up >&| f --linked
+npx --registry=https://example.com/supabase migration up
+pnpx --prefix=apps/supabase migration up
+bunx --cwd=apps/supabase migration up
+pnpm dlx --workspace=packages/supabase migration up
+npx --registry=https://example.com/supabase db push --local
 supabase start -x studio --linked && supabase migration up
 supabase start -x studio db push && supabase migration up
 supabase -x start db push && supabase migration up
@@ -971,6 +980,15 @@ run "a migration up beside a command the reader does not know, in a call that na
 lacks "and no other command is said to name a database client, since make deploy names none" "another command in the call names a database client" Bash "$(bash_in "$UNKNOWN_BESIDE")" "$PROJ" "$NONE_T"
 lacks "nor is it said to go to a database that is not on this Mac" "not on this Mac" Bash "$(bash_in "$UNKNOWN_BESIDE")" "$PROJ" "$NONE_T"
 run "the same is said of one beside supabase start and a command the reader does not know" 'refuse|False|True|run supabase migration up|*does not know to reach no database (make build)*names a database client outside the run*' "make build && supabase start && supabase migration up"
+while IFS= read -r OPERATOR; do
+  run "a migration up in a call that holds a redirection the shell reads another way is refused in words that are true of it: supabase migration up $OPERATOR f" 'refuse|False|True|run supabase migration up|*holds `'"$OPERATOR"'`, which the shell and this reader take in different ways*send `supabase migration up` alone*' "supabase migration up $OPERATOR f"
+  lacks "and it is not said that another program or a shell runs it: $OPERATOR" "another program or a shell runs it" Bash "$(bash_in "supabase migration up $OPERATOR f")" "$PROJ" "$NONE_T"
+done <<'OPERATORS'
+>|
+>&|
+>!
+<->
+OPERATORS
 SET_IN_FRONT='cd supabase && SUPABASE_DB_URL=postgres://h/d supabase migration up'
 run "a migration up with a setting in front, in a call that names a client outside the run, is refused in words that are true of it" 'refuse|False|True|run supabase migration up|*a setting or another program in front of it (SUPABASE_DB_URL=postgres://h/d supabase migration up)*names a database client outside the run*send `supabase migration up` alone*' "$SET_IN_FRONT"
 lacks "and it is not said to be beside a command the reader does not know" "does not know to reach no database" Bash "$(bash_in "$SET_IN_FRONT")" "$PROJ" "$NONE_T"

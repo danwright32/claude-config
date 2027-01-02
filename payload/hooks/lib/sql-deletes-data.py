@@ -712,8 +712,12 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
                 return _refuse("run supabase migration up", "it goes to a database that is not on this Mac (it "
                                "carries " + shown + "), and which files it applies there is not something this "
                                "reader can tell; use `supabase db push`, after its dry run", False, True)
+            if kind == calls.READ_ANOTHER_WAY:
+                return _refuse("run supabase migration up", "the call holds `" + shown + "`, which the shell and this "
+                               "reader take in different ways, so which words the run is handed could not be told; "
+                               "send `supabase migration up` alone", False, True)
             if kind == calls.BESIDE_A_CLIENT:
-                return _refuse("run supabase migration up", "another command in the call names a database client ("
+                return _refuse("run supabase migration up","another command in the call names a database client ("
                                + shown + ") and is not one this reader knows to reach no database, so the run is "
                                "not taken to stay on this Mac; send `supabase migration up` alone", False, True)
             if kind == calls.SET_IN_FRONT:

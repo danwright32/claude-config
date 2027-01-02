@@ -26160,11 +26160,12 @@ as `migration up` is, and a client fetched at a named version (`npx supabase@lat
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
 reads `npx`, and since #6106 so does the reader when it asks where a run goes: `pnpx supabase
-migration up` and `pnpx supabase db push --local` are runs on this Mac. Two things the reader
-follows through none of them. A flag that has the fetcher fetch another package or hand its words
-to a shell (`-p`, `--package`, `-c`, `--call`, `--shell-mode`, or any flag written with `=`) makes
-the run one another program runs. And a statement file sent through `pnpx` still counts as unread
-when a later push is judged, as does one behind such a flag. Whatever the night judge
+migration up` and `pnpx supabase db push --local` are runs on this Mac. A run behind a flag
+that is not on the list `FETCHER_FLAGS_WITH_NO_VALUE` is read as one another program runs, since
+such a flag can have the fetcher fetch another package, hand its words to a shell or take the next
+word as its value (`-p`, `--package`, `-c`, `--call`, `--registry=...`). A statement file sent
+behind such a flag, or through `pnpx` at all, counts as unread when a later push is judged; the
+reader does read one sent through `npx`, `bunx` or `pnpm dlx`. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -26288,14 +26289,16 @@ What the reader counts as deleting, and as a change it cannot tell:
   named by a shell variable, gone, or handed to a client another program carries, `docker exec`
   or `ssh`, counts as unread), `--db-url`, `--include-seed`,
   `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
-  migration up` that is not told to stay on this Mac. Its refusal says which of five it was: it
+  migration up` that is not told to stay on this Mac. Its refusal says which of seven it was: it
   carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
   names a database client and is not one the reader knows to reach no database (`psql -c 'select
   1' && supabase migration up`), another program or a shell runs it (`bash -c`, `doppler run --`),
   a run has a setting or another program in front of it in a call that names a client outside the
-  run (`cd supabase && SUPABASE_DB_URL=... supabase migration up`), or it is beside a command the
+  run (`cd supabase && SUPABASE_DB_URL=... supabase migration up`), it is beside a command the
   reader does not know in such a call (`make deploy && echo supabase && supabase migration up`,
-  where `make deploy` names none). The last four say to send `supabase migration up` alone.
+  where `make deploy` names none), such a call or a run through `pnpx` holds more than plain words
+  (`pnpx supabase migration up > out.txt`), or the call holds a redirection that zsh and the reader
+  take in different ways (`supabase migration up >| out.txt`). All but the first say to send `supabase migration up` alone.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
   `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
   another matter, below), and dropping a
@@ -26315,7 +26318,7 @@ What the reader counts as deleting, and as a change it cannot tell:
   a parenthesis, a bracket, a `^` or a `#` inside a word, outside quotes, is not taken to stay on
   this Mac, since zsh writes `--linke{d..d}` as `--linked`; nor is one with a `*` or `?` in a word
   that starts with it, a dash or a quote, since a file named `--linked` turns `--linke?` into a
-  target (`--workdir apps/*` cannot, and goes ahead); nor is one in a call that holds `>|`, `>!` or
+  target (`--workdir apps/*` cannot, and goes ahead); nor is one in a call that holds `>|`, `>&|`, `>!` or
   `<->`, which zsh and this reader take in different ways. Since #6106 a run on this Mac stays
   exempt beside `supabase start` or `supabase status` with no target flag, and beside a command that
   runs nothing it is handed even where its words name a client: `cd`, `echo`, `pwd`, `true`,
