@@ -356,6 +356,7 @@ class Coverage(unittest.TestCase):
                 seen = len(" ".join([LEAD.strip("*"), *EXPLAINED]))
                 self.assertIn(f"the wording is {seen} characters", said)
                 self.assertIn("bullet sentences count", said)
+                self.assertIn("a list line that is only a listed name", said)
 
     def test_a_bullet_sentence_is_held_to_the_limit_to_the_character(self):
         room = check_alert.WORDING_LIMIT - len(LEAD.strip("*")) - 1

@@ -14260,17 +14260,18 @@ and why, goes to a log, and the counts from both MacBooks are what Dan decides t
   run. Where it prints, it runs the repository's print
   command behind `hooks/slack-print-fence.sh`, compares what that prints with the
   `.claude/slack-messages.printed.json` of the last commit, and runs `check_alert.py` on each
-  message whose payload, kind or urgency changed. It judges through the reading the round tool
-  uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
+  message whose payload, kind, urgency or names changed. It judges through the reading the round
+  tool uses (`chrome_frame.py`), so blocks and attachments are judged as Slack shows them, and a
   message sent as blocks or attachments with no text is judged on those words. One that gives the
   checker nothing it can judge is recorded as `cannot-be-judged`, which would have been held, with
   why: a kind it does not know, `"mrkdwn": false`, blocks or attachments that hold a part the
   reading does not know or are not the shape Slack takes (`part-unread`, whatever words the rest
-  holds), blocks that hold no words beside a text that does (`blocks-no-words`), or no words at
-  all (`no-words`). A message that did not change is never judged.
-  `words-changed-no-listed-file` is recorded only where a message is new or its words differ from
-  the last commit's printed file, never for the commit that first adds that file or for a mark
-  added with the words unchanged. A message marked `"waiting"` in the printed file failed
+  holds), blocks that hold no words beside a text that does (`blocks-no-words`), no words at
+  all (`no-words`), or a listed name the message does not show or that is only marks
+  (`names-refused`, #5940). A message that did not change is never judged.
+  `words-changed-no-listed-file` is recorded only where a message is new or its words or names
+  differ from the last commit's printed file, never for the commit that first adds that file or
+  for a mark added with the words unchanged. A message marked `"waiting"` in the printed file failed
   before the repository declared its messages: one that changes and still fails is recorded with
   the repository's conversion issue. The folders a command commits in come from
   `lib/agent-commit-folders.py`, the reading the agent guards use. The `slack-alerts` skill holds

@@ -383,7 +383,8 @@ def check(text, kind, urgent=False, apps=(), *, record=None, alert=None, names=(
     wording = counted_wording(lead, body, forms)
     if len(wording) > WORDING_LIMIT:
         fail("wording-length", f"the wording is {len(wording)} characters; the limit is {WORDING_LIMIT} "
-                               "(bullet sentences count; short list labels, code block and link do not)")
+                               "(bullet sentences count; short list labels, a list line that is only a listed name, "
+                               "code block and link do not)")
     under = " ".join(p for p in prose_plain if p).strip()
     sentences = len([s for s in SENTENCE_END.split(under) if s.strip()]) if under else 0
     if sentences > SENTENCES[kind]:
