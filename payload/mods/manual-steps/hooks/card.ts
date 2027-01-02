@@ -171,6 +171,8 @@ export const QUESTION_HEADING = 'A question for you'
 
 export const isQuestionRow = (s: StepsStep): boolean => s.isQuestion === true
 
+export const wholeTitle = (s: StepsStep): string => s.wholeQuestion ?? s.title
+
 export const openStep = (card: StepsCard): number | undefined => {
   const i = card.steps.findIndex(s => !s.finished && !isQuestionRow(s))
   return i < 0 ? undefined : i
@@ -188,8 +190,8 @@ export const isAskedByStep = (card: StepsCard | null, question: string): boolean
 
 export const putBack = (prior: StepsCard | null, now: StepsCard | null): StepsCard | null => {
   if (!prior) return null
-  const asked = new Set(now?.steps.filter(isQuestionRow).map(s => s.title))
-  const steps = prior.steps.filter(s => !isQuestionRow(s) || asked.has(s.title) || isAskedByStep(now, s.title))
+  const asked = new Set(now?.steps.filter(isQuestionRow).map(wholeTitle))
+  const steps = prior.steps.filter(s => !isQuestionRow(s) || asked.has(wholeTitle(s)) || isAskedByStep(now, wholeTitle(s)))
   return nextStep({ ...prior, steps }) === undefined ? null : { ...prior, steps }
 }
 
@@ -370,8 +372,8 @@ export const emptiedBy = (card: StepsCard, session: string | undefined, at: numb
 
 export const keepAdded = (card: StepsCard, prior: StepsCard | null | undefined): StepsCard => {
   if (!prior || !Array.isArray(prior.steps)) return card
-  const titles = new Set(card.steps.map(s => s.title))
-  const kept = prior.steps.filter(s => s && s.isAdded && !s.finished && !titles.has(s.title) && !(isQuestionRow(s) && isAskedByStep(card, s.title))).map(({ isSent: _sent, ...s }) => s)
+  const titles = new Set(card.steps.map(wholeTitle))
+  const kept = prior.steps.filter(s => s && s.isAdded && !s.finished && !titles.has(wholeTitle(s)) && !(isQuestionRow(s) && isAskedByStep(card, wholeTitle(s)))).map(({ isSent: _sent, ...s }) => s)
   return kept.length ? { ...card, steps: [...card.steps, ...kept.filter(s => !isQuestionRow(s)), ...kept.filter(isQuestionRow)] } : card
 }
 

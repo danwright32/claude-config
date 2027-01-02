@@ -363,6 +363,9 @@ export type Opening = { name: string; fact: string; day: string }
 // The answer that keeps a merge held until a new result is recorded, named by the hold too.
 const KEEP_BUILDING = 'Keep building until it meets it'
 
+const LETS_GO =
+  'The guard no longer holds the merge for this result. Where the title or description of the pull request holds it for Dan because of this result, take that out, leave any hold there for another reason, and merge it once its checks pass.'
+
 // The answers of the decide step. Before the job ships they are about the merge the guard holds,
 // and after it about what is already live. Each `does` shares one row with its label in a record.
 const decideAnswers = (shipped: boolean, askedWhat: string | undefined): Choice[] =>
@@ -384,12 +387,12 @@ const decideAnswers = (shipped: boolean, askedWhat: string | undefined): Choice[
           does: 'its merge stays held for a new result',
           tells: `keep building toward what was promised, then record the new result with ${RESULT_TOOL}. The guard holds the merge until then.`,
         },
-        { chose: 'ship', label: 'Ship it as it is', does: 'it ships short, its merge no longer held', tells: 'it ships as it is. The guard no longer holds the merge for this result.' },
+        { chose: 'ship', label: 'Ship it as it is', does: 'it ships short, its merge no longer held', tells: `it ships as it is. ${LETS_GO}` },
         {
           chose: 'fall-back',
           label: 'Ship what I asked for instead',
           does: 'the bigger version is taken out first',
-          tells: `take the bigger version out and ship the version he asked for${askedWhat !== undefined ? ` (${quoted(askedWhat, QUOTED_TIGHT)})` : ''}. The guard no longer holds the merge for this result.`,
+          tells: `take the bigger version out and ship the version he asked for${askedWhat !== undefined ? ` (${quoted(askedWhat, QUOTED_TIGHT)})` : ''}. ${LETS_GO}`,
         },
       ]
 
@@ -425,7 +428,7 @@ export const resultParts = (r: Result, step: Step, opening: Opening, askedWhat: 
       answers: [
         r.shipped
           ? { chose: 'met', label: 'Yes, it met it', does: 'recorded as met, and nothing more is asked', tells: 'it is recorded as met.' }
-          : { chose: 'met', label: 'Yes, it met it, let it ship', does: 'recorded as met, and its merge is not held', tells: 'it is recorded as met. The guard no longer holds the merge for this result.' },
+          : { chose: 'met', label: 'Yes, it met it, let it ship', does: 'recorded as met, and its merge is not held', tells: `it is recorded as met. ${LETS_GO}` },
         { chose: 'not-met', label: 'Partly or no, ask me what next', does: 'recorded as not met, then you are asked', tells: 'he judged it partly or not met, and the guard asks him what happens next.' },
       ],
     }

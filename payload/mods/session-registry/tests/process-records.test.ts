@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { answeredFor, processesIn } from '../hooks/processes.ts'
+import { answeredFor, processesIn, whyUnrecorded } from '../hooks/processes.ts'
 import { PROCESS_RECORD_CASES } from './process-records.ts'
 
 const FOLDER = '/x/sessions'
@@ -37,5 +37,30 @@ for (const c of PROCESS_RECORD_CASES) {
     const judged = answeredFor(processes, FOLDER, { asker: c.asker, stamped: c.stamped })
     expect(judged.running.has('quiet') ? 'open' : judged.unread === null ? 'gone' : 'unknown').toBe(c.quiet)
     expect(judged.unread ?? '').toContain(c.why)
+  })
+}
+
+for (const [message, isGone] of [
+  [`session-registry: $.fs.list(${FOLDER}) failed: ENOENT`, true],
+  [`session-registry: $.fs.list: ENOENT: no such file or directory, scandir '${FOLDER}'`, true],
+  [`session-registry: $.fs.list(${FOLDER}) failed: EACCES`, false],
+  [`session-registry: $.fs.list(${FOLDER}) failed: ENOTDIR`, false],
+  [`session-registry: $.fs.list(${FOLDER}) failed: EIO`, false],
+  ['session-registry: $.fs.list(/x/ENOENT/sessions) failed: EACCES', false],
+  [`session-registry: $.fs.list(${FOLDER}) aborted`, false],
+] as const) {
+  test(`a listing that fails as "${message}" ${isGone ? 'says the folder is gone' : 'does not say the folder is gone'} (#6157)`, async () => {
+    const processes = await processesIn(
+      {
+        list: async () => Promise.reject(new Error(message)),
+        read: async p => Promise.reject(new Error(`no file ${p}`)),
+        exists: async () => false,
+        run: async () => Promise.reject(new Error('no ps is asked for')),
+        clock: { after: () => ({ cancel: () => undefined }) },
+      },
+      FOLDER,
+    )
+    expect(processes.unread).toContain(message)
+    expect(whyUnrecorded(processes, FOLDER)?.found ?? null).toBe(isGone ? 'folder gone' : null)
   })
 }
