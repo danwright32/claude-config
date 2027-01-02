@@ -138,6 +138,7 @@ check_eq "the count changes nothing in the repository it is given" "$before" "$a
 check_eq "the repository is left on the branch it was on" "secretbranch" "$(quiet_git -C "$REPO" branch --show-current)"
 
 TEMPLATE='repositories given: N (not a repository: N, could not be counted: N)
+repositories given a second time and left out: N
 checkouts holding a local git setting of #N or a replace ref: N
 checkouts whose local git settings could not be read: N
 checkouts whose main branch marks a file that starts as text binary by a committed rule: N
@@ -602,6 +603,16 @@ quiet_git -C "$repo" replace "$(quiet_git -C "$repo" rev-parse HEAD:app/secretfi
 check "a replace ref is counted" "$HELD" "$(settings_line replace "$repo")"
 repo="$(bent env)"
 check "GIT_EXTERNAL_DIFF in the environment is counted" "$HELD" "$(GIT_EXTERNAL_DIFF=/usr/bin/true settings_line env "$repo")"
+
+run_count "$WORK/results-twice" --ranges 1 "$WORK/bent-color" "$WORK/bent-color/app" "$WORK/bent-color"
+check "#3925 a repository given three times, once by a folder inside it, has its pushes counted once" "pushes asked, one for each range and hook: ${#GATES[@]}" "$out"
+check "#3925 and its ranges counted once" "merged ranges asked: 1 (could not be placed: 0)" "$out"
+check "#3925 and its settings counted once" "$HELD" "$out"
+check "#3925 and the count says how many times it was given" "repositories given: 3 (not a repository: 0, could not be counted: 0)" "$out"
+check "#3925 and how many of those it left out" "repositories given a second time and left out: 2" "$out"
+run_count "$WORK/results-not-twice" --ranges 1 "$WORK/bent-color" "$WORK/bent-auto"
+check "#3925 (control) two repositories given once each are both counted" "pushes asked, one for each range and hook: $((${#GATES[@]} * 2))" "$out"
+check "#3925 (control) and none is left out" "repositories given a second time and left out: 0" "$out"
 
 MARKED="checkouts whose main branch marks a file that starts as text binary by a committed rule: 1"
 UNMARKED="checkouts whose main branch marks a file that starts as text binary by a committed rule: 0"

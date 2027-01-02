@@ -24,6 +24,9 @@ repository's main branch, replayed one at a time in a throwaway clone that borro
 objects. Nothing is changed in the given repositories, nothing is fetched or pushed, and gh is a
 stand in that calls every issue closed.
 
+A repository given more than once, by the same folder or by another folder inside the same
+checkout, is counted once, and the count says how many were left out.
+
 It prints totals only: no repository's name, no path, no branch and no line of code. The lessons
 advisory never refuses a push, so for it "refused" means it said a finding and "allowed" that it
 said none: it said nothing, or it said only that no pattern matched outside generated files. "unread" is a push the compared copy could not read through lib/push-git.sh. A push
@@ -392,6 +395,8 @@ case "$STAMP" in ''|*[!0-9]*) fail "the two copies of the hooks could not be tol
 
 ranges_again=0
 given=0
+given_again=0
+seen_keys=" "
 unplaced_repos=0
 with_setting=0
 settings_unread=0
@@ -408,6 +413,10 @@ for repo in "${REPOS[@]}"; do
   fi
   key="$(printf '%s' "$top" | cksum | tr -d ' ')"
   case "$key" in ''|*[!0-9]*) fail "a repository could not be given a name for its kept answers, so the count stopped" ;; esac
+  case "$seen_keys" in
+    *" $key "*) given_again=$((given_again + 1)); continue ;;
+  esac
+  seen_keys="$seen_keys$key "
   KEYS+=("$key")
   holds_setting "$top"
   case "$?" in
@@ -487,6 +496,7 @@ done
 
 total() { local sum=0 value; for value in "$@"; do sum=$((sum + value)); done; printf '%s' "$sum"; }
 printf 'repositories given: %s (not a repository: %s, could not be counted: %s)\n' "$given" "$unplaced_repos" "$not_counted"
+printf 'repositories given a second time and left out: %s\n' "$given_again"
 printf 'checkouts holding a local git setting of #3925 or a replace ref: %s\n' "$with_setting"
 printf 'checkouts whose local git settings could not be read: %s\n' "$settings_unread"
 printf 'checkouts whose main branch marks a file that starts as text binary by a committed rule: %s\n' "$with_rule"

@@ -3578,9 +3578,12 @@ is read from HEAD with replace refs switched off.
 the test gate's read of a branch's earlier tests, or its `leave_out_sealed_pages` reads commits
 with git in the checkout. A program one of those runs by its path is judged too: if it reads
 commits in the checkout, it fails the suite unless it can read through `pg_ask` and the line that
-runs it hands it an open reading. What counts as such a read: a
-`show`, `log`, `ls-tree`, `cat-file`, `rev-list`, `diff-tree`, `blame` or `grep`, a `diff` that
-names any commit but a lone `HEAD`, or git run from a list of words. It also fails on a gate file
+runs it hands it an open reading. What counts as such a read, run by `git` or by `ps_git_read`: a
+`show`, `log`, `ls-tree`, `cat-file`, `rev-list`, `diff-tree`, `diff-index`, `blame`, `grep`,
+`whatchanged`, `format-patch` or `archive`, and a `diff` that names any commit but a lone `HEAD`
+(one with `--cached` or `--no-index` names none). So does git run from a list of words that holds
+`diff`, `log`, `show`, `ls-files`, `ls-tree`, `grep`, `diff-tree`, `diff-index`, `diff-files`,
+`status`, `blame`, `whatchanged` or `format-patch`. It also fails on a gate file
 that never opens and closes a reading. It judges those files and functions, not the libraries they
 load, and it reads a command from words it can see, so a subcommand held in a variable is not seen.
 
@@ -3635,6 +3638,10 @@ range it cannot set up (the commit before it unread, or origin's main branch not
 counted under "could not be placed", as one it cannot check out is, where it was once passed over.
 A clone it cannot finish setting up makes the repository one that "could not be counted", and a
 checkout whose local settings git fails to read has a line of its own in place of "holds none".
+A repository given more than once, by the same folder or by another folder inside the same
+checkout, is counted once, and a line says how many were left out; before 2027-01-01 its ranges,
+pushes and settings were counted once for each time it was named. Two checkouts of one repository
+(a worktree beside the main checkout, or a second clone) are still two repositories to the count.
 Suite: `tools/test-push-gate-reader-count.sh`.
 
 ### The lessons advisory on every push
