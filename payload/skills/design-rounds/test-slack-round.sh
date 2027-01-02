@@ -505,6 +505,23 @@ IN_BLOCKS="$LISTED; $NAMES; s['variants'][0]['message']['blocks'] = [{'type': 's
 built "names that stand in the blocks and not in the text beside them" "$IN_BLOCKS"
 refused "a listed name that stands in neither the text nor the blocks" "$IN_BLOCKS; s['variants'][0]['names'].append('Reconcile each signature twice')" \
   'tab "Names the step"' 'Reconcile each signature twice'
+round "$R/unwritten.json" "$LISTED; $NAMES"
+python3 - "$DIR" "$R/unwritten.json" "$TMP/no-such-folder" > "$TMP/unwritten.txt" 2>&1 <<'PY'
+import json, os, sys, tempfile
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import chrome_frame
+spec = json.load(open(sys.argv[2], encoding="utf-8"))
+tempfile.tempdir = sys.argv[3]
+try:
+    chrome_frame.slack_wording(spec, os.path.dirname(sys.argv[2]), [("tab %s" % v["name"], v) for v in spec["variants"]], "round")
+    print("DREW")
+except chrome_frame.ChromeError as err:
+    print("REFUSED: %s" % err)
+PY
+out="$(cat "$TMP/unwritten.txt")"
+check "names that cannot be written to a file refuse the round, saying so" "REFUSED: the names of tab Names the step could not be written to a file for the slack-alerts checker" "$out"
+check_not "and the checker is not blamed" "could not be started" "$out"
 check "the switcher's own help says where a tab lists its names" '"names":' "$(sed -n '1,/^import /p' "$SWITCHER")"
 
 # A copy of the tool with no slack-alerts skill beside it cannot judge a message, so it draws none.

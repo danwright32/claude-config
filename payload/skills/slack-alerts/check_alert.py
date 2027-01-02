@@ -555,7 +555,7 @@ def main(argv=None):
         print(f"check_alert.py: cannot read {error.filename or 'standard input'}: {error}", file=sys.stderr)
         return 2
     except NamesError as refused:
-        print(f"check_alert.py: {refused}", file=sys.stderr)
+        print(f"check_alert.py: names: {refused}", file=sys.stderr)
         return 2
     for rule, said in failures:
         print(f"FAIL {rule}: {said}")

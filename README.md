@@ -19245,7 +19245,10 @@ own Slack is the session's to choose without asking him (#5957).
 **The round tool draws no message that fails the Slack alert standard** (#5091, phase 1). Each tab of
 a Slack round says what its message is (`"kind"`, `"urgent"` on an alert and on a reminder, and
 `"alert"` where the spec names the project's record in `"record"` with every alert the project posts
-in `"alertKeys"`) and carries the payload in `"message"`. Before either tool writes anything,
+in `"alertKeys"`), lists in `"names"` the names its list lines show (#5940: a list line that is only
+a listed name is left out of the wording's length) and carries the payload in `"message"`. A
+`"names"` that is no list of texts refuses the round, and so does a listed name the message does not
+show. Before either tool writes anything,
 `slack_wording` in `chrome_frame.py`, beside `slack_sender`, runs `check_alert.py` of the
 `slack-alerts` skill on each message, as the program a project's own tests run, with the app's
 name as the project records it: on its text, and on the words of its blocks and attachments as Slack

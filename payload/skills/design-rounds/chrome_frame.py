@@ -613,21 +613,32 @@ def _slack_labels_over(label, passed, labels):
             % (total, len(labels), letters, limit)]
 
 
-def _slack_names_files(folder, names, beside):
+class SlackNamesRefused(ChromeError):
+    pass
+
+
+SLACK_NAMES_REFUSAL = "check_alert.py: names: "
+
+
+@contextlib.contextmanager
+def _slack_names_files(label, names, beside):
     given = []
-    for option, said in (("--names", json.dumps(names)), ("--beside", beside)):
-        path = os.path.join(folder, option.strip("-"))
-        with open(path, "w", encoding="utf-8", errors="replace") as handle:
-            handle.write(said)
-        given.append("%s=%s" % (option, path))
-    return given
+    with contextlib.ExitStack() as made:
+        try:
+            folder = made.enter_context(tempfile.TemporaryDirectory()) if names else None
+            for option, said in (("--names", json.dumps(names)), ("--beside", beside)) if names else ():
+                path = os.path.join(folder, option.strip("-"))
+                with open(path, "w", encoding="utf-8", errors="replace") as handle:
+                    handle.write(said)
+                given.append("%s=%s" % (option, path))
+        except OSError as err:
+            raise ChromeError("the names of %s could not be written to a file for the slack-alerts checker (%s), so no "
+                              "message was judged and nothing was written" % (label, err.strerror or err))
+        yield given
 
 
-def _slack_checked(command, wording, names, beside, wait):
-    with tempfile.TemporaryDirectory() if names else contextlib.nullcontext() as folder:
-        files = _slack_names_files(folder, names, beside) if names else []
-        return subprocess.run(command + files, input=wording.encode("utf-8", errors="replace"),
-                              capture_output=True, timeout=wait)
+def _slack_beside(wordings, at):
+    return "\n".join(wording for _, wording, _ in wordings[:at] + wordings[at + 1:])
 
 
 def _slack_verdict(label, wording, labels, variant, app, record, keys, names=(), beside=""):
@@ -645,7 +656,9 @@ def _slack_verdict(label, wording, labels, variant, app, record, keys, names=(),
         command += ["--record=" + record, "--alert=" + variant["alert"], "--alert-keys=" + ",".join(keys)]
     wait = _slack_wait()
     try:
-        ran = _slack_checked(command, wording, names, beside, wait)
+        with _slack_names_files(label, names, beside) as files:
+            ran = subprocess.run(command + files, input=wording.encode("utf-8", errors="replace"),
+                                 capture_output=True, timeout=wait)
     except subprocess.TimeoutExpired:
         raise ChromeError("the slack-alerts checker did not end within %g second%s on %s, so no message was "
                           "judged and nothing was written: %s" % (wait, "" if wait == 1 else "s", label, SLACK_CHECKER))
@@ -669,8 +682,9 @@ def _slack_verdict(label, wording, labels, variant, app, record, keys, names=(),
         how = "failed %s and named no rule, so the message could not be judged"
     else:
         how = "could not judge %%s (exit %d)" % ran.returncode
-    raise ChromeError("the slack-alerts checker %s, and nothing was written: %s. It said: %s"
-                      % (how % label, SLACK_CHECKER, said))
+    refusal = SlackNamesRefused if names and said.startswith(SLACK_NAMES_REFUSAL) else ChromeError
+    raise refusal("the slack-alerts checker %s, and nothing was written: %s. It said: %s"
+                  % (how % label, SLACK_CHECKER, said))
 
 
 def _slack_failures(label, variant, app, record, keys):
@@ -683,7 +697,7 @@ def _slack_failures(label, variant, app, record, keys):
     return [("%s: %s" % (where, failure)) if where else failure
             for at, (where, wording, labels) in enumerate(wordings)
             for failure in _slack_verdict(label, wording, labels, variant, app, record, keys, variant.get("names", []),
-                                          "\n".join(other[1] for other in wordings[:at] + wordings[at + 1:]))]
+                                          _slack_beside(wordings, at))]
 
 
 def slack_wording(spec, base, tabs, what):
