@@ -95,6 +95,10 @@ issue_spool_root_is_real() {
   root="$(issue_spool_root)"
   real="${HOME%/}/.claude-issue-spool"
   [ "$root" = "$real" ] && return 0
+  if [ -e "$root" ]; then
+    [ "$root" -ef "$real" ]
+    return
+  fi
   told="$(python3 -c 'import os, sys; print("same" if os.path.realpath(sys.argv[1]) == os.path.realpath(sys.argv[2]) else "apart")' "$root" "$real" 2>/dev/null)" || return 2
   case "$told" in
     same) return 0 ;;

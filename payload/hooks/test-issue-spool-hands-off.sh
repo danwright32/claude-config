@@ -261,19 +261,31 @@ sem_some() {
 sem_none "a suite with the spool left at its real place" "$FHOME" "" suite-x
 sem_none "a suite with the real spool behind a link" "$FHOME" "$TMPROOT/spool-link" suite-x
 sem_none "a suite with the real spool named through a home behind a link" "$TMPROOT/home-link" "$REAL" suite-x
-sem_none "a suite with a spool of its own and no python3 to follow links" "$FHOME" "$TMPROOT/sem-own" suite-x "$TMPROOT/only-bash"
+sem_none "a suite with a spool not made yet and no python3 to follow links" "$FHOME" "$TMPROOT/sem-unmade" suite-x "$TMPROOT/only-bash"
+sem_none "a suite with the real spool behind a link and no python3" "$FHOME" "$TMPROOT/spool-link" suite-x "$TMPROOT/only-bash"
+sem_some "a suite with a spool of its own and no python3" "$TMPROOT/sem-own" "$FHOME" "$TMPROOT/sem-own" suite-x "$TMPROOT/only-bash"
 sem_some "a suite with a spool of its own" "$TMPROOT/sem-own" "$FHOME" "$TMPROOT/sem-own" suite-x
 sem_some "no suite, the real spool behind a link" "$TMPROOT/spool-link" "$FHOME" "$TMPROOT/spool-link" ""
 sem_some "no suite, the spool at its real place" "$REAL" "$FHOME" "" ""
 
 mkdir -p "$TMPROOT/no-python"
-plant "$FHOME" "$TMPROOT/own-unresolved" "$TMPROOT/own-stamps-unresolved" || check "the fixture for a path nothing can resolve was planted" "planting failed"
-before="$(snap "$TMPROOT/own-unresolved")"
-out="$(/usr/bin/env -u CLAUDE_SUITE_RUN_ID PATH="$TMPROOT/no-python" HOME="$FHOME" CLAUDE_ISSUE_SPOOL_DIR="$TMPROOT/own-unresolved" CLAUDE_DETACHED_RUN=1 /bin/bash "$SPOOL_LIB" clear "$PROJ" "$TESTER" 2>&1 >/dev/null)"; rc=$?
-after="$(snap "$TMPROOT/own-unresolved")"
-[ "$rc" -eq 3 ] && [ "$before" = "$after" ] && case "$out" in *"could not be told"*"still pending"*) true ;; *) false ;; esac \
-  && check "a marked session: with no python3 to follow links, a clear is refused, and says it could not tell" ok \
-  || check "a marked session: with no python3 to follow links, a clear is refused, and says it could not tell" "rc=$rc said=$out"
+unresolved_clear() {
+  /usr/bin/env -u CLAUDE_SUITE_RUN_ID PATH="$TMPROOT/no-python" HOME="$FHOME" CLAUDE_ISSUE_SPOOL_DIR="$1" CLAUDE_DETACHED_RUN=1 /bin/bash "$SPOOL_LIB" clear "$PROJ" "$TESTER" 2>&1 >/dev/null
+}
+out="$(unresolved_clear "$TMPROOT/spool-unmade")"; rc=$?
+[ "$rc" -eq 3 ] && [ ! -e "$TMPROOT/spool-unmade" ] && case "$out" in *"could not be told"*"still pending"*) true ;; *) false ;; esac \
+  && check "a marked session: with a spool not made yet and no python3 to follow links, a clear is refused, and says it could not tell" ok \
+  || check "a marked session: with a spool not made yet and no python3 to follow links, a clear is refused, and says it could not tell" "rc=$rc said=$out"
+before="$(snap "$REAL")"
+out="$(unresolved_clear "$TMPROOT/spool-link")"; rc=$?
+after="$(snap "$REAL")"
+[ "$rc" -eq 3 ] && [ "$before" = "$after" ] && case "$out" in *"the real spool"*"still pending"*) true ;; *) false ;; esac \
+  && check "a marked session: the real spool behind a link is told with no python3, and a clear is refused" ok \
+  || check "a marked session: the real spool behind a link is told with no python3, and a clear is refused" "rc=$rc said=$out"
+plant "$FHOME" "$TMPROOT/own-no-python" "$TMPROOT/own-stamps-no-python" || check "the fixture for a spool of its own with no python3 was planted" "planting failed"
+out="$(unresolved_clear "$TMPROOT/own-no-python")"; rc=$?
+case "$rc|$out" in 3\|*|*"could not be told"*|*"refusing to"*) check "a marked session: a spool of its own is told from the real one with no python3" "rc=$rc said=$out" ;;
+  *) check "a marked session: a spool of its own is told from the real one with no python3" ok ;; esac
 
 echo "passed: $pass, failed: $fail"
 printf 'SUITE-RESULT passed=%s failed=%s\n' "$pass" "$fail"

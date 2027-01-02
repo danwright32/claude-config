@@ -8,7 +8,18 @@ set -uo pipefail
 }
 suite_deadline_arm || exit $?
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hang-wait.sh" || {
+  echo "FAIL: $(basename "$0"): lib/hang-wait.sh is missing, so this suite's pipe has no ceiling."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
+
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$DIR/lib/fifo-gate.sh" || {
+  echo "FAIL: $(basename "$0"): lib/fifo-gate.sh could not be read, so this suite's pipe would have no keeper."
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+}
 HOOK="$DIR/check-command-rules.sh"
 JUDGE="$DIR/command_rules_gate.py"
 WORKDIR="$(mktemp -d)"
@@ -357,9 +368,13 @@ out="$(CLAUDE_DETACHED_RUN= bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
 check_eq "#6159 the mark set on a line of its own reaches the start in a session that exported it empty" "0|" "$rc|$out"
 hs_refused "the second start, after a subshell that marked only the first" "(export CLAUDE_DETACHED_RUN=1; claude -p a); claude -p b" "claude -p b"
 hs_refused "the start inside a subshell that unset the mark" "export CLAUDE_DETACHED_RUN=1; (unset CLAUDE_DETACHED_RUN; claude -p a); claude -p b" "claude -p a"
-mkfifo "$DISK/hooks-pipe.json" 2>/dev/null || bad "#6159 a pipe could not be made, so the row below reads nothing"
-judge "claude --settings hooks-pipe.json -p hi"
-check_eq "#6159 a settings file that is a pipe is not waited on, and the start is refused" "2" "$rc"
+if fifo_gate_make "$DISK/hooks-pipe.json"; then
+  judge "claude --settings hooks-pipe.json -p hi"
+  piped=gone; [ -p "$DISK/hooks-pipe.json" ] && piped=there
+  check_eq "#6159 a settings file that is a pipe is not waited on, and the start is refused while the pipe still stands" "2|there" "$rc|$piped"
+else
+  bad "#6159 a pipe could not be made, so a settings file that is a pipe was not tried"
+fi
 write_payload "claude -p hi" Read
 out="$(bash "$HOOK" < "$WORKDIR/p.json" 2>&1)"; rc=$?
 check_eq "#6159 control: the same words in another tool's call pass" "0|" "$rc|$out"
