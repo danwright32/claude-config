@@ -32,7 +32,8 @@ For each announcement:
   parses as JSON holding a `messages` string is compared as that string, decoded, while any other
   file is compared as the text it is (claude-config#3845). Where it says `found`, say "#<n> found posted at
   <time>", the time of the message it is in, which the read shows just before it (`before`),
-  given in ET; its outcome is `sent` and nothing is asked. Where it says not found, ask the picker.
+  given in ET; its outcome is `sent`, nothing is asked, and Dan is told which button to press
+  ("Settling it in every session", below). Where it says not found, ask the picker.
 
 A read that failed, or one cut short (a `next_cursor` left unread, or pages the scratchpad does not
 hold), is said as that, with the tool's own error or how far back the read reached, and never as
@@ -41,11 +42,29 @@ reason.
 
 The picker: one picker per announcement still unsettled, never one for several, naming the PR
 number, its title, when it merged (ET) and what the read showed. The options are "Sent" (outcome
-`sent`: it is not listed again), "Drafted, not sent yet" (`drafted`: the next run lists it again)
-and "Not announcing" (`not-announcing`: it is not listed again). Pass each outcome to the state
-commit with `--outcomes` (section 10, step 7). An answer that is none of the options leaves the
-announcement unsettled, and the state commit refuses the run until it is settled: say so, and do
-not record the run.
+`sent`: no later dev update asks about it), "Drafted, not sent yet" (`drafted`: the next run asks
+again) and "Not announcing" (`not-announcing`: no later dev update asks about it). Pass each outcome
+to the state commit with `--outcomes` (section 10, step 7). An answer that is none of the options
+leaves the announcement unsettled, and the state commit refuses the run until it is settled: say so,
+and do not record the run.
+
+### Settling it in every session
+
+An outcome of `sent` or `not-announcing` settles an announcement for the dev update only. It stays
+in the list at each session start and in `/live` until Dan presses Mark sent or Not announcing on
+its own row in the band, "Announcement for agents". No command or tool does that for him.
+
+So whenever this run gives an announcement one of those two outcomes, his answer or a read that
+found it posted, put one step for it on the steps card (`mcp__manual-steps__steps`), and say the
+same in the reply:
+
+- `sent`: type `/live`, and where it lists the announcement, press Mark sent on its row.
+- `not-announcing`: type `/live`, and where it lists the announcement, press Not announcing on its
+  row, then press `Confirm: not announcing #<n>` in its place within 10 seconds.
+
+`/live` lists every announcement not settled on this Mac and puts its row in the band, so one it
+does not list needs no press now. The exception is one merged within the last day that no card has found live and that
+has no draft: it is listed with no row, and `/live` gives it one once it is a day old.
 
 ### Draft it now
 
@@ -93,8 +112,10 @@ When Dan picks "Draft it now":
    judged `saved`.
 
 With the is it live mod loaded, its own hook judges the same draft call and says so in the tool's
-answer. If that answer says the draft differs from the approved wording or was not kept, tell Dan
-that too.
+answer. Tell Dan what it says, with its reason, whenever it is anything but that the announcement is
+saved word for word: the draft differs from the recorded wording, could not be compared with the
+recorded wording, is not counted, could not be checked, is kept with its wording unchecked, or was
+not saved at all.
 
 The announcement never goes through `lint-post.js`, which refuses @here for the managers' post:
 the post for agents opens with @here on purpose and its wording is already Dan's. It is never
@@ -107,16 +128,18 @@ A feature Dan said yes to announcing can finish with no pull request the merge g
 last issue closed by hand, by a commit message, or by a merge on GitHub's page (claude-config#3805).
 So `gather.js` also reads every milestone of each repo that announces, whatever that repo's
 `status`, and gives them under `milestones`: `read` of `total`, `owed` (each with `number`, `title`,
-`why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. A
+`why` and `how`) and `unread` (each with `why`). It is null for a repo that does not announce. An
+app left out of the post (`"managerUpdate": false`, section 1) has the same under `leftOut`. A
 milestone is owed when it has issues and none is open, its description or this Mac's record holds Dan's yes,
 and the record holds neither an announcement that merged for it nor his "Not announcing".
 
 - **Name every owed milestone to Dan, on every run until it is settled**, in the words of its `why`.
 - **Ask him about each one with its own picker, put exactly as its `how` says.** Word no question of
   your own: an answer to another wording does not count.
-- "Not announcing" settles it. After "Announce it", do what the end of `how` says: open an issue in
-  that milestone for the announcement and merge the pull request that closes it under
-  `changelog/announce`, its wording approved by Dan as always.
+- "Not announcing" settles the milestone, and no announcement already listed for agents: one that is
+  listed needs its own press ("Settling it in every session", above). After "Announce it", do what
+  the end of `how` says: open an issue in that milestone for the announcement and merge the pull
+  request that closes it under `changelog/announce`, its wording approved by Dan as always.
 - **Say every `unread` entry to Dan in its own words**, never that nothing is owed there, and go on
   with the run.
 
