@@ -177,7 +177,7 @@ export const countInto = (totals: Totals, file: string, calls: Iterable<BashCall
     const refusedNow = call.refused && before !== true
     if (!first) totals.repeats++
     if (!first && !refusedNow) continue
-    totals.counted.set(call.id, call.refused || before === true)
+    totals.counted.set(call.id, call.refused)
     if (call.at === undefined) {
       if (first) totals.undated++
       continue

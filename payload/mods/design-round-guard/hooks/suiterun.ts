@@ -12,6 +12,7 @@ const NOT_COMMITTED = /^0+$/
 const MOVED_TO_BACKGROUND = /^Command (?:running in background with ID|was manually backgrounded by user with ID|did not complete within its \S+ timeout and was moved to the background|was moved to the background)/
 const STATUS = ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', '--no-renames']
 const MASK = '\u0000'
+const blanked = (text: string): string => text.replace(/[\s\S]/g, MASK)
 const REDIRECT_TO = String.raw`(?:\d*(?:>>?[|!]?|>&|<&?)|&>>?[|!]?)`
 const REDIRECT_TARGET = String.raw`(?:[\w./~-]|${MASK}|\$[A-Za-z_]\w*(?!\w))+(?![\w./~-]|${MASK}|\$[A-Za-z_])`
 const ONLY_REDIRECTS = new RegExp(`^(?:[ \\t]*${REDIRECT_TO}[ \\t]*${REDIRECT_TARGET})*[ \\t]*(?=$|[;\\n|)]|&(?!>))`)
@@ -188,7 +189,7 @@ const withoutArrays = (bare: string): string => {
       else if (out[end] === ')') depth--
       end++
     }
-    out = out.slice(0, start - 1) + MASK.repeat(end - start + 1) + out.slice(end)
+    out = out.slice(0, start - 1) + blanked(out.slice(start - 1, end)) + out.slice(end)
   }
   return out
 }
@@ -197,7 +198,7 @@ const times = (text: string, found: RegExp): number => [...text.matchAll(found)]
 const nameIn = (name: string): RegExp => new RegExp(`${escaped(name)}(?![\\w.-])`, 'g')
 
 const insideAnother = (before: string): boolean => {
-  const text = before.replace(SIMPLE_EXPANSION, found => MASK.repeat(found.length))
+  const text = before.replace(SIMPLE_EXPANSION, blanked)
   if (NEVER_ALONE.test(text)) return true
   let depth = 0
   let level = ''
@@ -217,7 +218,7 @@ const loopOnlyRunsItsWord = (line: string, bare: string, starts: number, from: n
   if (!end) return false
   const body = bare.slice(from, from + end.index)
   if (NESTED.test(body)) return false
-  if (BODY_GROUPS.test(body.replace(SIMPLE_EXPANSION, found => MASK.repeat(found.length)))) return false
+  if (BODY_GROUPS.test(body.replace(SIMPLE_EXPANSION, blanked))) return false
   if (new RegExp(`\\$(?!\\{?${word}\\b|\\?)`).test(line.slice(from, from + end.index))) return false
   if (insideAnother(bare.slice(0, starts)) || !ENDS_ALONE.test(bare.slice(from + end.index + end[0].length))) return false
   const used = new RegExp(`\\$\\{?${word}\\b`, 'g')
