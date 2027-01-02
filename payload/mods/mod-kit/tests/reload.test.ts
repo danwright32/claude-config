@@ -118,7 +118,7 @@ const delivery = (): Record<string, Mod> => ({
   'goal-tracker': { deps: ['session-registry'], mtimeMs: T0 + 5 * MIN },
 })
 
-test("mod-kit's reload makes a mod that depends on it and changed since its last start load again", async ($, on) => {
+test("mod-kit's reload makes a mod that depends on it and changed since it last started on changed files load again", async ($, on) => {
   const w = world(on, { mods: delivery() })
   await start($)
   await w.clock.advance(10 * MIN)

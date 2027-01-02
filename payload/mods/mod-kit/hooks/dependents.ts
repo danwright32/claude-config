@@ -1,6 +1,3 @@
-// #960, #966: which mods to load again after a mod they depend on reloads mid session. The reasons
-// are in register.tsx beside askDependents, which reads the disk and calls these.
-
 /** The mods a manifest's text names as its dependencies; throws when the text is not a manifest. */
 export const dependsOn = (text: string): string[] => {
   const manifest = JSON.parse(text) as { dependencies?: unknown }
