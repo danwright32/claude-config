@@ -476,8 +476,12 @@ for key in ${KEYS[@]+"${KEYS[@]}"}; do
     fi
     ranges_asked=$((ranges_asked + 1))
     while read -r _ index main_verdict main_words branch_verdict branch_words stamp; do
-      { [ "${stamp:-}" = "$STAMP" ] && [ -n "$index" ] && [ -z "${index//[0-9]/}" ] && [ "$index" -lt "${#GATES[@]}" ]; } \
-        || fail "an answer kept for a repository is not in the form the count writes, so no totals were given"
+      case "${stamp:-}:$index" in
+        "$STAMP":|"$STAMP":*[!0-9]*) index="" ;;
+        "$STAMP":*) [ "$index" -lt "${#GATES[@]}" ] || index="" ;;
+        *) index="" ;;
+      esac
+      [ -n "$index" ] || fail "an answer kept for a repository is not in the form the count writes, so no totals were given"
       ASKED[$index]=$((ASKED[$index] + 1))
       if gave_verdict "$main_verdict" && gave_verdict "$branch_verdict"; then judged_by_both=$((judged_by_both + 1)); fi
       if [ "$main_verdict" = timeout ]; then TIMED[$index]=$((TIMED[$index] + 1))

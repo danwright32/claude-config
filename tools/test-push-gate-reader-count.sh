@@ -70,7 +70,7 @@ case "$behavior" in
   skipped) cat "$dir/skipped.$gate" >&2 ;;
   crash) exit 1 ;;
   lock) rmdir "$TMPDIR" && : > "$TMPDIR" && chmod a-w "${TMPDIR%/*}" ;;
-  leftover) mkdir "$TMPDIR/kept" && : > "$TMPDIR/kept/file" && chmod a-w "$TMPDIR/kept" ;;
+  leftover) kept="$(cat "$dir/work-folder")/kept"; mkdir "$kept" && : > "$kept/file" && chmod a-w "$kept" ;;
   kept-fixed) chmod a-w "$(cat "$dir/results")"/*.tsv ;;
   fixed-*) chmod a-w "${TMPDIR%/*}/${behavior#fixed-}" ;;
   shut-*) chmod 000 "${TMPDIR%/*}/${behavior#shut-}" ;;
@@ -716,6 +716,7 @@ for spoiled in "leftover|the folder a hook works in could not be made afresh" "f
   behavior="${spoiled%%|*}"
   printf '%s\n' "check-style-guide.sh four $behavior" > "$M/rules"
   printf '%s\n' "$WORK/results-$behavior" > "$M/results"
+  printf '%s\n' "$WORK/scratch-$behavior/tmp" > "$M/work-folder"
   out="$(bash "$TOOL" --results "$WORK/results-$behavior" --scratch "$WORK/scratch-$behavior" --main-hooks "$M" --branch-hooks "$B" --ranges 1 "$REPO" 2>&1)"; rc=$?
   chmod -R u+w "$WORK/scratch-$behavior" "$WORK/results-$behavior"
   check "#3925 a count whose own step failed ($behavior) stops and says which" "${spoiled#*|}" "$out"

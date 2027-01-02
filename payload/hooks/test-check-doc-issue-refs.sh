@@ -635,6 +635,20 @@ want_code 2 "#4050 control: the fixture's doc is refused when git can name the t
 run_hook "$BIN" "$R" "git push" "$WORKDIR/topless-git:$BIN:$PATH"
 want_code 0 "#4050 a work tree whose top git cannot name lets the push through"
 want_notice 'git could not name the top of the repository' "#4050 and says nothing was checked, and why"
+mkdir -p "$WORKDIR/no-work-folder" "$WORKDIR/empty-work-folder"
+printf '%s\n' '#!/bin/sh' 'for word in "$@"; do case "$word" in *claude-doc-refs*) exit 1 ;; esac; done' \
+  "exec \"$(command -v mktemp)\" \"\$@\"" > "$WORKDIR/no-work-folder/mktemp"
+printf '%s\n' '#!/bin/sh' 'for word in "$@"; do case "$word" in *claude-doc-refs*) exit 0 ;; esac; done' \
+  "exec \"$(command -v mktemp)\" \"\$@\"" > "$WORKDIR/empty-work-folder/mktemp"
+chmod +x "$WORKDIR/no-work-folder/mktemp" "$WORKDIR/empty-work-folder/mktemp"
+for made in no-work-folder empty-work-folder; do
+  run_hook "$BIN" "$R" "git push" "$WORKDIR/$made:$BIN:$PATH"
+  want_code 2 "#3925 a push whose docs could not be read, because no folder could be made to read them in ($made), is refused"
+  want_says "could not read the docs the commits change, because no folder could be made to read them in" "#3925 and the refusal says why ($made)"
+  want_says "OVERRIDE, this one push: SKIP_DOC_REFS_CHECK=1" "#3925 and names the way past it ($made)"
+  run_hook "$BIN" "$R" "SKIP_DOC_REFS_CHECK=1 git push" "$WORKDIR/$made:$BIN:$PATH"
+  want_code 0 "#3925 and that way past it still lets the push through ($made)"
+done
 # And a commit then push on a branch level with its upstream answers for its own commit, not for
 # the last one already on the remote (the plain push range re-read it).
 BIN="$(mk_bin)"; set_state "$BIN" 1041 CLOSED "x"

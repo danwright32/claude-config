@@ -239,8 +239,8 @@ elif [ "$mb_is_commit" -eq 1 ] && [ -n "$head_id" ]; then
   [ -z "$merges" ] || merge_unsplit="lib/push-changes.sh, which sets apart what a merge of main brought in, is missing beside this hook"
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-doc-refs.XXXXXXXX")" || exit 0
-case "${WORK%/}" in ''|/|"${HOME%/}") exit 0 ;; esac
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/claude-doc-refs.XXXXXXXX")" || WORK=""
+case "${WORK%/}" in ''|/|"${HOME%/}") WORK=""; reading_refusal "the docs the commits change, because no folder could be made to read them in" ;; esac
 
 # Two sources, each read where its content lives: committed paths from HEAD, and, when
 # this command commits before it pushes, the working tree paths that commit would take.

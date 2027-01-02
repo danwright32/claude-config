@@ -3493,7 +3493,9 @@ closes it in its `EXIT` trap, so every way out closes it, a refusal included.
 `check-style-guide.sh`, `check-deferrals.sh`, `check-grep-quiet-invert.sh` and
 `lessons-advisory.sh` open it only when there are commits to read. `check-doc-issue-refs.sh` opens
 it for every push it judges, after it finds where the range starts and before it reads anything in
-that range, and refuses when that fails.
+that range, and refuses when that fails. It refuses the same way when, with the reading open, it
+cannot make the folder it reads the docs in (a full disk, say): until 2027-01-02 it let that push
+through and said nothing.
 `require-tests-before-push.sh` and `simplify-before-push.sh` open one for every push too, and go
 on without it when that fails; their reads then fail one at a time, as below. All five gates load `lib/push-git.sh` before
 they look for the repository, so with that file missing the four refuse every push, naming it, and
@@ -3515,7 +3517,8 @@ What an ordinary push can newly meet:
   gates and the advisory. A line added in such a file is now judged like any other, where main's
   gates saw only that a binary file differed. Where the pushing command itself makes the commit,
   that commit is still read as main reads it, so there such a file is not judged, but for one git
-  does not track yet and no asset, which the style gate reads whole.
+  does not track yet and no asset. Of that one the style gate reads the first 20,000 bytes and no
+  more, so a dash or an emoji further into it is not judged before the commit is made.
 - All four leave a known binary asset out of that, through `pg_diff`: a font, an image, an office
   file, an archive, a database, a sound or video file. Its bytes read as text hold an emoji
   sequence by chance

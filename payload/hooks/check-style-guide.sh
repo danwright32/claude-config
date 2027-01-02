@@ -160,8 +160,7 @@ while IFS= read -r pat; do
   [ -n "$pat" ] && EXCLUDES+=(":(exclude)$pat")
 done <<< "$excl"
 
-# A whole file, in the shape the detector reads, for a file git has never seen.
-new_file_block() {  # $1 = path, one the scanner has already said is not excluded
+new_file_block() {
   [ -f "$1" ] || return 0
   ! pg_asset_file "$1" || return 0
   printf '\n--- NEW FILE: %s ---\n' "$1"
