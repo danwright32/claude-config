@@ -26012,15 +26012,15 @@ What the reader counts as deleting, and as a change it cannot tell:
   target (`--workdir apps/*` cannot, and goes ahead); nor is one in a call that holds `>|`, `>!` or
   `<->`, which zsh and this reader take in different ways. Since #6106 a run on this Mac stays
   exempt beside `supabase start` or `supabase status` with no target flag, and beside a command that
-  runs nothing it is handed even where its words name a client: `cd`, `echo`, `printf`, `pwd`,
-  `true`, `ls`, `mkdir`, `sleep`, and `git add`, `status`, `diff` or `commit` (the lists beside
+  runs nothing it is handed even where its words name a client: `cd`, `echo`, `pwd`, `true`,
+  `ls`, `mkdir`, `sleep`, and `git add`, `status`, `diff` or `commit` (the lists beside
   `_not_local` in `db-write-calls.py`). Such a command counts only by its bare name, with the git
-  subcommand as its next word. A `printf -v`, which sets a variable, does not count, nor does a git
-  command with `--output` or `--ext-diff`, whole or shortened, which writes a file or runs a
-  program. A call that names a client outside the run that way, and one that runs it through `pnpx`,
+  subcommand as its next word. `printf` is not on the list, since in zsh it can set a variable such
+  as `PATH` in more ways than `-v` (`printf %d PATH=0`). Nor does a git command count with
+  `--output` or `--ext-diff`, whole or shortened, which writes a file or runs a program. A call that names a client outside the run that way, and one that runs it through `pnpx`,
   must be plain words from end to end (`_is_plain`). That is a list of what may stand in it and not
-  of what may not, since each list of what may not missed a form: letters, digits and `_./:@=,+%-`,
-  a `~/` that opens a word, text in quotes with no `$`, backtick or (in double quotes) backslash, a
+  of what may not, since each list of what may not missed a form: letters, digits and `_./:@=,+%-`
+  (though no word may start with `=`), a `~/` that opens a word, text in quotes with no `$`, backtick or (in double quotes) backslash, a
   `*` or `?` that cannot become an option, and `&&`, `||`, `;`, a new line and `2>&1`. Once the call
   names a client outside the run, every other command in it must be on those lists or a run on this
   Mac, so a function or an alias made in the call cannot stand in for one, and each run must

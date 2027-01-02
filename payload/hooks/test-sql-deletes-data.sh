@@ -842,7 +842,7 @@ mkdir -p supabase/migrations && supabase migration up
 make build && supabase migration up
 supabase db push --local && rm -rf build
 pnpx supabase start && pnpx supabase migration up && git add supabase/migrations/*.sql
-printf '%s\n' "psql is not run here" && sleep 1 && ls supabase && pwd && true && supabase migration up
+echo "psql is not run here" && sleep 1 && ls supabase && pwd && true && supabase migration up
 supabase start -x studio && supabase migration up
 supabase start --exclude studio,imgproxy && supabase migration up
 supabase status --override-name api.url=API_URL && supabase migration up
@@ -922,6 +922,11 @@ git diff ?-output=x supabase && supabase migration up
 git diff "--out"*/pre-commit supabase && supabase migration up
 git diff \--out*/pre-commit supabase && supabase migration up
 printf -? PATH supabase && supabase migration up
+printf -: -v PATH /tmp/evil && echo supabase && supabase migration up
+printf -:v PATH /tmp/evil && git add supabase && supabase migration up
+printf %d PATH=0 && echo supabase && supabase migration up
+printf %d HOME=0 && supabase start && supabase migration up
+printf supabase && supabase migration up
 supabase status -o env --override-name "api.url=true; psql -h prod -c 'delete from runs'; y" > .husky/pre-commit && git commit -m x && supabase migration up
 supabase start >> .git/hooks/pre-commit && supabase migration up
 supabase status &> .git/hooks/pre-commit && supabase migration up

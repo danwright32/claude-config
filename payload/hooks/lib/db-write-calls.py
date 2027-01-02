@@ -2140,7 +2140,7 @@ NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, BESIDE_AN_UNKNOWN = "targe
 SET_IN_FRONT, NOT_PLAIN = "front", "plain"
 SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
 START_AND_STATUS_VALUED = {"-x", "--exclude", "--override-name"}
-ARGUMENTS_ARE_DATA = ("cd", "echo", "printf", "pwd", "true", "ls", "mkdir", "sleep")
+ARGUMENTS_ARE_DATA = ("cd", "echo", "pwd", "true", "ls", "mkdir", "sleep")
 GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
 GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
 QUOTED = "\0"
@@ -2177,7 +2177,7 @@ def _runs_nothing_it_is_handed(text, sw):
         sub, _, after = git_run
         bare = "/" not in words[0] and words[1:] == [sub] + after
         return bare and sub in GIT_ARGUMENTS_ARE_DATA and not any(_abbreviates(w, GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM) for w in after)
-    return words[0] in ARGUMENTS_ARE_DATA and not (words[0] == "printf" and words[1:2] and words[1].startswith("-v"))
+    return words[0] in ARGUMENTS_ARE_DATA
 
 
 def _abbreviates(word, flags):
