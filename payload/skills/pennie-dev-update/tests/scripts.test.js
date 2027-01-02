@@ -768,6 +768,26 @@ const LEFT_OUT_WORLD = { pulls: { [PET]: [pr(70, '2026-10-02T12:00:00Z')], [SONA
   check(unwritten.code === 0 && unwritten.json && unwritten.json.repos.length === 0, 'and needs no state file, since it has no window', unwritten.all);
 }
 {
+  const files = { 'gh-account.js': /no repo can be read/, 'dev-update-registry.js': /no registry can be read/ };
+  const installed = path.join(SKILL, '..', '..', 'hooks', 'lib');
+  Object.keys(files).forEach(function (missing) {
+    const root = path.join(SCRATCH, 'installed without ' + missing);
+    const lib = path.join(root, 'hooks', 'lib');
+    const skill = path.join(root, 'skills', 'pennie-dev-update');
+    fs.mkdirSync(lib, { recursive: true });
+    fs.mkdirSync(skill, { recursive: true });
+    fs.copyFileSync(GATHER, path.join(skill, 'gather.js'));
+    fs.readdirSync(installed).forEach(function (f) {
+      if (f !== missing && fs.statSync(path.join(installed, f)).isFile()) fs.copyFileSync(path.join(installed, f), path.join(lib, f));
+    });
+    const ws = workspace(LEFT_OUT_WORLD, leftOutConfig(true), { [SONAR]: { lastEnd: '2026-10-01T00:00:00Z' } });
+    const r = run(path.join(skill, 'gather.js'), ['gather', '--config', ws.config, '--now', NOW, '--state', ws.state], ws);
+    check(r.code === 1 && r.out === '' && r.err.indexOf('Refused: ') === 0 && r.err.indexOf(path.join('hooks', 'lib', missing)) !== -1 && files[missing].test(r.err),
+      'gather.js without hooks/lib/' + missing + ' refuses with exit 1, naming the file, and gathers nothing', 'exit ' + r.code + ': ' + r.all.slice(0, 600));
+    check(!fs.existsSync(ws.ghLog), 'and it asks GitHub nothing', '');
+  });
+}
+{
   const ws = workspace({ issueCommands: true }, leftOutConfig(false), {});
   const r = run(GATHER, ['gh', '--config', ws.config, '--', 'issue', 'list', '--repo', PET], ws);
   check(r.code === 0 && /fake gh ran issue list/.test(r.out), 'an app left out of the post still runs its gh commands as its own account', r.all);
@@ -1368,6 +1388,13 @@ function lintLeavingOut(value, text, name) {
   check(r.code === 1 && /Hand-back \(beta\) is left out/.test(r.out), 'and its heading is found the same way', r.all);
 }
 {
+  const flat = function (body) { return lintLeavingOut(false, MULTI_OPENER + '\n\n' + body + '\n'); };
+  let r = flat('Including the launch of a new tool, Sonar!\n\nGoals now count from the floor date.');
+  check(r.code === 1 && /line 3\b[^\n]*Sonar is left out/.test(r.out), 'a launch line of it is refused wherever it stands, one blank line under the opener included (R4)', r.all);
+  r = flat('Goals now count from the floor date.\nCalls now carry a sonar sound when they ring.');
+  check(r.code === 0, 'its name inside an item passes, since it can be an ordinary word there', r.all);
+}
+{
   const r = lintLeavingOut(true, multi([MULTI_OPENER, 'Slate | PET | Sonar'], ['Slate', 'PET', 'Sonar']));
   check(r.code === 0, 'an entry saying true is a product of the post like any other', r.all);
 }
@@ -1944,6 +1971,11 @@ function numbersIn(rows) { return JSON.stringify(nums(rows)); }
   fs.writeFileSync(gathered, c.g.out);
   const kept = run(GATHER, ['commit-state', '--gathered', gathered, '--repo', PET, '--state', c.ws.state, '--draft', draft], c.ws);
   check(kept.code === 1 && /is not in/.test(kept.err), 'so the state commit asks nothing of it and records nothing for it', kept.all);
+  check(/PET: left out of the managers' update, so only its milestones were read/.test(c.g.err), 'the terminal says its milestones were read', c.g.err);
+  const quiet = stoneCase({ stones: [stone(1, 'M1', 0)], channel: null, leaveOut: ['PET'] });
+  check(quiet.g.code === 0 && quiet.g.json && quiet.g.json.leftOut.length === 1 && quiet.g.json.leftOut[0].milestones === null
+    && /PET: left out of the managers' update, and it does not announce to agents, so nothing of it was read/.test(quiet.g.err) && !/milestones were read/.test(quiet.g.err),
+    'an app left out that does not announce is said to have had nothing read', quiet.g.all.slice(0, 900));
   const only = gather(c.ws, ['--only', 'Sonar']);
   check(only.json && only.json.leftOut.length === 0, 'a run of one app reads no other app\'s milestones', only.all.slice(0, 600));
 }

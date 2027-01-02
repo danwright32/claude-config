@@ -367,12 +367,22 @@ const and = (xs: string[]): string => (xs.length <= 1 ? (xs[0] ?? '') : `${xs.sl
 export const listOf = (all: Standing[], now: number): string =>
   all.length ? ['', '', 'Announcements for agents not marked sent, oldest first:', ...all.map(s => `- ${nameOf(s.a)}: ${datedOf(s, now)}.`)].join('\n') : ''
 
+const eachOf = (all: Standing[], now: number): string => all.map(s => `${nameOf(s.a)}: ${datedOf(s, now)}.`).join(' ')
+const inBandOf = (count: number, rows: number, each: string, of: string): string =>
+  rows === 0 ? '' : rows === count ? `, and ${each} has a row in the band` : `, and ${rows} ${of} ${rows === 1 ? 'has' : 'have'} a row in the band`
+
 export const startLineOf = (all: Standing[], rows: number, now: number): string | undefined => {
   const [one] = all
   if (!one) return undefined
   if (all.length === 1) return `An announcement for agents is not marked sent: ${nameOf(one.a)}, ${datedOf(one, now)}. /live lists it${rows ? `, and its row in the band has ${buttonsOf(one.a)}` : ''}.`
-  const inBand = rows === 0 ? '' : rows === all.length ? ', and each has a row in the band' : `, and ${rows} of them ${rows === 1 ? 'has' : 'have'} a row in the band`
-  return `${all.length} announcements for agents are not marked sent, oldest first. ${all.map(s => `${nameOf(s.a)}: ${datedOf(s, now)}.`).join(' ')} /live lists them${inBand}.`
+  return `${all.length} announcements for agents are not marked sent, oldest first. ${eachOf(all, now)} /live lists them${inBandOf(all.length, rows, 'each', 'of them')}.`
+}
+
+export const foundLineOf = (found: Standing[], total: number, rows: number, now: number): string | undefined => {
+  if (!found.length) return undefined
+  const isOne = found.length === 1
+  const inBand = isOne ? (rows ? ', and the one just found has a row in the band' : '') : inBandOf(found.length, rows, 'each of those just found', 'of those just found')
+  return `${isOne ? '1 announcement for agents was' : `${found.length} announcements for agents were`} just found on GitHub, so ${total} are now not marked sent. Just found${isOne ? '' : ', oldest first'}: ${eachOf(found, now)} /live lists all ${total}${inBand}.`
 }
 
 export const firstPromptOf = (line: string): string =>

@@ -34,6 +34,7 @@ import {
   firstPromptOf,
   holdOf,
   listOf,
+  foundLineOf,
   startLineOf,
   cardDraftOf,
   cardDraftedOf,
@@ -374,9 +375,9 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
 type Called = { deny?: unknown; isError?: unknown; text?: unknown; result?: unknown; context?: readonly string[] }
 const answerText = (o: Called): string => (typeof o.text === 'string' ? o.text : typeof o.result === 'string' ? o.result : JSON.stringify(o.result ?? ''))
 
-async function judge($: EngineInterface, compared: IsItLiveAnnouncement[], message: unknown, done: Called): Promise<Judged> {
+async function judge($: EngineInterface, compared: IsItLiveAnnouncement[], owed: number, message: unknown, done: Called): Promise<Judged> {
   try {
-    const stdin = JSON.stringify({ texts: compared.map(a => a.text), message, answer: { text: answerText(done), isError: done.isError === true } })
+    const stdin = JSON.stringify({ texts: compared.map(a => a.text), ...(owed === 1 ? { wanted: 0 } : {}), message, answer: { text: answerText(done), isError: done.isError === true } })
     return judgedOf(await $.process.run(judgeArgv((await $.env.get('HOME')) ?? ''), { stdin, timeoutMs: 20_000 }), compared.length)
   } catch (err) {
     return { state: 'unjudged', why: `the judgement could not be run: ${msg(err)}` }
@@ -416,7 +417,7 @@ export async function announcementDrafted<T extends Called>($: EngineInterface, 
     const answeredAt = await $.clock.now()
     const { undrafted, all } = comparedWith(await everyKept($), call.channel)
     if (!all.length) return done
-    const j = await judge($, all.map(k => k.entry), call.message, done)
+    const j = await judge($, all.map(k => k.entry), undrafted.length, call.message, done)
     if (j.state !== 'saved') {
       const [one, ...others] = undrafted
       if (!one) return done
@@ -485,17 +486,19 @@ export async function announcementsAtStart($: EngineInterface, isInteractive: bo
     const read = readOf(await $.store.get(READ_KEY))
     const unread = unreadMergesOf(read, now)
     await $.state.set(readSaidRef, unreadKeyOf(read?.last))
-    await sayOwed($, await announcementsOwed($), unread)
+    const owed = await announcementsOwed($)
+    await sayOwed($, owed, owed.length, unread)
     if (isReadDue(read, now)) $.clock.after(0, () => void readMerged($).catch(err => $.ui.toast(`Is it live could not read merged changes on GitHub for announcements for agents: ${msg(err)}`)))
   } catch (err) {
     $.ui.toast(`Is it live could not read which announcements for agents are not marked sent: ${msg(err)}`)
   }
 }
 
-async function sayOwed($: EngineInterface, all: Standing[], unread: string | undefined): Promise<void> {
-  const { rows, unpinned } = await pinOwed($, all)
+async function sayOwed($: EngineInterface, named: Standing[], total: number, unread: string | undefined): Promise<void> {
+  const { rows, unpinned } = await pinOwed($, named)
   for (const u of unpinned) $.ui.toast(unpinnedOf(u.a, u.why))
-  const line = startLineOf(all, rows, await $.clock.now())
+  const now = await $.clock.now()
+  const line = named.length === total ? startLineOf(named, rows, now) : foundLineOf(named, total, rows, now)
   const said = [line, unread].filter(x => x !== undefined).join(' ')
   if (!said) return
   await $.state.set(lineRef, line === undefined ? unreadPromptOf(said) : firstPromptOf(said))
@@ -523,7 +526,7 @@ async function readMerged($: EngineInterface): Promise<void> {
   const owed = await announcementsOwed($)
   const news = owed.filter(s => fresh.includes(idOf(s.a.repo, s.a.pr)))
   if (!news.length && !isNews) return
-  await sayOwed($, isLineWaiting ? owed : news, isNews || isLineWaiting ? unreadMergesOf(read, at) : undefined)
+  await sayOwed($, isLineWaiting ? owed : news, owed.length, isNews || isLineWaiting ? unreadMergesOf(read, at) : undefined)
 }
 
 async function knownMerges($: EngineInterface): Promise<KnownMerges> {

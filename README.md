@@ -288,9 +288,11 @@ read it through one reader, `hooks/lib/dev-update-registry.js`, and refuse, nami
 what goes in it, when a Mac has none. It used to travel as `skills/pennie-dev-update/repos.json`.
 An entry may say `"managerUpdate": false`, which leaves that app out of the managers' update for
 good while it goes on using the changelog labels and announcing to agents (#6205): `gather.js`
-reads its finished milestones and nothing else of it, and `lint-post.js` refuses a post that gives
-it a section or names it in the opener, matching whole words so a shorter name is not found inside
-another. Left off, or `true`, the app is in the update as before; anything else refuses the run.
+reads its finished milestones and nothing else of it, and nothing at all where it does not
+announce. `lint-post.js` refuses its name, as whole words, in the opener, in a launch line
+("Including the launch of ...") wherever it stands, and as a heading of its own. It does not check
+the lines of items, where the name can be an ordinary word. Left off, or `true`, the app is in the
+update as before; anything else refuses the run.
 A file that leaves the payload is deleted from every Mac by the next pull, so `claude-sync` lists
 such files in `MOVED_TO_LOCAL`: each apply first moves the old copy to its local name (setting it
 aside beside the local one if both exist and differ), and the old name is never sent or deleted
@@ -4194,8 +4196,8 @@ Dan marks it sent or says it is not being announced:
   from 2026-12-08: its card could not check the wording, Mark sent was pressed, the draft was saved
   by hand minutes later, and nothing looked at a draft of a settled announcement.
 - A draft that is not counted is not refused either: nothing here can stop Slack keeping it
-  (#3670). A draft whose words differ is created in Slack and then not counted, and the sentence
-  says where the two first differ. Slack keeps one draft per channel, so a second draft saved
+  (#3670). A draft whose words differ is created in Slack and then not counted, and where one
+  announcement is owed in that channel the sentence says where the two first differ. Slack keeps one draft per channel, so a second draft saved
   while one waits is answered "Draft created" with no `draft_id` and nothing is kept. The wrong
   draft therefore blocks the right one until Dan sends or deletes it by hand, and the announcement
   stays owed until the right one is counted or he settles it in the row.

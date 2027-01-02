@@ -36,6 +36,7 @@ const HYPHENATED = /\b[A-Za-z]+(?:-[A-Za-z]+)+\b/g;
 const PING = /(^|[^\w.@])@(channel|here|everyone)\b/i;
 const OPENER = /^Updates for .+ :thread:$/;
 const THREAD = ':thread:';
+const LAUNCH_LINE = /^\s*Including the launch of\b/i;
 
 function outsideParens(s) { return s.replace(/\([^)]*\)/g, ''); }
 function isUppercaseLine(s) {
@@ -114,7 +115,7 @@ function lint(text, products, leftOut) {
     leftOut.forEach(function (name) {
       const isNamed = wordsOf(name).trim() !== '' && wordsOf(raw).indexOf(wordsOf(name)) !== -1;
       const isHeading = raw === raw.toUpperCase() && wordsOf(raw) === wordsOf(name);
-      if (isNamed && (openerLines.has(i + 1) || isHeading)) {
+      if (isNamed && (openerLines.has(i + 1) || LAUNCH_LINE.test(raw) || isHeading)) {
         say(refusals, i + 1, name + ' is left out of the managers\' update (managerUpdate is false in the registry); take it out of the post');
       }
     });

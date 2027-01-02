@@ -851,7 +851,7 @@ function cmdGather(args) {
     process.stderr.write('No app is in the managers\' update, so there is no post: every entry in ' + configPath + ' has managerUpdate false.\n');
   }
   result.leftOut.forEach(function (r) {
-    process.stderr.write(r.name + ': left out of the managers\' update, so only its milestones were read\n');
+    process.stderr.write(r.name + ': left out of the managers\' update, ' + (r.milestones ? 'so only its milestones were read' : 'and it does not announce to agents, so nothing of it was read') + '\n');
     milestoneLines(r.milestones).forEach(function (n) { process.stderr.write('  ' + n + '\n'); });
   });
   const bad = result.repos.some(function (r) { return r.status === 'refused' || r.status === 'unreachable'; });

@@ -124,9 +124,13 @@ channel`, which refuses a channel name such as `#updates` and asks for the id.
 (claude-config#6205), while its announcements for agents go on. Left off, or `true`, the app is in
 the post; anything else refuses the run. Of an app left out:
 
-- The post never names it, gives it a section or introduces it, and `lint-post.js` refuses one that
-  does. It is not under `repos` in the gathered file, and the state commit asks nothing about it.
-- Its finished milestones are still read, and given under `leftOut` with its `name` and `repo`.
+- Never name it in the post, give it a section or introduce it. `lint-post.js` refuses its name, as
+  whole words, in the opener's lines, in a launch line ("Including the launch of ...") wherever it
+  stands, and as a heading of its own. It does not check the lines of items, where the name can be
+  an ordinary word, so read those yourself.
+- It is not under `repos` in the gathered file, and the state commit asks nothing about it.
+- Where it announces to agents, its finished milestones are still read, and given under `leftOut`
+  with its `name` and `repo`. Where it does not, nothing of it is read and its `milestones` is null.
   Ask Dan about them as for any other app (section 11, "Finished milestones nobody announced").
 - Its unsent announcements are not gathered, because every session start lists them until Dan marks
   them sent.

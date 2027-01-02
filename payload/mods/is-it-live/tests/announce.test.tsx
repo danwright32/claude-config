@@ -156,7 +156,7 @@ const reads = (repo: string, pr: { labels: { name: string }[]; body: string }): 
  * (hooks/test-announce-compare.sh) proves the real one: an error is an error, no draft_id is a draft
  * not kept, and a kept draft is the approved wording when its words are, markup and spacing aside.
  */
-type Judged = { texts: string[]; message: string; answer: { text: string; isError?: boolean } }
+type Judged = { texts: string[]; wanted?: number; message: string; answer: { text: string; isError?: boolean } }
 const wordsOf = (s: string) => (s.toLowerCase().match(/[a-z0-9]+/g) ?? []).join(' ')
 const NOT_KEPT = "Slack's answer holds no draft_id, which is what it answers when a draft is already waiting in that channel, and it keeps nothing then"
 const judges = (i: Judged): Gh => {
@@ -169,7 +169,7 @@ const judges = (i: Judged): Gh => {
       : !id
         ? { state: 'not-kept', why: NOT_KEPT }
         : match < 0
-          ? { state: 'differs', draftId: id, why: i.texts.length > 1 ? `its words are those of none of the ${i.texts.length} recorded wordings it was compared with` : 'the approved wording has 21 words and the draft 21, and they first differ at word 20, where the approved wording has "pick" and the draft has "choose"' }
+          ? { state: 'differs', draftId: id, why: i.texts.length > 1 && i.wanted === undefined ? `its words are those of none of the ${i.texts.length} recorded wordings it was compared with` : 'the approved wording has 21 words and the draft 21, and they first differ at word 20, where the approved wording has "pick" and the draft has "choose"' }
           : { state: 'saved', draftId: id, match }
   return { exitCode: 0, stdout: JSON.stringify(out) + '\n' }
 }
@@ -1444,6 +1444,24 @@ test('with sixty owed, a draft that is none of them gives one notice, naming the
   }
 })
 
+test('with one owed beside others already drafted or marked sent, a draft that is none of them still says where it parts from the one owed', withKit, async ($, on) => {
+  const { toasts } = world(on, {
+    stored: {
+      [`announce:${REPO}#5`]: { ...ENTRY, pr: 5, text: postOf(5), at: T0 - 10, mergedAt: T0 - 10 },
+      [`announce-done:${REPO}#5`]: { how: 'sent', at: T0 - 9 },
+      [`announce:${REPO}#6`]: { ...ENTRY, pr: 6, text: postOf(6), at: T0 - 9, mergedAt: T0 - 9 },
+      [`announce-draft:${REPO}#6`]: { at: T0 - 5, draftId: 'Dr6' },
+      ...OWED_AND_OUT,
+    },
+  })
+  await start($)
+  toasts.length = 0
+  const told = said(await draft($, { message: POST.replace('Pick', 'Choose') }))
+  expect(toasts.length).toBe(1)
+  expect(told).toContain(`The draft in Slack differs from the recorded wording of the announcement for agents for ${NAME}`)
+  expect(told).toContain('they first differ at word 20')
+})
+
 test('a draft holding the wording of two announcements is kept for the one with no draft yet', withKit, async ($, on) => {
   const { store } = world(on, {
     stored: {
@@ -1700,4 +1718,30 @@ test('a first prompt still waiting keeps saying a read failed when a later read 
   expect(first).toContain(`${NAME}, merged 3 days ago`)
   expect(first).toContain('acme/other (HTTP 502)')
   expect(first).toContain(MAY_MISS)
+})
+
+test('a read that finds more once the first prompt has gone says how many it found and how many are not marked sent in all (R3)', withKit, async ($, on) => {
+  const owed = (pr: number) => [`announce:${REPO}#${pr}`, { ...ENTRY, pr, mergedAt: T0 - 9 * DAY + pr }] as const
+  const { w, clock, toasts } = world(on, {
+    stored: Object.fromEntries([owed(1), owed(2), owed(3)]),
+    sweep: () => swept([{ repo: REPO, why: '', pulls: [merged(8, T0 - 3 * DAY), merged(9, T0 - 2 * DAY)] }]),
+  })
+  await start($)
+  expect(toasts[0]).toContain('3 announcements for agents are not marked sent')
+  await says($, 'Morning')
+  toasts.length = 0
+  await reading(clock)
+  expect(toasts.length).toBe(1)
+  expect(toasts[0]).toBe(
+    `2 announcements for agents were just found on GitHub, so 5 are now not marked sent. Just found, oldest first: ${REPO} pull request 8: merged 3 days ago, and no card has said it is live yet, so nothing is drafted. ${REPO} pull request 9: merged 2 days ago, and no card has said it is live yet, so nothing is drafted. /live lists all 5, and each of those just found has a row in the band.`,
+  )
+  expect((await says($, 'And now')).join(' ')).toContain('so 5 are now not marked sent')
+  w.sweep = () => swept([{ repo: REPO, why: '', pulls: [merged(10, T0 - DAY)] }])
+  toasts.length = 0
+  await clock.advance(7 * HOUR)
+  await start($)
+  await says($, 'Later')
+  toasts.length = 0
+  await reading(clock)
+  expect(toasts[0]).toContain(`1 announcement for agents was just found on GitHub, so 6 are now not marked sent. Just found: ${REPO} pull request 10: merged 1 day ago`)
 })

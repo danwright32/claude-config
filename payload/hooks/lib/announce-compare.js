@@ -180,17 +180,20 @@ function judgeDraft(input) {
 function judgeDraftAmong(input) {
   const texts = input.texts;
   if (!Array.isArray(texts) || !texts.every(function (t) { return typeof t === 'string'; })) throw new Error('the recorded wordings were not given as a list of text, so there is no wording to compare the draft with');
+  const wanted = input.wanted;
+  if (wanted !== undefined && !(Number.isInteger(wanted) && wanted >= 0 && wanted < texts.length)) throw new Error('the wording the draft was due to hold was not given as a place in the list');
   const differs = [];
   for (let i = 0; i < texts.length; i++) {
     if (words(texts[i]).length === 0) continue;
     const judged = judgeDraft({ text: texts[i], message: input.message, answer: input.answer });
     if (judged.state === 'saved') return Object.assign({ match: i }, judged);
     if (judged.state !== 'differs') return judged;
-    differs.push(judged);
+    differs.push({ at: i, judged: judged });
   }
   if (differs.length === 0) throw new Error('none of the recorded wordings given has any words, so there is no wording to compare the draft with');
-  if (differs.length === 1) return differs[0];
-  return { state: 'differs', draftId: differs[0].draftId, why: 'its words are those of none of the ' + differs.length + ' recorded wordings it was compared with' };
+  const due = differs.length === 1 ? differs[0] : differs.find(function (d) { return d.at === wanted; });
+  if (due) return due.judged;
+  return { state: 'differs', draftId: differs[0].judged.draftId, why: 'its words are those of none of the ' + differs.length + ' recorded wordings it was compared with' };
 }
 
 // ---- is the wording about to be drafted the wording the pull request merged on? (#3667) ----
@@ -291,10 +294,8 @@ function claimedNow(repo, pr, text, withinMs) {
 
 module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraft, judgeDraftAmong: judgeDraftAmong, claimedWording: claimedWording, claimedNow: claimedNow };
 
-// The command lines, for the is it live mod, which cannot load this file (claude-config#3667).
-//   draft
-//       reads {text, message, answer: {text, isError}} as JSON on standard input and prints
-//       judgeDraft's answer as JSON: {state: saved | differs | not-kept | error, draftId, error, why}.
+// The command lines, for the is it live mod, which cannot load this file (claude-config#3667). What
+// draft reads is in the usage below.
 //   claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>]
 //       reads the wording about to be drafted on standard input and prints claimedNow's answer as
 //       JSON: {state: approved | changed | unread, why}. It reads the record and writes nothing.
@@ -306,7 +307,7 @@ module.exports = { words: words, foundPosted: foundPosted, judgeDraft: judgeDraf
 if (require.main === module) {
   const usage = function (why) {
     // One line, since a reader of a failed run quotes the last line it printed.
-    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input, or texts, a list, in place of text, which answers with match, the place in that list of the wording the draft holds | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
+    process.stderr.write((why ? why + '. ' : '') + 'Usage: announce-compare.js draft, with {text, message, answer: {text, isError}} as JSON on standard input, or texts, a list, in place of text, which answers with match, the place in that list of the wording the draft holds, and with it wanted, the place of the one wording it was due to hold, to be told where the two part | claimed --repo <owner/name> --pr <number> [--within-ms <100 to 15000>], with the wording on standard input\n');
     process.exit(2);
   };
   const args = process.argv.slice(3);
