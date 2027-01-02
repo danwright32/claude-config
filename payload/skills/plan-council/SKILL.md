@@ -35,6 +35,7 @@ The grilling is not optional and not a formality: this is the last moment a huma
 - Existing code/work to reuse vs. replace (name the specific things you found in the repo).
 - What does "done well" look like, and do you already hold a strong preference on the approach?
 - What must always be true: end the grilling with the feature's `Must always be true` list, written and approved by Dan as `~/.claude/skills/milestone/MUST-ALWAYS-BE-TRUE.md` says (the list's one home, so read it and follow it), and put the approved list into the panel's `constraints`, so every specialist designs to the same rules.
+- Settle whether agents should be told about the feature, as `~/.claude/skills/milestone/ANNOUNCING.md` says, unless the feature interview already did.
 
 Ask only what you genuinely cannot determine from the code yourself: don't quiz the user on what a quick read answers. Keep grilling until you could hand the panel a brief with no critical unknowns left; stop when the answers stop changing your understanding, not after a fixed number of questions.
 
