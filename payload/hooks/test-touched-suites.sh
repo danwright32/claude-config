@@ -259,9 +259,9 @@ lib/merge-read.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-blo
 lib/whole-number.sh|test-block-red-merge.sh test-block-red-merge-reads.sh test-block-red-merge-override.sh
 payload-write-gate.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
 lib/payload-write-gate-text-forms-harness.sh|test-payload-write-gate-text-forms.sh test-payload-write-gate-text-forms-copies.sh test-payload-write-gate-text-forms-copy-places.sh test-payload-write-gate-text-forms-sed.sh test-payload-write-gate-text-forms-between-and-table.sh
-lib/pr-opening-check-harness.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
-lib/pr-opening-check.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
-lib/ci-direct-checks.py|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh
+lib/pr-opening-check-harness.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
+lib/pr-opening-check.sh|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
+lib/ci-direct-checks.py|test-pr-opening-check.sh test-pr-opening-check-failing.sh test-pr-opening-check-ci.sh test-pr-opening-check-ci-follow.sh test-pr-opening-check-hold.sh test-pr-opening-check-line.sh
 PAIRS
 } | LC_ALL=C sort -u > "$R/want"
 cut -f2 "$R/want" | LC_ALL=C sort -u > "$R/changed"
@@ -313,7 +313,7 @@ says_it_tests() {
 }
 pieces_of() { (cd "$DIR" && grep -lF "$1" test-*.sh | grep -v '^test-touched-suites\.sh$'); }
 says_it_tests 7 "ai-review-run.py ar-review-diff.sh review-answered.py" $(pieces_of '. "$DIR/lib/pr-review-harness.sh"')
-says_it_tests 5 "pr-opening-check.sh ci-direct-checks.py ai-review-common.sh merge-ahead.sh" $(pieces_of '. "$DIR/lib/pr-opening-check-harness.sh"')
+says_it_tests 6 "pr-opening-check.sh ci-direct-checks.py ai-review-common.sh merge-ahead.sh" $(pieces_of '. "$DIR/lib/pr-opening-check-harness.sh"')
 says_it_tests 5 "py-file-runs.py" $(cd "$DIR" && ls test-slack-drafts-python-file-runs*.sh)
 says_it_tests 4 "program-writes.py written-paths.py" test-slack-drafts-only-gate-{data-files,sourced-paths,written-files,program-writes}.sh
 

@@ -57,15 +57,6 @@ printf '#!/bin/sh\nexit 0\n' > "$WORK/disk-ok"; chmod +x "$WORK/disk-ok"
 export AGENT_SCRATCH_FREE_SPACE_CHECK="$WORK/disk-ok"
 SESSION="sess-one"
 NOW=1795620000   # a fixed instant: every time below is this plus or minus seconds
-# The world a case stands in: fixture <name> then lines on stdin, each one of
-#   proc <pid> <ppid> <pgid> <started, seconds from NOW> <command...>
-#   mark <session> <pid> <made, seconds from NOW> [command...]   a shell that recorded itself: with a
-#        command, its marker holds the start string of a Bash tool shell running that command; with
-#        none it is empty, as a time limit runner's is and as every shell's was before commands
-#        were recorded
-#   raw  <session> <pid> <made> <text...>                  a marker holding that text and nothing else
-#   bash <agent file> <tool id> <began> <ended or -> <command...>   a Bash call in a transcript
-#   hook <agent file> <tool id> <at> <command...>          a hook rewrote that call to this command
 fixture() {
   local name="$1"
   mkdir -p "$WORK/$name"
@@ -82,7 +73,7 @@ START = ("source /a-home/.claude/shell-snapshots/snapshot-zsh-1796443211867-ygiq
          " && { \\builtin unalias -- \x27which\x27; \\builtin unset -f -- \x27which\x27; } >/dev/null 2>&1 || true"
          " && eval %s < /dev/null && pwd -P >| /tmp/claude-5828-cwd")
 quoted = lambda c: "\x27" + c.replace("\x27", "\x27\"\x27\"\x27") + "\x27"
-table, scripts = [], {}
+table, scripts, environs, programs = [], {}, {}, {}
 for line in sys.stdin:
     w = line.split()
     if not w:
@@ -90,8 +81,12 @@ for line in sys.stdin:
     if w[0] == "proc":
         started = time.strftime("%a %b %e %H:%M:%S %Y", time.localtime(now + float(w[4])))
         table.append("%5s %5s %5s %s %s" % (w[1], w[2], w[3], started, " ".join(w[5:])))
+    elif w[0] == "env":
+        environs[w[1]] = w[2:]
+    elif w[0] == "program":
+        programs[w[1]] = " ".join(w[2:])
     elif w[0] in ("mark", "raw"):
-        d = os.path.join(root, w[1])
+        d =os.path.join(root, w[1])
         os.makedirs(d, exist_ok=True)
         p = os.path.join(d, w[2])
         text = " ".join(w[4:])
@@ -112,6 +107,8 @@ for line in sys.stdin:
             "type": "hook_success", "hookName": "PreToolUse:Bash", "toolUseID": w[2], "hookEvent": "PreToolUse",
             "content": "", "stdout": said, "stderr": "", "exitCode": 0, "command": "command hook 1", "durationMs": 249}})
 open(os.path.join(out, "ps.txt"), "w").write("\n".join(table) + "\n")
+json.dump(environs, open(os.path.join(out, "ps.txt.environ"), "w"))
+json.dump(programs, open(os.path.join(out, "ps.txt.programs"), "w"))
 for name, rows in scripts.items():
     with open(os.path.join(out, name), "w") as f:
         f.write("not json at all\n[1, 2]\n")   # lines of another shape are skipped, never fatal
@@ -144,6 +141,10 @@ print(json.dumps(p))' "$name" "$event" "$agent" "$report" "${GATE_SESSION:-$SESS
   ERR="$(cat "$WORK/err")"
 }
 spooled() { cat "$SPOOL"/*.jsonl 2>/dev/null || true; }
+accepted() {
+  printf '%s\n' '{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "h1", "name": "SubagentHandback", "input": {"message": "Done."}}]}}' \
+    '{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h1", "content": "{\"success\":true}"}]}}' >> "$WORK/$1/$2.jsonl"
+}
 
 for f in "$MARK" "$GATE" "$READER"; do
   [ -f "$f" ] && check "${f##*/} exists" ok || check "${f##*/} exists" "missing: the leftover process check is not built"
@@ -285,6 +286,7 @@ gate two PreToolUse b1 "Done."; r3=$RC
 [ "$r1/$r2/$r3" = "2/2/0" ] && check "refused twice, let through on the third hand back" ok || check "refused twice, let through on the third hand back" "$r1/$r2/$r3"
 said "the third says to Dan what the agent left, by process id" "$OUT" 'pid 7322'
 has "and spools it for the orchestrating session's review" "$(spooled)" '7322'
+accepted two b1
 gate two SubagentStop b1
 [ -f "$GATE" ] && silent "the stop after it does not say the same processes again" "$OUT$ERR" || check "the stop after it does not say the same processes again" "no gate"
 [ -f "$WORK/home/.claude/state/agent-leftovers/agents/$SESSION.b1.json" ] && check "what was said is kept in this Mac's own state folder" ok || check "what was said is kept in this Mac's own state folder" "no file for agent b1 under $WORK/home/.claude/state/agent-leftovers/agents"
@@ -447,6 +449,7 @@ said "and so is one whose marker holds text that is no start string" "$OUT" 'cou
 said "with why: the shell recorded no command" "$OUT" 'recorded no command'
 lacks "never as one the agent left" "$OUT$ERR" 'agent n1 left|your commands started'
 has "and it is spooled for the orchestrating session's review, so it is not lost" "$(spooled)" '8410'
+accepted noproof n1
 gate noproof SubagentStop n1
 [ -f "$GATE" ] && silent "and not said again at the stop after it" "$OUT$ERR" || check "and not said again at the stop after it" "no gate"
 # p1 and p2 each ran the same command at once, and one of the two shells left 8510.
@@ -541,6 +544,7 @@ EOF
 GATE_SESSION="sess-unrecorded" gate norec PreToolUse g1 "Done."
 [ "$RC" -eq 0 ] && check "a session whose shells are not recorded never refuses" ok || check "a session whose shells are not recorded never refuses" "rc=$RC err=$ERR"
 said "and says that it cannot tell what an agent leaves" "$OUT" 'not recorded'
+accepted norec g1
 GATE_SESSION="sess-unrecorded" gate norec PreToolUse g1 "Done."
 [ -f "$GATE" ] && silent "the same session is not told again at every hand back" "$OUT$ERR" || check "the same session is not told again at every hand back" "no gate"
 fixture notranscript <<'EOF'
@@ -555,6 +559,179 @@ out="$(printf '[{"agent_id":"x1","hook_event_name":"PreToolUse"}]' | env HOME="$
 [ "$rc" -eq 0 ] && check "a payload the reader cannot read as a hook payload never refuses" ok || check "a payload the reader cannot read as a hook payload never refuses" "rc=$rc"
 said "and says the check did not run" "$out" 'DID NOT RUN'
 
+echo "an installed app's own helper, in a group given a number a shell had, is not a session's (claude-config#4557)"
+APP="/Applications/Some Mail.app/Contents"
+HELPED="$APP/Frameworks/Electron Framework.framework/Helpers/chrome_crashpad_handler"
+HELPER="$HELPED --monitor-self"
+mkdir -p "$ROOT/sess-app"
+app_case() {
+  local lines; lines="$(cat)"
+  fixture "$1" <<< "$lines"
+  GATE_SESSION="sess-app" gate "$1" SubagentStop "agent-$1"
+}
+app_case helper <<EOF
+proc 7410 1 7401 -50 $HELPER
+program 7410 $HELPED
+env 7410 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+mark sess-app 7401 -99.6 make test
+EOF
+lacks "a helper whose environment shows an app started it, and no session, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7410'
+app_case ours <<EOF
+proc 7411 1 7402 -50 $HELPER
+program 7411 $HELPED
+env 7411 PATH=/usr/bin XPC_SERVICE_NAME=application.term __CFBundleIdentifier=com.example.term CLAUDE_CODE_SESSION_ID=sess-app
+mark sess-app 7402 -99.6 make test
+EOF
+said "the same program started by a session, whose environment names one, is still said" "$OUT" 'could not be placed.*pid 7411'
+app_case bare <<EOF
+proc 7412 1 7403 -50 $HELPER
+program 7412 $HELPED
+env 7412 PATH=/usr/bin
+mark sess-app 7403 -99.6 make test
+EOF
+said "and so is one whose environment shows neither" "$OUT" 'could not be placed.*pid 7412'
+app_case closed <<EOF
+proc 7390 1 7390 -52 $APP/MacOS/Some Mail
+program 7390 $APP/MacOS/Some Mail
+proc 7413 1 7404 -50 $HELPER
+program 7413 $HELPED
+mark sess-app 7404 -99.6 make test
+EOF
+lacks "a helper whose environment cannot be read, started as its app was opened by the system, is passed over" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7413'
+app_case script <<EOF
+proc 7391 1 7391 -900 $APP/MacOS/Some Mail
+program 7391 $APP/MacOS/Some Mail
+proc 7414 1 7405 -50 $HELPER
+program 7414 $HELPED
+mark sess-app 7405 -99.6 make test
+EOF
+said "one started long after its app was opened, as by a script, is still said" "$OUT" 'could not be placed.*pid 7414'
+app_case second <<EOF
+proc 7392 1 7392 -52 $APP/MacOS/Some Mail
+program 7392 $APP/MacOS/Some Mail
+proc 7415 1 7406 -50 $APP/MacOS/Some Mail --background
+program 7415 $APP/MacOS/Some Mail
+mark sess-app 7406 -99.6 make test
+EOF
+said "a second copy of the app itself is still said, whatever was opened just before it" "$OUT" 'could not be placed.*pid 7415'
+app_case shellapp <<EOF
+proc 7393 7300 7393 -52 $APP/MacOS/Some Mail
+program 7393 $APP/MacOS/Some Mail
+proc 7416 1 7407 -50 $HELPER
+program 7416 $HELPED
+mark sess-app 7407 -99.6 make test
+EOF
+said "a helper whose app the system did not open is still said" "$OUT" 'could not be placed.*pid 7416'
+app_case beside <<EOF
+proc 7417 1 7408 -50 $HELPER
+env 7417 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+proc 7418 1 7408 -50 sleep 240
+program 7417 $HELPED
+program 7418 /bin/sleep
+mark sess-app 7408 -99.6 make test
+EOF
+said "a group that holds anything besides the app's own is said whole" "$OUT" 'pid 7417.*pid 7418'
+app_case argument <<EOF
+proc 7441 1 7440 -50 /bin/bash $APP/Resources/run.sh
+program 7441 /bin/bash
+env 7441 PATH=/usr/bin XPC_SERVICE_NAME=application.term __CFBundleIdentifier=com.example.term
+mark sess-app 7440 -99.6 make test
+EOF
+said "another program given a file inside an app is still said, whatever app started it" "$OUT" 'could not be placed.*pid 7441'
+app_case argopened <<EOF
+proc 7394 1 7394 -52 /bin/bash $APP/MacOS/start
+program 7394 /bin/bash
+proc 7443 1 7442 -50 /bin/bash $APP/Resources/run.sh
+program 7443 /bin/bash
+mark sess-app 7442 -99.6 make test
+EOF
+said "and so is one whose environment cannot be read, beside another given a file of the same app" "$OUT" 'could not be placed.*pid 7443'
+app_case noprogram <<EOF
+proc 7445 1 7444 -50 $HELPER
+env 7445 PATH=/usr/bin XPC_SERVICE_NAME=application.mail __CFBundleIdentifier=com.example.mail
+mark sess-app 7444 -99.6 make test
+EOF
+said "and so is a helper whose program cannot be read apart from its arguments" "$OUT" 'could not be placed.*pid 7445'
+fixture appmine <<EOF
+proc 7395 1 7395 -98 $APP/MacOS/Some Mail
+program 7395 $APP/MacOS/Some Mail
+proc 7419 1 7409 -97 $HELPER
+program 7419 $HELPED
+mark sess-app 7409 -99.6 python3 start-helper.py
+bash am.jsonl t1 -100 -90 python3 start-helper.py
+EOF
+GATE_SESSION="sess-app" gate appmine PreToolUse am "Done."
+[ "$RC" -eq 2 ] && check "a helper the agent's own command started is refused as any other leftover is" ok \
+  || check "a helper the agent's own command started is refused as any other leftover is" "rc=$RC out=$OUT err=$ERR"
+real="$(CLAUDE_CODE_SESSION_ID=sess-real python3 -c '
+import importlib.util, os, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("p", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+got = m.environ_names(os.getpid())
+print("unread" if got is None else "named" if "CLAUDE_CODE_SESSION_ID" in got and "sess-real" not in repr(got) else repr(sorted(got))[:200])' "$READER" 2>&1)"
+case "$real" in
+  unread) echo "SUITE-PART-UNMEASURED a live process's environment, because this machine lets none be read for $(command -v python3)" ;;
+  *) check "a live process's environment is read from the system as names, never values" "$([ "$real" = named ] && echo ok || echo "$real")" ;;
+esac
+real="$(python3 -c '
+import importlib.util, os, subprocess, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("p", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+child = subprocess.Popen(["/Applications/Some Mail.app/Contents/MacOS/Some Mail", "60"], executable="/bin/sleep")
+try:
+    got = m.program_of(child.pid)
+finally:
+    child.kill()
+    child.wait()
+print("its own" if got == os.path.realpath("/bin/sleep") else repr(got), "and", repr(m.program_of(child.pid)))' "$READER" 2>&1)"
+check "a live process's program is read from the system, never from the name it was given, and none for one that has ended" \
+  "$([ "$real" = "its own and None" ] && echo ok || echo "${real##*$'\n'}")"
+
+echo "a process that could not be placed is said once in a session, whichever agent finishes (claude-config#6050)"
+fixture again <<'EOF'
+proc 7430 1 7420 -50 sleep 240
+mark sess-app 7420 -99.6 make test
+EOF
+GATE_SESSION="sess-app" gate again SubagentStop g-first
+said "the first agent to finish has it said" "$OUT" 'could not be placed.*pid 7430'
+GATE_SESSION="sess-app" gate again SubagentStop g-second
+lacks "the second does not" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7430'
+fixture again <<'EOF'
+proc 7430 1 7420 -20 sleep 241
+mark sess-app 7420 -99.6 make test
+EOF
+GATE_SESSION="sess-app" gate again SubagentStop g-third
+said "a later process given the same number is another process, and is said" "$OUT" 'could not be placed.*pid 7430.*sleep 241'
+fixture againmine <<'EOF'
+proc 7430 1 7420 -20 sleep 241
+mark sess-app 7420 -20.6 make own
+bash g-owner.jsonl t1 -21 -10 make own
+EOF
+GATE_SESSION="sess-app" gate againmine PreToolUse g-owner "Done."
+[ "$RC" -eq 2 ] && check "the agent whose command did start it is still asked" ok || check "the agent whose command did start it is still asked" "rc=$RC out=$OUT err=$ERR"
+fixture named <<'EOF'
+proc 7432 1 7421 -99 sleep 240
+proc 7433 1 7421 -50 sleep 241
+mark sess-app 7421 -99.6 make named-test
+bash g-named.jsonl t1 -100 -90 make named-test
+EOF
+GATE_SESSION="sess-app" gate named PreToolUse g-named "Done. Left 7432 and 7433 running for the next step."
+[ "$RC$OUT" = 0 ] && check "a report that names both processes of a command is let through with nothing said" ok \
+  || check "a report that names both processes of a command is let through with nothing said" "rc=$RC out=$OUT err=$ERR"
+fixture named <<'EOF'
+proc 7433 1 7421 -50 sleep 241
+mark sess-app 7421 -99.6 make named-test
+bash g-named.jsonl t1 -100 -90 make named-test
+EOF
+GATE_SESSION="sess-app" gate named SubagentStop g-named
+lacks "and once the first has ended, the other is not said at the stop as one nothing ties to the agent" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK|7433'
+GATE_SESSION="sess-app" gate named SubagentStop g-named-not
+said "while an agent that never named it has it said (the control)" "$OUT" 'could not be placed.*pid 7433'
+
 echo "the reader's cost is bounded: it reads the transcript only when something is tied"
 fixture big <<'EOF'
 proc 2068 727 2068 -5000 claude
@@ -564,7 +741,7 @@ EOF
 chmod 000 "$WORK/big/i1.jsonl"
 gate big PreToolUse i1 "Done."
 chmod 600 "$WORK/big/i1.jsonl"
-[ -f "$GATE" ] && silent "with nothing tied to the session, an unreadable transcript is never even opened" "$OUT$ERR" || check "with nothing tied to the session, an unreadable transcript is never even opened" "no gate"
+[ -f "$GATE" ] && lacks "with nothing tied to the session, an unreadable transcript is never even opened" "$RC$OUT$ERR" '^[^0]|PROCESS CHECK' || check "with nothing tied to the session, an unreadable transcript is never even opened" "no gate"
 
 echo "while Dan is asleep: a refusal still goes to the agent, and a notice is spooled, never shown"
 # Dan's choice on 2026-11-25 (tests/test-sleep-silence.sh): asleep, nothing is said to him, but what
@@ -628,7 +805,8 @@ printf 'import sys\nsys.stdin.read()\nsys.stdout.write("notice\\x1f" + %s + "\\x
   "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$HARD")" \
   "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$HARD")" > "$SAY_DIR/lib/agent-leftovers.py"
 saygate() { # saygate [<sleep record>]: the copied gate on a stand in payload; sets OUT, ERR, RC
-  OUT="$(printf '{"session_id":"sess-say","hook_event_name":"SubagentStop","agent_id":"q1","cwd":"%s","transcript_path":"%s/parent.jsonl"}' "$WORK" "$WORK" \
+  : > "$WORK/say-agent.jsonl"
+  OUT="$(printf '{"session_id":"sess-say","hook_event_name":"SubagentStop","agent_id":"q1","cwd":"%s","transcript_path":"%s/parent.jsonl","agent_transcript_path":"%s/say-agent.jsonl"}' "$WORK" "$WORK" "$WORK" \
     | env HOME="$WORK/home" CLAUDE_ISSUE_SPOOL_DIR="$WORK/say-spool" CLAUDE_SLEEP_RECORD="${1:-$WORK/no-sleep-record.json}" \
       bash "$SAY_DIR/agent-leftovers-gate.sh" 2>"$WORK/err")"; RC=$?
   ERR="$(cat "$WORK/err")"
@@ -722,6 +900,7 @@ GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" g
 said "and says the check could not tell, with what the clock said" "$OUT" "COULD NOT TELL what agent u1 left running: OS_CLOCK_NOW is 'no clock', not a time in epoch seconds"
 lacks "never that nothing is left" "$OUT" '[Nn]othing (is )?left|no process'
 lacks "and names no process as the agent's to stop" "$OUT$ERR" 'pid 732[23]|Traceback'
+accepted wallunread u1
 GATE_SESSION="sess-wall-unread" GATE_WALL_AHEAD=0 GATE_SYSTEM_CLOCK="no clock" gate wallunread SubagentStop u1
 [ "$RC" -eq 0 ] && check "nor does it hold the agent's stop" ok || check "nor does it hold the agent's stop" "rc=$RC out=$OUT err=$ERR"
 [ -z "$OUT" ] && check "and it is said once a session, so the stop says nothing more" ok || check "and it is said once a session, so the stop says nothing more" "out=$OUT"

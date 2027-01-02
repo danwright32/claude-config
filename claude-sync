@@ -13446,23 +13446,6 @@ hook_suite_verdict_run(){
   # loaded Mac reports a stopped run as an unverified one on exactly the days everything is busy.
   limit="${SYNC_HOOK_TESTS_TIMEOUT:-1800}"
   case "$limit" in ''|*[!0-9]*) limit=1800 ;; esac
-  # How long the runner may queue for this Mac's one full suite slot (claude-config#2758). The run
-  # is a whole run, so it queues (#2012), and the runner's own bound, sized for a person's run, was
-  # then 3600 seconds on the whole wait; since #2835 a person's run has none, only an hour of the
-  # line standing still. Against this 1800 second deadline that meant a pull whose
-  # slot a builder held could spend the whole deadline in the queue, run nothing, and be stopped as
-  # a suite "still running": 17 of 34 pulls landing hooks in one session on 2026-11-10 and 11.
-  #
-  # So the wait gets its own bound: half the deadline. Waiting the whole bound, the runner refuses
-  # with exit 75 and runs nothing, which is said and recorded as exactly that and owed to the next
-  # pull (hook_suite_owed_by_slot_wait). Always handed down, so a value left in the shell that
-  # started this cannot stretch the wait without end.
-  #
-  # The deadline itself starts once the runner holds the slot, which it says by writing
-  # HOOK_TESTS_BEGUN_FILE (claude-config#4432), so the slot's queue never comes out of the suite's
-  # own time (DESIGN.md has the measured run times). One pull may take the wait and the whole
-  # deadline on top, which holds the slot and no lock. Until the runner says it began, the deadline
-  # counts from the start, so a runner that never says so (an older one, a stand in) is bounded.
   local slot_wait="" slot_said=""
   if [ "$limit" -gt 0 ]; then
     slot_wait=$(( limit / 2 ))
@@ -16929,13 +16912,11 @@ HSREOF
     incomplete)
       echo "${prefix}could NOT be completed $age, because it was still running when the run that started it stopped waiting. Nothing that landed has been verified. What it managed to say is in $1, and  claude-sync recheck  runs them again and records what they say$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" incomplete)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
     slotwait)
-      # claude-config#2758: queued behind another full run for the whole of its bound, so it never
-      # started. Its own words, never folded into "could not be completed", which reads as a hang.
       # "The next pull runs it again" only while that is true: a record given up on says what to run
       # instead, in hook_suite_owed_words, and the two must not both be said (L11).
       local sw_next="The next pull runs it again, and  claude-sync recheck  runs it now and records what it says"
       [ -z "$(hook_suite_field "$line" gave_up)" ] || sw_next="claude-sync recheck  runs it and records what it says"
-      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another full run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
+      echo "${prefix}did NOT run $age: it waited for this Mac's full suite slot, which another large run held, and ran nothing. Nothing that landed has been verified. ${sw_next}$(hook_suite_owed_words "$line" "${2:+$2/.hook-tests-rerun}" slotwait)$(hook_record_lock_status_words "$line" "${2:+$2/.hook-tests-rerun-record.lock}")" ;;
   esac
   return 0
 }
@@ -19300,7 +19281,7 @@ do_nightly_suite(){
     case "$outcome" in
       failed) [ "$reason" != "-" ] || { told=1; reason="the suites that did not pass: $(awk -F'\t' '$1 == "suite" && ($3 == "FAIL" || $3 == "NOT RUN" || $3 ~ /^exited [1-9]/) { printf "%s%s", s, $2; s = ", " }' "$HOOK_TESTS_FILE" 2>/dev/null | grep . || echo 'not named, see .hook-tests')"; } ;;
       incomplete) reason="it was still running after $(duration_in_words "$limit") and was stopped; the next receive runs what it did not finish" ;;
-      slotwait) reason="it waited for this Mac's full suite slot, which another full run held, and ran nothing" ;;
+      slotwait) reason="it waited for this Mac's full suite slot, which another large run held, and ran nothing" ;;
       passed) ;;
       *) outcome=failed; reason="its record in $HOOK_TESTS_FILE could not be read" ;;
     esac
