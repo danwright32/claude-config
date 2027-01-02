@@ -1979,11 +1979,7 @@ def night_client(finding):
     return None
 
 
-FETCHES_ANOTHER_OR_RUNS_A_SHELL = ("-p", "--package", "-c", "--call", "--shell-mode")
-
-
-def _own_flag(word):
-    return word.startswith("-") and "=" not in word and word not in FETCHES_ANOTHER_OR_RUNS_A_SHELL
+FETCHER_FLAGS_WITH_NO_VALUE = ("-y", "--yes", "--no-install", "--quiet", "--silent", "--prefer-offline", "--bun", "--")
 
 
 def _past_fetchers(words, fetchers=FETCHERS):
@@ -1996,7 +1992,7 @@ def _past_fetchers(words, fetchers=FETCHERS):
             rest = words[2:]
         else:
             break
-        words, fetched = [w for k, w in enumerate(rest) if k or not _own_flag(w)], True
+        words, fetched = [w for k, w in enumerate(rest) if k or w not in FETCHER_FLAGS_WITH_NO_VALUE], True
     return [_package(words[0])] + words[1:] if fetched and words else words
 
 
@@ -2147,14 +2143,23 @@ ARGUMENTS_ARE_DATA = ("cd", "echo", "printf", "pwd", "true", "ls", "mkdir", "sle
 GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
 GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
 SHELL_RUNS_OR_WRITES = re.compile(r"[()\[\]{}^#$!`<>]")
+QUOTED = "\0"
+FILLED_IN_FROM_FILE_NAMES = re.compile(r"[*?\[]")
+PATTERN_MAY_BECOME_AN_OPTION = re.compile(r"(?:^|\s)(?:[-" + QUOTED + r"]\S*)?[*?]")
 
 
 def _is_up(words):
+    words = " ".join(words).split()
     return any(list(pair) in LOCAL_BY_DEFAULT for pair in zip(words, words[1:]))
 
 
+def _redirects(text):
+    return bool(REDIRECT.search(QUOTED_SPAN.sub("", text)))
+
+
 def _runs_nothing_it_is_handed(text, sw):
-    if SHELL_RUNS_OR_WRITES.search(QUOTED_SPAN.sub("", text)):
+    unquoted = QUOTED_SPAN.sub(QUOTED, text)
+    if SHELL_RUNS_OR_WRITES.search(unquoted) or PATTERN_MAY_BECOME_AN_OPTION.search(unquoted):
         return False
     words = sw.command_words(text)
     if not words or any("$" in w or "`" in w for w in words):
@@ -2192,11 +2197,12 @@ def _not_local(command, sw, cwd):
                 continue
             runners = []
             rest, settings = sw.command_rest(text, runners)
-            words = _past_fetchers(sw.command_words(strip_redirects(rest)))
-            if not words or any("$" in w or "`" in w for w in words):
+            sent = strip_redirects(rest)
+            words = _past_fetchers(sw.command_words(sent))
+            if words and _base(words[0]) == "supabase" and FILLED_IN_FROM_FILE_NAMES.search(QUOTED_SPAN.sub(QUOTED, sent)):
                 faults.append((NOT_ITS_OWN_COMMAND, shown))
                 continue
-            if _base(words[0]) != "supabase":
+            if not words or any("$" in w or "`" in w for w in words) or _base(words[0]) != "supabase":
                 faults.append((NOT_ITS_OWN_COMMAND if _is_up(words) else BESIDE_A_CLIENT, shown))
                 continue
             if (settings or runners) and headed is None:
@@ -2209,7 +2215,7 @@ def _not_local(command, sw, cwd):
             at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
             if _flag_on(flags, "--local") or (at is not None and path[at:at + 2] in LOCAL_BY_DEFAULT):
                 local = True
-            elif _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
+            elif not _redirects(text) and _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
                 named_outside = True
             else:
                 faults.append((BESIDE_A_CLIENT, shown))

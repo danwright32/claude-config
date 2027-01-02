@@ -26003,14 +26003,19 @@ What the reader counts as deleting, and as a change it cannot tell:
   the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
   `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
-  goes ahead. Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
-  status` with no target flag, and beside a command that runs nothing it is handed even where its
+  goes ahead. A run is read through `npx`, `bunx`, `pnpx` or `pnpm dlx` past one flag at most, and
+  only one on the list `FETCHER_FLAGS_WITH_NO_VALUE`: any other may take `supabase` as its value and
+  run the next word as the package (`pnpx -C supabase migration up`). A run with a file name pattern
+  outside quotes is not taken to stay on this Mac, since a file named `--linked` turns `--linke?`
+  into a target. Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
+  status` with no target flag and no redirection, and beside a command that runs nothing it is handed even where its
   words name a client: `cd`, `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`,
   `status`, `diff` or `commit` (the lists beside `_not_local` in `db-write-calls.py`). Such a
   command counts only by its bare name, with the git subcommand as its next word, with no `$` or
   backtick anywhere in it, quoted or not, and with no redirection, bracket, brace, `^`, `!` or `#`
   outside quotes, so one that writes a file (`echo ... > .git/hooks/pre-commit`) or runs its words (zsh's `*(e:'...':)`) does
-  not; nor does a `printf -v`, which sets a variable, or a git command with `--output` or
+  not; nor does one with a file name pattern that could become an option (a word that starts with
+  the pattern, a dash or a quote, as `--outpu?=...` does), a `printf -v`, which sets a variable, or a git command with `--output` or
   `--ext-diff`, whole or shortened, which writes a file or runs a program. Once the call names a
   client outside the run that way, every other command in it must be on those lists or a run on
   this Mac, so a function or an alias made in the call cannot stand in for one, and each run must

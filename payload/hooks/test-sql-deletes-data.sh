@@ -766,8 +766,11 @@ run "a migration up behind a pnpx flag that takes a value is not read as local" 
 run "nor is one behind a package pnpx is told to fetch by -p" 'refuse|False|*' "pnpx -p x supabase migration up"
 for fetcher in npx pnpx bunx "pnpm dlx"; do
   run "a migration up through $fetcher at a version written as a number goes ahead" "$PASSES" "$fetcher supabase@2.1.0 migration up"
-  for flag in --package=x -p=x --call=x -c --shell-mode; do
-    run "a migration up behind a flag that has $fetcher fetch another package, or hand its words to a shell, is not read as local: $flag" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "$fetcher $flag supabase migration up"
+  for flag in -y --yes --no-install --quiet --silent --prefer-offline --bun; do
+    run "a migration up through $fetcher behind a flag known to take no value goes ahead: $flag" "$PASSES" "$fetcher $flag supabase migration up"
+  done
+  for flag in --package=x -p=x --call=x -c --shell-mode -p --package --call -C --dir --filter --reporter -w --workspace --cwd --registry --not-a-flag-we-know; do
+    run "a migration up behind a flag that has $fetcher fetch another package, hands its words to a shell, or may take the next word as its value, is not read as local: $flag" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "$fetcher $flag supabase migration up"
   done
 done
 run "a push through pnpx to the linked database is refused as not the whole of its command, as through npx" 'refuse|False|True|run supabase db push|*not the whole*' "pnpx supabase db push --linked"
@@ -796,6 +799,21 @@ done <<'THROUGH'
 bash -c 'supabase migration up'
 doppler run -- supabase migration up
 THROUGH
+while IFS= read -r filled; do
+  run "a run whose words the shell fills in from the names of files, which may be a target flag, is not read as local: $filled" 'refuse|False|True|run supabase migration up|*its words are filled in as it runs*' "$filled"
+done <<'FILLED'
+supabase migration up --linke?
+supabase migration up --linke[d]
+mkdir -p -- --linked && supabase migration up --linke?
+npx supabase migration up *
+supabase start && supabase migration up "--linke"?
+FILLED
+run "a run in braces is still read as the run it holds" "$PASSES" "{ supabase migration up; }"
+run "and so is one in a subshell" "$PASSES" "(supabase migration up)"
+run "and one whose output goes to a file" "$PASSES" "supabase migration up > out.txt"
+run "a migration up through npx behind a double dash goes ahead" "$PASSES" "npx -- supabase migration up"
+run "a harmless command with a variable in it is said to be beside the run, which is its own command" 'refuse|False|True|run supabase migration up|*another command in the call names a database client (echo "supabase $TARGET")*' 'echo "supabase $TARGET" && supabase migration up'
+run "a run handed to a shell in one quoted word is said to be run by another program, not to be beside one" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "pnpx -c 'supabase migration up --linked'"
 run "a migration up of the linked project beside another command is said to go to one that is not on this Mac" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --linked)*' "supabase start && supabase migration up --linked"
 while IFS= read -r beside; do
   [ -n "$beside" ] || continue
@@ -816,6 +834,10 @@ printf '%s\n' "psql is not run here" && sleep 1 && ls supabase && pwd && true &&
 supabase start -x studio && supabase migration up
 supabase start --exclude studio,imgproxy && supabase migration up
 supabase status --override-name api.url=API_URL && supabase migration up
+git diff supabase/migrations && supabase migration up
+git diff --stat supabase/migrations/*.sql && supabase migration up
+ls supabase/* && supabase migration up
+git commit -m "*** supabase? ***" && supabase migration up
 RUNS
 while IFS= read -r beside; do
   [ -n "$beside" ] || continue
@@ -878,6 +900,21 @@ echo supabase && command supabase migration up
 printf -v PATH '%s' ./supabase/bin && supabase migration up
 git diff --out=.husky/pre-commit supabase && git commit -m x && supabase migration up
 FOO=1 supabase start && supabase migration up
+mkdir -p -- --output=.husky/pre-commit && git diff --outpu?=.husky/pre-commi? supabase && git commit -m x && supabase migration up
+git diff */* supabase && git commit -m x && supabase migration up
+git diff ?-output=x supabase && supabase migration up
+git diff "--out"*/pre-commit supabase && supabase migration up
+git diff \--out*/pre-commit supabase && supabase migration up
+printf -? PATH supabase && supabase migration up
+supabase status -o env --override-name "api.url=true; psql -h prod -c 'delete from runs'; y" > .husky/pre-commit && git commit -m x && supabase migration up
+supabase start >> .git/hooks/pre-commit && supabase migration up
+supabase status &> .git/hooks/pre-commit && supabase migration up
+echo {psql,a} && supabase migration up
+echo psql[a] && supabase migration up
+echo psql^a && supabase migration up
+echo psql# && supabase migration up
+echo psql <<< x && supabase migration up
+echo psql < x && supabase migration up
 supabase start -x studio --linked && supabase migration up
 supabase start -x studio db push && supabase migration up
 supabase -x start db push && supabase migration up
