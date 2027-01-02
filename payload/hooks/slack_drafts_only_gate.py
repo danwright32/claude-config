@@ -1040,6 +1040,8 @@ PY_BANG = re.compile(r"^#!.*\b(python[0-9.]*|pypy[0-9.]*)\b")
 PY_ENV_CHANGE = re.compile(r"(^|[^A-Za-z0-9_])(PATH|PYTHONHOME|PYTHONUSERBASE|VIRTUAL_ENV|CONDA_PREFIX)\+?="
                            r"|(^|[\s;&|(`])(source|\.|activate|conda|pyenv|mamba|micromamba|eval|function)(\s|$)"
                            r"|\(\s*\)\s*\{")
+PY_PATH_UNREAD = "/dev/null/a PYTHONPATH exported in text this gate could not read"
+PY_PATH_DOUBT = "a PYTHONPATH exported in text this gate could not read as commands for certain"
 # Read when a file cannot be parsed as Python by this python3: each import statement's first line.
 PY_IMPORT_LINE = re.compile(r"^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+\(?([^#\n)]*)|import[ \t]+([^#\n]+))",
                             re.M)
@@ -1245,7 +1247,14 @@ COPIERS = {"cp": "tS", "gcp": "tS", "mv": "tS", "gmv": "tS", "install": "BDfghlM
 # Long options whose value may be the next word. GNU's --backup takes one only as --backup=CONTROL, so
 # it is not here: the word after it is a file.
 COPIER_LONG_VALUED = {"--target-directory", "--suffix", "--mode", "--owner", "--group"}
+ROUGH_REMAKERS = frozenset({"rm", "grm", "rmdir", "grmdir", "unlink", "gunlink", "mkdir", "gmkdir"})
 MADE_DEPTH = 8  # how many copied directories deep a lookup follows (made_from)
+MAX_WAYS = 12
+MAX_READINGS = 96
+WAYS_PAST = "more writes than this gate reads one at a time, after text it could not read as commands for certain"
+NO_NOTES = type(type.__dict__)({})
+WAY_LONG = ("writes that leave it longer than this gate reads of one file, after text it could not read as "
+            "commands for certain")
 # curl's options that write a file named by the next word (claude-config#2721), the long ones that
 # leave the name to the server or a config file, those of them taking a value, and the short options
 # that take one, so a value glued to a cluster (-sSo run.sh, -orun.sh) is read as curl reads it.
@@ -2006,14 +2015,17 @@ def remember_readings(mod):
     # is kept apart for inside the reader's as_typed(), where a word cut by quoting stays as typed.
     plain_every, everys = mod.every_command, {}
 
-    def every_command(s, cwd="", scripts=None, feed=True):
+    def every_command(s, cwd="", scripts=None, feed=True, ways_left_untried=None):
         if scripts is not None:
-            return plain_every(s, cwd, scripts, feed)
+            return plain_every(s, cwd, scripts, feed, ways_left_untried)
         key = (s, cwd, feed, bool(getattr(mod, "_AS_TYPED", 0)))
         got = everys.get(key)
         if got is None:
-            got = everys[key] = tuple(plain_every(s, cwd, None, feed))
-        return list(got)
+            untried = []
+            got = everys[key] = tuple(plain_every(s, cwd, None, feed, untried)), any(untried)
+        if ways_left_untried is not None:
+            ways_left_untried.append(got[1])
+        return list(got[0])
 
     mod.commands, mod.command_rest, mod.cd_target, mod.first_word = commands, command_rest, cd_target, first_word
     mod.every_command = every_command
@@ -2272,10 +2284,38 @@ def budget_clock():
     return time.monotonic, BUDGET_SECONDS
 
 
+class Readings:
+    def __init__(self):
+        self.forced, self.taken, self.runs, self.unsteady = [], [], 1, False
+
+    def choose(self, count):
+        at = len(self.taken)
+        pick = self.forced[at] if at < len(self.forced) else 0
+        if pick >= count:
+            pick, self.unsteady = 0, True
+        self.taken.append((pick, count))
+        return pick
+
+    def another(self):
+        taken = self.taken
+        while taken and taken[-1][0] + 1 >= taken[-1][1]:
+            taken.pop()
+        if not taken:
+            return False
+        self.forced = [pick for pick, _ in taken[:-1]] + [taken[-1][0] + 1]
+        self.taken = []
+        self.runs += 1
+        return True
+
+
 class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, ShWalkShapes, NoNetworkRoute,
             UnknownProgram, ZshShortForms, PyFileRuns, ScriptParams, ExactOutput, WalkOnce):
-    def __init__(self, sw):
+    def __init__(self, sw, readings=None, plain=False):
         self.sw = sw
+        self.plain = plain
+        self.rough_met = False
+        self.readings = readings or Readings()
+        self.read_as = {}
         self.walk_start()  # the walks of scripts' variables, kept for every directory (#4328)
         # The walk's clock and budget (budget_clock), the moment it started, and the script whose
         # commands are being judged (None for the command line itself), for the refusal late()
@@ -2358,6 +2398,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         # them in the order the commands run; made_from reads them.
         self.made = {}
         self.made_dirs = {}
+        self.made_also = NO_NOTES if plain else {}
+        self.made_dirs_kept = NO_NOTES if plain else {}
+        self.rough_touched = frozenset() if plain else set()
+        self.rough_touched_pats = () if plain else []
         # [(a pattern, what wrote it)] for files written where the path cannot be worked out
         # (claude-config#2721): every path it matches is unreadable from then on.
         self.made_unknown = []
@@ -2469,6 +2513,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if self.clock is time.monotonic and hasattr(signal, "setitimer"):
             signal.setitimer(signal.ITIMER_REAL, 0)
 
+    def again(self):
+        nxt = Judge(self.sw, self.readings)
+        nxt.clock, nxt.budget, nxt.started, nxt.overran = self.clock, self.budget, self.started, self.overran
+        if self.clock is time.monotonic and hasattr(signal, "setitimer"):
+            signal.signal(signal.SIGALRM, nxt.interrupt)
+        return nxt
+
+    def one_of_several(self):
+        if not any(pick for pick, _ in self.readings.taken):
+            return ""
+        return (" (read as one of the things a path may hold after text this gate could not read as commands "
+                "for certain touched it; each is judged alone)")
+
     @staticmethod
     def sized(path):
         """A path with its size, for the refusal; the path alone when its size cannot be read."""
@@ -2526,16 +2583,33 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         """What an earlier command of this call wrote path from, as [(kind, path or text, name)], or
         None when nothing did. A file under a directory copied earlier is the same file under the
         directory it was copied from, followed MADE_DEPTH copies deep."""
-        if not (self.made or self.made_dirs or self.made_unknown or self.made_maybe or self.made_code
-                or self.made_git):
-            return None
-        if "\0" in path and not (self.made or self.made_dirs or self.made_unknown):
+        found = self.made_ways(path, depth)
+        if len(found) == 1:
+            return found[0]
+        real = os.path.realpath(path)
+        way = found[self.reading(("file", real), found)]
+        if self.way_long(real, way):
+            way = list(way or []) + [("unknown", None, WAY_LONG)]
+        return way
+
+    def noted(self):
+        return bool(self.made or self.made_dirs or self.made_also or self.made_dirs_kept)
+
+    def noted_files(self):
+        return list(self.made)
+
+    def noted_beside(self):
+        return [real for real in self.made_also if real not in self.made]
+
+    def made_ways(self, path, depth=0):
+        if not (self.noted() or self.made_unknown or self.made_maybe or self.made_code or self.made_git):
+            return [None]
+        if "\0" in path and not (self.noted() or self.made_unknown):
             # Names no file. Only code a program was given is noted, and before #2772 this returned
             # above, so a path os.path refuses passes as it did; with a write noted it raises, and the
             # wrapper refuses, as before (a replay crash, 2026-11-12).
-            return None
+            return [None]
         real = os.path.realpath(path)
-        found = self.made_from_known(real, depth)
         # A file written where the path could not be worked out may be this one (claude-config#2721),
         # and so may one another program writes under a folder or names in its code (#2772).
         guessed = [("unknown", None, label) for pat, label in self.made_unknown
@@ -2544,7 +2618,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             guessed += self.program_guesses(path, real)
         if self.made_git:
             guessed += self.git_guesses(real)
-        return (list(found or []) + guessed) if guessed else found
+        known = [self.made_from_known(real, depth)] if self.plain else self.ways(real, depth)
+        return [(list(found or []) + guessed) if guessed else found for found in known]
 
     def made_from_known(self, real, depth):
         """made_from for a path written by name."""
@@ -2565,6 +2640,79 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 return found or None
             head = parent
         return None
+
+    @staticmethod
+    def same_way(a, b):
+        return (a or []) == (b or [])
+
+    def ways(self, real, depth=0):
+        found, others = [self.made[real]] if real in self.made else [None], []
+        head, first = real, (None if real in self.made else True)
+        while first is not None and (self.made_dirs or self.made_dirs_kept) and depth < MADE_DEPTH:
+            parent = os.path.dirname(head)
+            if parent == head:
+                break
+            head = parent
+            cames = self.dir_ways(parent)
+            if cames == [None]:
+                continue
+            rel, under = os.path.relpath(real, parent), []
+            for came in cames:
+                if came is not None:
+                    under += self.under_ways(came, rel, depth)
+            if cames[0] is not None and first:
+                found, under = under[:1], under[1:]
+            others += under
+            if cames[0] is not None:
+                first = False if None in cames else None
+        for way in others + self.made_also.get(real, []):
+            if not any(self.same_way(way, known) for known in found):
+                found.append(way)
+        if len(found) > MAX_WAYS:
+            found = found[:MAX_WAYS - 1] + [[("unknown", None, WAYS_PAST)]]
+        return found
+
+    def under_ways(self, came, rel, depth):
+        src_dir, label = came
+        src = os.path.join(src_dir, rel)
+        out = []
+        for way in self.made_ways(src, depth + 1):
+            under = list(way or [])
+            if os.path.isfile(src) and not any(p[1] == src for p in under):
+                under.append(("file", src, os.path.join(label, rel)))
+            out.append(under or None)
+        return out
+
+    def reading(self, key, found):
+        key = (key, repr(found))
+        if key not in self.read_as:
+            self.read_as[key] = self.readings.choose(len(found))
+        return self.read_as[key]
+
+    def way_long(self, real, way):
+        try:
+            parts = self.parts_of(real, way, MAX_FILE + 1, None)
+        except OSError:
+            return False
+        return sum(len(data) for _, data in parts) > MAX_FILE
+
+    def dir_ways(self, real):
+        found = [self.made_dirs.get(real)]
+        if self.plain:
+            return found
+        for came in self.made_dirs_kept.get(real, ()):
+            if came not in found:
+                found.append(came)
+        return found
+
+    def dir_from(self, real):
+        found = self.dir_ways(real)
+        return found[self.reading(("dir", real), found)] if len(found) > 1 else found[0]
+
+    def dir_noted(self, real):
+        if None not in self.dir_ways(real):
+            return True
+        return self.dir_from(real) is not None
 
     def is_file(self, path):
         """Whether path is a file to read: on disk, or made by an earlier command of this call."""
@@ -2595,11 +2743,13 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         among what an earlier command made it from (code that names the file it writes) or after
         that, and for the newline put before it then. For
         line_place, which says which of them holds a line of the joined text (claude-config#3278)."""
+        return self.parts_of(path, self.made_from(path), limit, part)
+
+    def parts_of(self, path, pieces, limit, part):
 
         def wanted(data):
             return part is None or (part == "binary") == self.binary(data)
 
-        pieces = self.made_from(path)
         if not pieces:
             with open(path, "rb") as f:
                 data = f.read(limit)
@@ -2731,6 +2881,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             name = os.path.basename(vals[0]) if vals[0] is not None else None
         stdin = self.stdin_of(d, text, whole, redirs)
         label = name or "a command"
+        if name in ROUGH_REMAKERS and self.read_roughly():
+            for a, v in zip(args[1:], vals[1:]):
+                if v is None or not v.startswith("-"):
+                    self.note_touched(a, v, d)
         if odd or name is None:
             out = None
         elif name in COPIERS:
@@ -2738,12 +2892,17 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 # Which word is the target, and what it is copied from, cannot be told: every word
                 # naming a file may be either, so each is unreadable from here on. A word worked out
                 # that cannot be the target is only copied from, which leaves it as it was (#2683).
+                taken = []
                 for i, (a, v) in enumerate(zip(args[1:], vals[1:]), 1):
                     if v is not None and not v.startswith("-") and not self.copy_target_may_be(name, args, vals, i):
+                        taken.append((a, v))
                         continue
                     if v is None or not v.startswith("-"):
                         self.note_unreadable(a, v, d, f"{name}, from a word that cannot be worked out",
                                              copier=True)
+                if name in ("mv", "gmv") and taken and self.read_roughly():
+                    for a, v in taken:
+                        self.note_touched(a, v, d)
             else:
                 self.note_copy(name, vals[1:], d)
             # Believed only of the system's own program (lib/exact-output.py, claude-config#3440).
@@ -3317,19 +3476,100 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             made.append(("file", path, word))
         return made
 
+    def ways_of(self, word, d):
+        path = os.path.realpath(self.resolve(word, d))
+        out = []
+        for way in self.made_ways(path):
+            made = list(way or [])
+            if os.path.isfile(path) and not any(p[1] == path for p in made):
+                made.append(("file", path, word))
+            out.append(made)
+        return out
+
     def note_file(self, target, d, pieces, append=False):
-        real = os.path.realpath(self.resolve(target, d))
         if self.shell.get("on_disk"):
             pieces = [(k, v, "") if k == "unknown" else (k, v, lb) for k, v, lb in pieces]
-        if append:
-            pieces = self.pieces_of(target, d) + pieces
-        self.made[real] = pieces
+        real = self.note_set(target, d, pieces=pieces, append=append)
         if os.path.basename(real) in CURLRC_NAMES:
             self.curlrc_noted.add(real)
 
+    def note_set(self, target, d, pieces=None, came=None, sources=(), append=False, doubt=None, beside=False,
+                 more=()):
+        real = os.path.realpath(self.resolve(target, d))
+        if self.plain:
+            self.read_roughly()
+            if came is not None:
+                self.made_dirs[real] = came
+            if pieces is not None:
+                if append:
+                    pieces = self.pieces_of(target, d) + pieces
+                self.made[real] = pieces
+            return real
+        roughly = self.read_roughly() or list(doubt or [])
+        gains = bool(roughly) or self.touched(real) or any(self.touched(s) for s in sources)
+        beside = beside or doubt is not None
+        if came is not None:
+            kept = list(self.made_dirs_kept.get(real, ())) if gains else []
+            if beside:
+                kept.append(came)
+            else:
+                if gains:
+                    kept.append(self.made_dirs.get(real))
+                self.made_dirs[real] = came
+            last = self.made_dirs.get(real)
+            kept = [k for i, k in enumerate(kept) if k != last and k not in kept[:i]]
+            self.made_dirs_kept.pop(real, None)
+            if kept:
+                self.made_dirs_kept[real] = kept
+            if roughly:
+                self.made_unknown.append((glob.escape(real.rstrip("/")) + "/*", roughly[0][2]))
+        if pieces is not None:
+            held = self.ways(real) if gains else []
+            if beside:
+                also = held[1:] + [pieces]
+            else:
+                if append:
+                    pieces = self.pieces_of(target, d) + pieces
+                self.made[real] = pieces
+                also = held
+            also += [list(way) for way in more]
+            if roughly:
+                also.append(roughly)
+            last, kept = self.made.get(real), []
+            for way in also:
+                if not self.same_way(way, last) and not any(self.same_way(way, k) for k in kept):
+                    kept.append(way)
+            self.made_also.pop(real, None)
+            if kept:
+                self.made_also[real] = kept[:MAX_WAYS]
+        if gains:
+            self.rough_touched.add(real)
+        return real
+
+    def touched(self, real, under=True):
+        if self.plain:
+            return False
+        for t in self.rough_touched:
+            if t == real or (under and t.startswith(real + os.sep)) or real.startswith(t + os.sep):
+                return True
+        return any(fnmatch.fnmatchcase(real, pat) for pat in self.rough_touched_pats)
+
+    def note_touched(self, raw, value, d):
+        if value is not None and not re.search(r"[*?\[]", value):
+            self.rough_touched.add(os.path.realpath(self.resolve(value, d)))
+        else:
+            self.rough_touched_pats += self.unknown_patterns(raw, d, copier=True)
+
     def is_dir(self, word, d):
         real = os.path.realpath(self.resolve(word, d))
-        return os.path.isdir(real) or real in self.made_dirs
+        return os.path.isdir(real) or self.dir_noted(real)
+
+    def dir_unsure(self, real):
+        return self.touched(real, under=False)
+
+    def copied_onto(self):
+        return [("unknown", None, "" if self.shell.get("on_disk") else
+                 "a copy to a path that only text this gate could not read as commands for certain makes a folder")]
 
     def copy_target_may_be(self, name, args, vals, i):
         """Whether args[i], a word worked out of a copy, link or move (COPIERS) another word of which
@@ -3408,6 +3648,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         relative = linker and "r" in flags
         symbolic = "s" in flags
         no_dir = "T" in flags and not installer
+        onto = False
         if target_dir is not None:
             srcs, dest, into = ops, target_dir, True
         elif len(ops) == 1 and linker:
@@ -3417,31 +3658,50 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         else:
             srcs, dest = ops[:-1], ops[-1]
             into = not no_dir and (len(srcs) > 1 or dest.endswith("/") or self.is_dir(dest, d))
+            onto = into and len(srcs) == 1 and not dest.endswith("/") \
+                and self.dir_unsure(os.path.realpath(self.resolve(dest, d)))
         for src in srcs:
             targets = [os.path.join(dest, os.path.basename(src.rstrip("/")) or src)] if into else [dest]
             if into and recursive and src.endswith("/") and len(srcs) == 1:
                 targets.append(dest)  # BSD cp -R src/ copies what is in src; GNU copies src itself
             if destdir:  # also where the gate recorded it before #2742, so nothing refused then passes
                 targets += [os.path.join(destdir, t.lstrip("/")) for t in targets]
-            for target in targets:
+            for target, doubt in [(t, None) for t in targets] + ([(dest, self.copied_onto())] if onto else []):
                 # A symbolic link's own text is read from the directory the link is in.
                 where = d
                 if linker and symbolic and not relative and not os.path.isabs(os.path.expanduser(src)):
                     where = os.path.dirname(self.resolve(target, d))
-                self.note_one(src, where, target, d)
+                self.note_one(src, where, target, d, doubt)
+            if name in ("mv", "gmv") and self.read_roughly():
+                self.note_touched(src, src, d)
 
-    def note_one(self, src, where, target, d):
+    def note_one(self, src, where, target, d, doubt=None):
         """One source copied to one target: a directory to every file under it, a file to its text."""
         src_real = os.path.realpath(self.resolve(src, where))
         real = os.path.realpath(self.resolve(target, d))
         if src_real == real:
             return
-        if os.path.isdir(src_real) or src_real in self.made_dirs:
-            self.made_dirs[real] = (src_real, src.rstrip("/") or src)
-            return
-        pieces = self.pieces_of(src, where)
-        if pieces:
-            self.made[real] = pieces
+        beside = False
+        if os.path.isdir(src_real) or self.dir_noted(src_real):
+            self.note_set(target, d, came=(src_real, src.rstrip("/") or src), sources=[src_real], doubt=doubt)
+            if not self.dir_unsure(src_real):
+                return
+            beside = True
+        found = self.ways_of(src, where)
+        others = [way for way in found[1:] if way]
+        if found[0]:
+            self.note_set(target, d, pieces=found[0], sources=[src_real], doubt=doubt, beside=beside, more=others)
+        elif others:
+            self.note_set(target, d, pieces=others[0], sources=[src_real], doubt=doubt, beside=True, more=others[1:])
+
+    def read_roughly(self):
+        if not self.shell.get("crude"):
+            return []
+        if self.plain:
+            self.rough_met = True
+            return []
+        return [("unknown", None, "" if self.shell.get("on_disk") else
+                 "a command in text this gate could not read as commands for certain")]
 
     def script(self, word, d, depth, shell_hint, lang=None, label=None, sourced=False, built=None, maybe=True):
         """The reason a script file posts, or None. lang ("js" or "py") is the language of the
@@ -3454,11 +3714,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
 
         Under a command sh_placed wrote out (placing), a file found clean is not read again where it
         is read the same way: a suite runs one hook by a variable hundreds of times, and each of those
-        is now a read of the hook and of everything it runs and sources (claude-config#2678). The same
-        way is the file, whether it is sourced, the word, label and directory it is read by, the
-        depth, the program, where the Python it starts looks for imports and what it is handed, and
-        what the texts around the reading say of the programs it runs by name (exact_context in
-        lib/exact-output.py: a function or an alias of a program's name, or PATH named).
+        is now a read of the hook and of everything it runs and sources (claude-config#2678).
         What a sourced file exports is kept with it and put back, since that reaches the commands
         after it. Nothing is kept while an earlier command of this call has written a file
         (made_from), since what a file reads as then depends on that write. Every reading under such
@@ -3503,7 +3759,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if self.is_installed(real, self.nudge):
             return None  # /nudge, the one script let through (Dan, 2026-11-05), unless this call overwrote it
         key = None
-        if self.placing and not (self.made or self.made_dirs or self.made_unknown or self.made_maybe
+        if self.placing and not (self.noted() or self.made_unknown or self.made_maybe
                                  or self.made_code or self.made_git or self.made_built):
             # A directory that is not there (a cd the reader kept as written, `cd "$WORK"`) is one
             # directory to this: no relative path is found under any of them.
@@ -3513,7 +3769,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                    self.sh_cwd(d) != SH_UNKNOWN_DIR, repr(sorted(py.items())), repr(self.exported),
                    self.shell.get("program") if sourced else None,
                    self.script_reads_by(word, sourced, real),  # its $0, the words it is handed (#3395)
-                   self.exact_context())
+                   self.exact_context(), bool(self.read_roughly()))
             if key in self.clean:
                 if sourced:
                     self.exported = self.clean[key]
@@ -3757,6 +4013,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     return
                 if targets is False and lead is not None and spec == lead and self.found_nowhere(spec, root):
                     continue  # Python stops there with ImportError, before anything runs
+                if targets is False and kind == "py" and not spec.startswith(".") and self.path_unread():
+                    yield self.unfollow(f"{via}, a module Python looks for on {PY_PATH_DOUBT}, so the gate "
+                                        "cannot tell which file that runs"), None, None, None
+                    return
                 if targets is False:
                     where = ("" if kind != "py" or spec.startswith(".") else
                              " beside the script, on its PYTHONPATH or sys.path, in the standard library or installed")
@@ -4015,6 +4275,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         interp = self.py_cmd.get("interp")
         if not interp or not self.py_cmd.get("plain"):
             return False
+        if self.path_unread():
+            return False
         path = self.resolve(interp, self.py_cmd["cwd"]) if "/" in interp else None
         # A bare name is the first on the PATH, as the shell finds it (shutil.which is not used:
         # importing shutil costs 4 ms on every call the gate reads). An empty or relative entry is
@@ -4059,6 +4321,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if not module:
             return []
         for base in list(inserts[0]) + [root] + self.py_cmd["path"]:
+            if base == PY_PATH_UNREAD and not self.plain:
+                return False
             found = self.raw_resolve(base, module) if isinstance(base, tuple) else self.resolve_in(base, 0, module, names)
             if found is not None:
                 return found
@@ -5432,7 +5696,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         """What `[ flag path ]` gives for -f, -e or -d, answered from the disk and from what an
         earlier command of the call makes. A walk of variables that asks keeps the answer, to ask
         again before it is given again for another directory (lib/walk-once.py)."""
-        isfile, isdir = self.is_file(path), os.path.isdir(path) or os.path.realpath(path) in self.made_dirs
+        isfile, isdir = self.is_file(path), os.path.isdir(path) or self.dir_noted(os.path.realpath(path))
         # -e is any path that exists, a device, fifo or socket too (lessons review of #2538:
         # `[ -e /dev/null ] || P=other` read as replacing P, so the file really sourced went unread).
         out = isfile if flag == "-f" else isdir if flag == "-d" else (isfile or isdir or os.path.exists(path))
@@ -6535,6 +6799,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         self.shell["zero"], self.next_zero = self.next_zero, None
         self.shell["ran"], self.next_ran = self.next_ran, None
         self.shell["parent"] = saved  # the text that runs this one, whose output carries it (#2913)
+        self.shell["crude"] = bool(saved.get("crude"))
         self.next_script, self.next_cwd_known, self.next_on_disk, self.next_program = None, True, False, None
         handed, self.next_handed = self.next_handed, None
         try:
@@ -6546,6 +6811,7 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                 starts = [p["start"] for p in parts]
             except self.sw.Unreadable:
                 parts, starts = [], []  # read by the crude cut, so no command's place is known
+                self.shell["crude"] = True
             # The command of a package script that the words after the script's name land in: the one
             # they are written inside, as the shell reads text added to the end of a line, which a
             # command inside a substitution earlier in it is not (script_handed, claude-config#3143).
@@ -6580,14 +6846,19 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             # it (headed_filled in lib/sh-walk-shapes.py, claude-config#3252), while the reader's
             # commands for that string, which that reading stands in for, are passed over.
             headed = None
-            # What a shell is handed on its input, or in a file s writes, is read by this walk (fed,
-            # note_writes, script), with the rules of a script and not of a typed command. The walk
-            # does not look behind `builtin`, so the reader gives what such a command is handed.
-            for d, text, wrapper, why, wdepth in self.sw.every_command(s, cwd, feed="builtin"):
+            untried = []
+            walked = self.sw.every_command(s, cwd, feed="builtin", ways_left_untried=untried)
+            if any(untried):
+                self.shell["crude"] = True
+            rough_text, rough_under = bool(self.shell.get("crude")), None
+            for d, text, wrapper, why, wdepth in walked:
                 if headed is not None:
                     if wdepth > headed:
                         continue
                     headed = None
+                if rough_under is not None and wdepth <= rough_under:
+                    rough_under = None
+                self.shell["crude"] = rough_text or rough_under is not None
                 d = self.settled_dir(d)  # a cd built from $0 or BASH_SOURCE, worked out (#2913)
                 while wraps and wraps[-1][0] >= wdepth:
                     wraps.pop()
@@ -6658,6 +6929,8 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
                     return reason
                 if wrapper:
                     wraps.append([wdepth, text, d, -1])
+                    if why == self.sw.WHY_QUOTE and rough_under is None:
+                        rough_under = wdepth
                 if not wdepth:
                     self.shell["last_cmd"] = (at, text) if at is not None else None
                     if home is not None:
@@ -6716,9 +6989,10 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if words and words[0] == "export":
             for w in words[1:]:
                 if w.startswith("PYTHONPATH="):
-                    self.exported = self.py_path(self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), d)
+                    named = self.py_path(self.sh_pythonpath(w[len("PYTHONPATH="):], text, d), d)
+                    self.exported = self.exported_path(named)
         elif not words and value is not None:
-            self.exported = self.py_path(value, d)
+            self.exported = self.exported_path(self.py_path(value, d))
         here = abs_dir(d) if d and d[0] == "/" else os.path.abspath(d or os.getcwd())
         if value is not None:
             path, raw = self.py_path(value, d), value
@@ -6784,6 +7058,12 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
             self.py_cmd = saved
             if not sourced:
                 self.exported = saved_exported
+
+    def exported_path(self, named):
+        return [PY_PATH_UNREAD] if self.read_roughly() else named
+
+    def path_unread(self):
+        return not self.plain and PY_PATH_UNREAD in self.py_cmd["path"]
 
     def rest_of(self, text):
         """The shared reader's command_rest(text), worked out once for each text. What it gives
@@ -7327,6 +7607,9 @@ class Judge(WrittenPaths, ProgramWrites, ProgramRuns, CodeLoaders, DataNames, Sh
         if not re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", mod):
             return None
         found = self.resolve_py(0, mod, ("__main__",), here, here)
+        if found is False and self.path_unread():
+            return self.unfollow(f"{name} -m {mod} runs a module Python looks for on {PY_PATH_DOUBT}, so the "
+                                 "gate cannot tell which file that runs")
         if not found:
             # A runner from the standard library or installed is read by what it runs (#2844).
             return self.py_runner(program, name, mod, after, d, depth, here)
@@ -9038,7 +9321,7 @@ def main():
     if kept:
         PARSES[0] = _cache.Parses(kept.dirpath, CODE["shell-words.py"])
         recorder = kept.record([globals(), vars(sw)] + [vars(m) for m in LIBS if m is not _cache])
-    judge = Judge(sw)
+    judge = Judge(sw, plain=True)
     JUDGE_CLOCK[0] = (judge.clock, judge.started)
     try:
         judge.watch()
@@ -9046,6 +9329,23 @@ def main():
             reason = judge.line(cmd, cwd, 0, cmd)
             if reason is None and handed_unread(sw, cmd, cwd):
                 reason = judge.unfollow(HANDED_WHY)
+            if not reason and judge.rough_met:
+                judge = judge.again()
+                reason = judge.line(cmd, cwd, 0, cmd)
+                while not reason and judge.readings.another():
+                    if judge.readings.runs > MAX_READINGS:
+                        reason = judge.unfollow(
+                            f"it writes or copies, after text this gate could not read as commands for certain, "
+                            f"files that could then hold more than {MAX_READINGS} different sets of texts, more "
+                            f"than the gate judges one at a time")
+                        break
+                    judge = judge.again()
+                    reason = judge.line(cmd, cwd, 0, cmd)
+                if not reason and judge.readings.unsteady:
+                    reason = judge.unfollow("the gate read this command two ways in two readings of it, so "
+                                            "neither can be relied on")
+                elif reason:
+                    reason += judge.one_of_several()
         except NulPath:
             reason = judge.unfollow(NUL_WHY)  # never kept: only an allowed judgement is
         except UnsureComment as e:

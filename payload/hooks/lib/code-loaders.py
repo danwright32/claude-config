@@ -28,8 +28,7 @@ CODE < post.js` and `perl -d -e CODE < post.pl` go on to run what they are fed o
 and none of it was read (input_after_code).
 
 slack_drafts_only_gate.py loads this file and gives its Judge the class make() returns as a base, as
-it does lib/program-runs.py's, so the methods use the Judge's own readers (line, script, sh_value,
-sh_word_end, sh_cwd, is_file, content, made, shell, unfollow).
+it does lib/program-runs.py's, so the methods use the Judge's own readers.
 """
 import glob
 import os
@@ -267,10 +266,6 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
         # ---- A name perl's <> runs as a command (#2912) --------------------------------------------
 
         def shell_names(self, word, d):
-            """The names the shell hands a program for word: each name a glob in it matches on disk or
-            in a file written earlier in this command, in the folder it is read from, or the word
-            itself where it holds no glob or matches nothing (bash hands an unmatched glob on as
-            written)."""
             if not glob.has_magic(word):
                 return [word]
             base = d or os.getcwd()
@@ -283,10 +278,12 @@ def make(shell_bang, assign, marker, unknown_dir, max_depth, runs_refused):
                     names.append("./" + rel if word.startswith("./") else rel)
             folder = os.path.realpath(os.path.join(base, os.path.dirname(word)))
             pattern = _glob_regex(os.path.basename(word))
-            for made in self.made:
-                if os.path.dirname(made) == folder and re.fullmatch(pattern, os.path.basename(made)):
-                    names.append(os.path.join(os.path.dirname(word), os.path.basename(made)))
-            return names or [word]
+
+            def matched(reals):
+                return [os.path.join(os.path.dirname(word), os.path.basename(made)) for made in reals
+                        if os.path.dirname(made) == folder and re.fullmatch(pattern, os.path.basename(made))]
+            names += matched(self.noted_files())
+            return (names or [word]) + matched(self.noted_beside())
 
         def perl_opens_handed(self, words, skip):
             """Whether perl opens the names it is handed with <>'s two argument open: a switch -n, -p,
