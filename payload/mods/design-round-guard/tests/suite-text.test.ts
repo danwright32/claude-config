@@ -3,8 +3,9 @@ import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { ADDED_READS_MAX, ADDED_TEXT_MAX, LOOP_FILLS_MAX, SKIP_QUESTION, filledLine, goesBack, loopFills, scriptFolderGone } from '../hooks/rules.ts'
 import { call, refusalOf, withKit, world } from './world.ts'
 
-const run = async ($: Parameters<typeof call>[0], path: string) => refusalOf(await call($, { tool: 'Bash', command: `bash ${path}` }))
-const files = (scripts: Record<string, string>) => ({ '/w/slate/app/page.tsx': 'x\n', ...Object.fromEntries(Object.entries(scripts).map(([path, text]) => [`/w/slate/${path}`, `${text}\n`])) })
+const asAnyScript = (path: string) => path.replace(/(^|\/)test-(?=[^/]*$)/, '$1reads-')
+const run = async ($: Parameters<typeof call>[0], path: string) => refusalOf(await call($, { tool: 'Bash', command: `bash ${asAnyScript(path)}` }))
+const files = (scripts: Record<string, string>) => ({ '/w/slate/app/page.tsx': 'x\n', ...Object.fromEntries(Object.entries(scripts).map(([path, text]) => [`/w/slate/${asAnyScript(path)}`, `${text}\n`])) })
 const allHeld = async ($: Parameters<typeof world>[0], on: Parameters<typeof world>[1], scripts: Record<string, string>) => {
   const w = world($, on, { files: files(scripts) })
   for (const path of Object.keys(scripts)) expect({ path, held: (await run($, path)).includes(SKIP_QUESTION) }).toEqual({ path, held: true })
@@ -55,7 +56,7 @@ test('#3602: a helper that only prints the word it was handed, and a loop word a
   expect(w.ran.length).toBe(2)
 })
 
-test('#3602: the two suites of this repository whose helper prints a piece, or whose loop words are looked for inside a substitution, are held like the scripts that write', withKit, async ($, on) => {
+test('#3602: the text of the two suites of this repository whose helper prints a piece, or whose loop words are looked for inside a substitution, is held like the scripts that write where it is run under a name that is not a test file\'s', withKit, async ($, on) => {
   await allHeld($, on, {
     'tools/test-lessons-core-rerank.sh': RERANK,
     'payload/skills/disk-full/test-disk-full-skill.sh': DISK,
@@ -79,7 +80,6 @@ test('#3602: a helper that hands on what it was handed, in whatever form it name
     // Run as a command, and kept in a variable the body then writes.
     'tools/test-runs.sh': 'go(){ ${1:0:1500} --write app/page.tsx; }\ngo prettier',
     'tools/test-kept.sh': 'save(){ local f="${1:0:1500}"; printf x > "$f"; }\nsave app/globals.css',
-    // A script named as a suite that writes a stylesheet itself.
     'tools/test-style.sh': `${RERANK}\nprintf 'a{}' > app/globals.css`,
   })
 })
@@ -142,7 +142,7 @@ test('#3602: a piece that is only printed is held, since what is printed can rea
 
 test('#3602: a piece that is only printed is held where the command that runs the script pipes what it prints to a writer', withKit, async ($, on) => {
   const w = world($, on, { files: files({ 'tools/test-print-command.sh': 'go(){ echo "${2:0:12}"; }\ngo app/site.tsx app/page.tsxZZ' }) })
-  expect(refusalOf(await call($, { tool: 'Bash', command: 'bash tools/test-print-command.sh | xargs touch' }))).toContain(SKIP_QUESTION)
+  expect(refusalOf(await call($, { tool: 'Bash', command: 'bash tools/reads-print-command.sh | xargs touch' }))).toContain(SKIP_QUESTION)
   expect(w.ran).toEqual([])
 })
 
@@ -554,7 +554,7 @@ test('#5709: a -n syntax check inside a script the command runs is held as a run
   ])
 })
 
-test("#5709, Dan 2026-12-25 (ship only the bash -n half): a suite's own helper handed a screen file name that no file has is held, as on main, alone and after a syntax check that itself runs unasked", withKit, async ($, on) => {
+test("#5709, Dan 2026-12-25 (ship only the bash -n half), and #3602, Dan 2026-12-29 (a plain run of a test file passes and is checked afterward): a suite's own helper handed a screen file name that no file has is held, as on main, wherever the suite's text is still read (run behind timeout), alone and after a syntax check that itself runs unasked; a plain run of the same suite runs unasked", withKit, async ($, on) => {
   const made: Record<string, string> = {
     'tools/test-made-new.sh': 'T="$(mktemp -d)" || exit 1\nsave(){ printf x > "$T/$1"; }\nsave new.tsx',
     'tools/test-folder-under.sh': 'T="$(mktemp -d)" || exit 1\nUNIT="$T/unit"\nsave(){ printf x > "$UNIT/sub/$1"; git -C "$UNIT" add -- "$1"; cp "$UNIT/sub/$1" "$T/app/"; }\nsave new.tsx',
@@ -562,18 +562,21 @@ test("#5709, Dan 2026-12-25 (ship only the bash -n half): a suite's own helper h
     'tools/test-joined-new.sh': 'ROOT="$(mktemp -d)" || exit 1\nsave(){ printf x > "$ROOT/$1"; }\nsave app/new.css',
     'tools/test-script-new.sh': 'T="$(mktemp -d)" || exit 1\ncheck(){ local f="$1"; python3 "$READER" check "$f"; }\ncheck app/new.tsx',
   }
-  const w = world($, on, { files: { ...files(made), ...REMOVAL_SUITES } })
+  const w = world($, on, { files: { '/w/slate/app/page.tsx': 'x\n', ...Object.fromEntries(Object.entries(made).map(([path, text]) => [`/w/slate/${path}`, `${text}\n`])), ...REMOVAL_SUITES } })
   w.ctl.untracked = [...FIXTURE_NAMES.flatMap(n => [`${HOOKS}/${n}`, `/w/slate/${n}`]), ...['app/new.css', 'app/new.tsx', 'new.css', 'new.tsx'].map(n => `/w/slate/${n}`)]
   const unheld: string[] = []
   for (const command of [
-    ...Object.keys(REMOVAL_BODIES).flatMap(name => [`cd payload/hooks && bash test-${name}.sh`, `bash payload/hooks/test-${name}.sh`]),
-    ...Object.keys(made).map(path => `bash ${path}`),
-    '/bin/bash -n payload/hooks/test-whole.sh && bash payload/hooks/test-whole.sh 2>&1 | tail -5',
-    '/bin/bash -n tools/test-made-new.sh; bash tools/test-made-new.sh',
+    ...Object.keys(REMOVAL_BODIES).flatMap(name => [`cd payload/hooks && timeout 600 bash test-${name}.sh`, `timeout 600 bash payload/hooks/test-${name}.sh`]),
+    ...Object.keys(made).map(path => `timeout 600 bash ${path}`),
+    '/bin/bash -n payload/hooks/test-whole.sh && timeout 600 bash payload/hooks/test-whole.sh 2>&1 | tail -5',
+    '/bin/bash -n tools/test-made-new.sh; timeout 600 bash tools/test-made-new.sh',
   ])
     if (!(await heldOf($, command)).held) unheld.push(command)
   expect(unheld).toEqual([])
   expect(w.ran).toEqual([])
+  const plain = [...Object.keys(REMOVAL_BODIES).flatMap(name => [`cd payload/hooks && bash test-${name}.sh`, `bash payload/hooks/test-${name}.sh`]), ...Object.keys(made).map(path => `bash ${path}`), '/bin/bash -n tools/test-made-new.sh; bash tools/test-made-new.sh']
+  for (const command of plain) expect(await saidOf($, command)).toEqual({ command, said: '' })
+  expect(w.ran.length).toBe(plain.length)
 })
 
 test("#5709: a screen file named after the script of a /bin/bash -n check is held, though bash hands the word to the script and -n runs nothing, since a check read as running nothing leaves its script unread and each word handed to an unread script is judged as a write; main, which reads the script and finds it writes nothing it is handed, lets the same line run, and so does a plain bash here", withKit, async ($, on) => {
