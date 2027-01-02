@@ -350,7 +350,7 @@ if says "2 runs in the first table had no limit that could be read, of e.sh, f.s
 echo "hook-time: a third of the limit a run is judged by is one rule for the recorder and the report (#6163)"
 printf '%s\n' "2026-12-31T04:24:00-0500	at-third.sh	3000	9	1.0" "2026-12-31T04:24:00-0500	past-third.sh	3001	9	1.0" > "$ALL"
 report="$(slow_report)"
-if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-third.sh	1	3001	3001	9	yes")" = 1 ]; then pass; else fail "3000 ms of 9 s should not be near the limit and 3001 ms should: $report"; fi
+if [ "$(has_line "at-third.sh	1	3000	3000	9	")" = 1 ] && [ "$(has_line "past-third.sh	1	3001	3001	9	yes")" = 1 ]; then pass; else fail "3000 ms of 9 s should not be marked slow and 3001 ms should: $report"; fi
 shares="$(grep -cE '/ *3([^0-9]|$)|SLOW_SHARE *=' "$HERE/lib/hook-time.pl")"
 if [ "$shares" = 1 ]; then pass; else fail "a third of the limit is written $shares times in hook-time.pl, not once"; fi
 
