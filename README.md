@@ -25492,7 +25492,7 @@ until morning, leaves every other prompt as it was, and never approves one. Its 
 permission, cut while asleep, still keeps the refused call from being run again. Its hook at a
 connected service's own confirmation (`classic.Elicitation`, #5968), an event the check does not
 hold, has a catch through `neverThrows` all the same: cut while the session is one of the night's
-workers it declines the confirmation, and it answers nothing for any other session. None of the four
+workers it declines the confirmation, and it answers nothing for any other session. None of the five
 has been cut in a live session: they are read in the test engine. The list of hooks owed a catch
 is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds no entry:
 `python3 -I tools/lib/ts_source.py owed-list` prints it, and the check's suite fails any entry put
