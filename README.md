@@ -26007,9 +26007,9 @@ What the reader counts as deleting, and as a change it cannot tell:
   status` with no target flag, and beside a command that runs nothing it is handed even where its
   words name a client: `cd`, `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`,
   `status`, `diff` or `commit` (the lists beside `_not_local` in `db-write-calls.py`). Such a
-  command counts only by its bare name, with the git subcommand as its next word, and with no
-  redirection, substitution, shell variable, bracket, brace or `#` outside quotes, so one that
-  writes a file (`echo ... > .git/hooks/pre-commit`) or runs its words (zsh's `*(e:'...':)`) does
+  command counts only by its bare name, with the git subcommand as its next word, with no `$` or
+  backtick anywhere in it, quoted or not, and with no redirection, bracket, brace, `^`, `!` or `#`
+  outside quotes, so one that writes a file (`echo ... > .git/hooks/pre-commit`) or runs its words (zsh's `*(e:'...':)`) does
   not; nor does a `printf -v`, which sets a variable, or a git command with `--output` or
   `--ext-diff`, whole or shortened, which writes a file or runs a program. Once the call names a
   client outside the run that way, every other command in it must be on those lists or a run on

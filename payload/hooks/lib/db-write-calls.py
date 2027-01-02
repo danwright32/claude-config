@@ -2142,6 +2142,7 @@ def plain_run(command, sw, cwd):
 NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, BESIDE_AN_UNKNOWN = "target", "through", "beside", "unknown"
 SET_IN_FRONT = "front"
 SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
+START_AND_STATUS_VALUED = {"-x", "--exclude", "--override-name"}
 ARGUMENTS_ARE_DATA = ("cd", "echo", "printf", "pwd", "true", "ls", "mkdir", "sleep")
 GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
 GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
@@ -2158,8 +2159,11 @@ def _runs_nothing_it_is_handed(text, sw):
     words = sw.command_words(text)
     if not words or any("$" in w or "`" in w for w in words):
         return False
-    if words[0] == "git":
-        return words[1:2] and words[1] in GIT_ARGUMENTS_ARE_DATA and not any(_abbreviates(w, GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM) for w in words[2:])
+    git_run = sw.git_command(words)
+    if git_run is not None:
+        sub, _, after = git_run
+        bare = "/" not in words[0] and words[1:] == [sub] + after
+        return bare and sub in GIT_ARGUMENTS_ARE_DATA and not any(_abbreviates(w, GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM) for w in after)
     return words[0] in ARGUMENTS_ARE_DATA and not (words[0] == "printf" and words[1:2] and words[1].startswith("-v"))
 
 
@@ -2205,7 +2209,7 @@ def _not_local(command, sw, cwd):
             at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
             if _flag_on(flags, "--local") or (at is not None and path[at:at + 2] in LOCAL_BY_DEFAULT):
                 local = True
-            elif path in SUPABASE_REACHES_NO_DATABASE:
+            elif _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
                 named_outside = True
             else:
                 faults.append((BESIDE_A_CLIENT, shown))

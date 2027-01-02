@@ -813,6 +813,9 @@ make build && supabase migration up
 supabase db push --local && rm -rf build
 pnpx supabase start && pnpx supabase migration up && git add supabase/migrations/*.sql
 printf '%s\n' "psql is not run here" && sleep 1 && ls supabase && pwd && true && supabase migration up
+supabase start -x studio && supabase migration up
+supabase start --exclude studio,imgproxy && supabase migration up
+supabase status --override-name api.url=API_URL && supabase migration up
 RUNS
 while IFS= read -r beside; do
   [ -n "$beside" ] || continue
@@ -875,6 +878,15 @@ echo supabase && command supabase migration up
 printf -v PATH '%s' ./supabase/bin && supabase migration up
 git diff --out=.husky/pre-commit supabase && git commit -m x && supabase migration up
 FOO=1 supabase start && supabase migration up
+supabase start -x studio --linked && supabase migration up
+supabase start -x studio db push && supabase migration up
+supabase -x start db push && supabase migration up
+env git add supabase/migrations && supabase migration up
+FOO=1 git add supabase/migrations && supabase migration up
+./git add supabase/migrations && supabase migration up
+git && supabase start && supabase migration up
+git commit -m 'use `supabase`' && supabase migration up
+echo supabase! && supabase migration up
 REFUSED
 UNKNOWN_BESIDE='make deploy && echo supabase && supabase migration up'
 run "a migration up beside a command the reader does not know, in a call that names a client outside the run, is refused in words that are true of it" 'refuse|False|True|run supabase migration up|*does not know to reach no database (make deploy)*names a database client outside the run*send `supabase migration up` alone*' "$UNKNOWN_BESIDE"
