@@ -3514,7 +3514,8 @@ What an ordinary push can newly meet:
 - A committed file that holds a null byte is compared as text by the style, deferrals and grep
   gates and the advisory. A line added in such a file is now judged like any other, where main's
   gates saw only that a binary file differed. Where the pushing command itself makes the commit,
-  that commit is still read as main reads it, so there such a file is not judged.
+  that commit is still read as main reads it, so there such a file is not judged, but for one git
+  does not track yet and no asset, which the style gate reads whole.
 - All four leave a known binary asset out of that, through `pg_diff`: a font, an image, an office
   file, an archive, a database, a sound or video file. Its bytes read as text hold an emoji
   sequence by chance
