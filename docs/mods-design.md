@@ -10122,10 +10122,11 @@ looks at what the run did.
     A redirect, a copy, an edit or a print that names
     the file makes the line no plain run. The syntax check is only placed, not excused: a
     `bash -n` of the test file is judged as it was before this change (#5709).
-    Which characters of a line stand bare, in quotes or behind a backslash is told by
-    `shellMarks` in mod-kit's `hooks/shellquotes.ts`, copied byte for byte into the guard at
-    `hooks/mod-kit/shellquotes.ts` as `quoted.ts` is, and the guard keeps no quote reading of
-    its own (tools/check-mod-shared-parts.sh). `$.modkit.commands` could not tell it without
+    The plain run rules in suiterun.ts read quotes through `shellMarks`: which characters of
+    a line stand bare, in quotes or behind a backslash is told by it, in mod-kit's
+    `hooks/shellquotes.ts`, copied byte for byte into the guard at
+    `hooks/mod-kit/shellquotes.ts` as `quoted.ts` is, and tools/check-mod-shared-parts.sh
+    holds the copy identical to mod-kit's. `$.modkit.commands` could not tell it without
     changing what its other readers get: its quote scan stops for good at a substitution it
     cannot follow and says nothing inside one it steps over, which left 787 of this Mac's
     55,749 recorded lines that hold a quote or a backslash and that the guard reads surely
@@ -10605,7 +10606,11 @@ looks at what the run did.
   next run the file already differs before the run, so nothing more is said. Where the look
   fails once it has found changed files (recording the change for Dan fails, say), nothing can
   be held: the result comes back with a note that names each file found and says it could not
-  be held, that nothing waits on Dan and no card was drawn. A failure before any file was found
+  be held, that nothing waits on Dan and no card was drawn. Where the look before the run had
+  already refused the line, that refusal, its wait and its card stand, and the note joined to
+  it says only that the change the run made could not be held and that no card names it
+  (the review of bdaaaa9e3: it had said nothing waits on Dan beside a refusal that asks him).
+  A failure before any file was found
   is still said as nothing checked. A look that is never taken: a mod beneath
   this one that refuses after the command ran leaves the result looking like a call that never
   ran, and past 64 watched calls in flight the oldest is dropped; no such mod was found, and

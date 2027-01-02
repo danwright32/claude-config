@@ -393,8 +393,8 @@ export const cutLook = async <R>(replay: () => R | Promise<R>, e: Record<string,
 export const suiteUnchecked = (why: string): string => `The test suite ran, but the design round guard's look at the screen files changed while it ran failed (${why}), so nothing was checked. ${LOOK_AGAIN}`
 export const SUITE_COMPARES =
   'The design round guard compares the checkout before and after the run, so it cannot tell whether the suite changed a file or somebody else working in that checkout did. No file it found changed while the suite ran was put back: each stands as it was found after the run. Do not stage, commit or push it, and build nothing on it, until Dan has accepted it.'
-export const suiteUnheld = (why: string): string =>
-  `The design round guard found that, and then its look failed (${why}), so the change could not be held for Dan: nothing waits on him, no card was drawn, and whatever else changed was not checked. Each file named is already in the checkout as the run left it. Tell Dan which files changed, and do not stage, commit or push them, or build on them, until he has accepted the change.`
+export const suiteUnheld = (why: string, refusedBefore = false): string =>
+  `The design round guard found that, and then its look failed (${why}), so the change ${refusedBefore ? 'the run made could not be held for Dan and no card names it' : 'could not be held for Dan: nothing waits on him, no card was drawn'}, and whatever else changed was not checked. Each file named is already in the checkout as the run left it. Tell Dan which files changed, and do not stage, commit or push them, or build on them, until he has accepted the change.`
 const SUITE_CARD_CHANGED = 'file that may change how something looks on screen changed while a test suite ran, and the design round guard cannot tell whether the suite or somebody else in that checkout changed it'
 const suiteCardLead = (before: SuiteCard | undefined): string => (before === undefined ? `A ${SUITE_CARD_CHANGED}` : `${before.reason} Beside that, a ${SUITE_CARD_CHANGED}`)
 const UNTIL_ACCEPTED = 'Nothing is run again until you answer. The file stays uncommitted until you accept the change.'
@@ -649,6 +649,6 @@ export const suiteChecked = async (deps: SuiteDeps, asks: object, ran: Ran, r: R
     return await looked(deps, entry, ran, r, call, seen)
   } catch (err) {
     const left = seen.held ?? seen.changed
-    return withNotes(r, left.length ? [...suiteNamedEach(left), suiteUnheld(said(err)), ...seen.notes] : [suiteUnchecked(said(err))])
+    return withNotes(r, left.length ? [...suiteNamedEach(left), suiteUnheld(said(err), r.deny !== undefined), ...seen.notes] : [suiteUnchecked(said(err))])
   }
 }

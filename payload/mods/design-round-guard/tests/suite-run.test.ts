@@ -780,6 +780,45 @@ test('#3602: when holding a change found after a suite run fails, the files foun
   expect(told).not.toContain('nothing was checked')
 })
 
+test('#3602: when the look before had refused the line and holding what the run changed then fails, the earlier wait and its card are not denied', async () => {
+  const asks = {}
+  let ended = false
+  const status = async () => ({ exitCode: 0, stdout: [`# branch.oid ${HEAD_OID}`, ...(ended ? [`1 .M N... 100644 100644 100644 ${'a'.repeat(40)} ${'a'.repeat(40)} src/App.tsx`] : []), ''].join('\0'), stderr: '' })
+  const textNow = async () => (ended ? CHANGED : APP)
+  const io = { stat: async () => ({ kind: 'file' }), tree: async () => SLATE, textNow, status }
+  const run = { words: ['bash', 'tools/test-real.sh'], script: { files: ['tools/test-real.sh'] } }
+  expect(await suiteLeftUnread(io, asks, run as never, { word: 'tools/test-real.sh' }, `${SLATE}/tools/test-real.sh`, SLATE, 'bash tools/test-real.sh')).toBe(true)
+  suiteWatched(asks, 't1', { pass: true })
+  ended = true
+  const ran = { result: 'ran', text: 'SUITE-RESULT passed=1 failed=0' }
+  const REFUSED_BEFORE = 'The design round guard refused this: src/Other.tsx has no design round. Dan is asked in a card.'
+  const deps = {
+    subjects: async () => ({ subjects: [{ key: 'k', label: 'issue #1 in slate' }] }),
+    answered: async () => false,
+    passed: async () => false,
+    status,
+    textNow,
+    committed: async () => ({ text: APP }),
+    waiting: async () => ({ files: ['src/Other.tsx'], subjects: [{ key: 'k', label: 'issue #1 in slate' }], trees: [SLATE] }),
+    called: async () => ({ key: 'k', call: 'c' }),
+    wait: async () => {
+      throw new Error('the state could not be written')
+    },
+    card: async () => undefined,
+    drawnBefore: () => ({ reason: 'A screen file has no design round.', safeWay: 'Claude asks you.' }),
+  }
+  const r = (await suiteChecked(deps as never, asks, ran as never, { deny: REFUSED_BEFORE } as never, { id: 't1', tool: 'Bash', agent: false, background: false, command: 'bash tools/test-real.sh' } as never)) as { deny?: string }
+  const told = r.deny ?? ''
+  expect(told.startsWith(REFUSED_BEFORE)).toBe(true)
+  expect(told).toContain('src/App.tsx was changed while the test suite ran')
+  expect(told).toContain('the change the run made could not be held for Dan')
+  expect(told).toContain('no card names it')
+  expect(told).toContain('the state could not be written')
+  expect(told).not.toContain('nothing waits on him')
+  expect(told).not.toContain('no card was drawn')
+  expect(waitsRightly(told)).toBe(true)
+})
+
 const printed = (stdout: string, more: Record<string, unknown> = {}) => ({ result: { stdout, stderr: '', interrupted: false, ...more }, text: stdout })
 const TOKEN = ['tok_Zq7L', 'm2Xv9Kp4', 'Rs8Wd3Fh', '6Jn1'].join('')
 const WITHHELD = 'withheld with this refusal'
@@ -1019,7 +1058,7 @@ test('#3602: no sentence about a found change lets it be committed on any answer
     if (typeof text === 'string' && SPEAKS_OF_COMMITTING.test(text) && !waitsRightly(text)) wrong.push(`${name}: ${text}`)
   }
   expect(wrong).toEqual([])
-  expect(waitsRightly(SUITE_COMPARES) && waitsRightly(suiteUnheld('it broke'))).toBe(true)
+  expect(waitsRightly(SUITE_COMPARES) && waitsRightly(suiteUnheld('it broke')) && waitsRightly(suiteUnheld('it broke', true))).toBe(true)
   const rightly = 'The change is already in the checkout. Nothing is run again until you answer. The file stays uncommitted until you accept the change.'
   expect(waitsRightly(rightly)).toBe(true)
   expect(waitsRightly(rightly.replace('Nothing is run again until you answer.', 'Nothing is committed until you answer.'))).toBe(false)
