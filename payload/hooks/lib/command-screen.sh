@@ -34,7 +34,7 @@
 #
 # Never ${x%%y*} (review of #3690, measured 2026-11-27): on bash 3.2 that longest match removal is
 # quadratic too, 15 s of
-# processor time for a 306 KB command in require-issue-fields.sh, past that hook's 15 s limit. Nor
+# processor time for a 306 KB command in require-issue-fields.sh. Nor
 # read with -d, which bash 3.2 reads one byte per system call: 0.4 s on 431 KB, more than the gate
 # it saves. The shortest match from the end, ${x%y*}, stops at the last separator after a few bytes
 # of folder, and the command holds no separator of its own (ps_parse_payload writes each as U+FFFD),

@@ -9855,14 +9855,15 @@ Three gates close the three parts of that, all reading commands through one libr
   `.pth` file in a project's virtual environment first on PATH, which `-I` alone still ran.
   git's two reads of a folder (its config list, and where its repository is) run side by side, each
   in a process group of its own, under one stop: the limit `settings.hooks.json` gives this hook,
-  less 3 seconds kept back for the refusal, counted from the hook's start. A read still running at
+  less 10 seconds kept back for the refusal (`KEPT_BACK`, a setting, not measured), so 50 of its
+  60, counted from the hook's start. A read still running at
   that stop is killed by its group and the call is refused in the gate's own words (it "ran out of
   time", and "Send the same call again, unchanged"), where before Claude Code cut the hook off at
   its limit and refused with nothing said. Where the time was gone before git could be asked, the
   refusal says that and not that git was reading. A SIGTERM, SIGINT or SIGHUP that reaches the
   python3 while git reads stops each group first. Not covered: SIGKILL leaves git running, and a
   signal sent to the gate's bash alone does not reach the python3, which stops git at the gate's
-  own stop (11.9 s later when run on 2026-12-31, the limit at 15). Each read's own 5 second cut is
+  own stop (11.9 s later when run on 2026-12-31, the limit then at 15 with 3 kept back). Each read's own 5 second cut is
   gone: a read has until the stop to answer, and one that never does is refused there, where it
   used to be cut after 5 seconds and the call judged without it. No other answer changed for a
   Bash call or a file edit, the only calls the settings send this gate. Replayed on 2026-12-31
@@ -11244,6 +11245,17 @@ for and fails if one exits anything but 0, since such a gate would now block eve
 `handback-claims-gate.sh` went from a 30 to a 90 second timeout with it: it read a 309 MB agent
 transcript in 2.4 seconds at a load average of 7 on 2026-10-29, which leaves too little room at the
 load averages of 145 measured the day before, now that running out of time refuses the hand back.
+
+**The least time a blocking hook gets is 30 seconds (#5138).** Between 2026-12-18 and 2026-12-31
+Claude Code's own limit refused 280 of 106,824 Bash calls on the personal MacBook, in bursts of 5 to
+15 minutes across many hooks at once, hooks that do no work among them: the Mac was not giving them
+a turn. Of the 179 since 2026-12-28, 176 were at hooks with 10 or 15 seconds, while the seven that
+already had 30 and started on the same calls had none. So every hook that can refuse a command or a file write now has 30
+seconds or more, and `no-verify-gate.sh`, which does the most work on an ordinary agent call, has 60.
+Each still refuses when its time runs out; what a hook that truly hangs costs is a longer wait for
+that refusal. The same suite finds these hooks from the settings, whichever they are, and fails when
+one has less than 30 seconds or lets a call through when it is stopped. The blocking hooks on other
+tools (an agent start, a skill, a browser or a connector call) keep the limits they had.
 
 `linux-sections-before-push.sh` had no bound of its own on its Linux run, so with the field one
 slow section would have refused every push of that change. It now stops the run at a budget of 240
@@ -13798,8 +13810,8 @@ around the gate, was not reproduced by these and is replaced by them. Following 
 median of 10 at load average about 21): `npm run digest` in repo-digest 0.069 s against 0.063 s
 before; a plain push still takes the quick exit, whose code this did not change. Suite: `test-slack-drafts-only-gate.sh`.
 
-The gate stops itself after 11 seconds (`BUDGET_SECONDS`), inside the 15 its registration declares,
-and refuses saying it ran out of time and which file it was about to read or whose commands it was
+The gate stops itself after 11 seconds (`BUDGET_SECONDS`), inside the 30 its registration declares
+(15 until #5138, which left the gate's own stop where it was), and refuses saying it ran out of time and which file it was about to read or whose commands it was
 judging (#2432). Before, a call it could
 not finish was killed at the timeout, and Claude Code's `[command hook 42]: timed out; blocking
 because onFailure is "block"` said nothing of why, so it read the same as a send. That was every try
@@ -15802,8 +15814,8 @@ which only reads, is not.
   load, at a load average of 33 to 37). Left alone, the largest: python3 still starts for every call
   the screen sends on (22 ms with its imports, 34 with `lib/db-write-calls.py`), because a second
   reading in bash that left before it would pass calls the hook asks about today wherever python3
-  fails or that library does not load. None of this accounts for a time out: the limit is 10 s, the
-  slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
+  fails or that library does not load. None of this accounts for a time out: the limit was 10 s (it
+  is 30 since #5138), the slowest of those 40 runs on the `gh api` call took 27.3 ms, and 14 of the 18 time outs of this
   hook recorded on that Mac by 2026-12-05 were on calls that leave at the screen.
 
 What it refuses (`deny`), the one thing, since #3472: a Bash command holding a line the shared
@@ -16092,7 +16104,7 @@ cannot read could reach another database without him being asked.
   one is given to that word's regular expression. Measured in the library on the work MacBook on
   2026-12-30, under a load of about 65: 16 MB holding none of the words was judged in 0.7 s, and the
   slowest of ten made up 16 MB shapes in 1.5 s at its best of three readings and 2.0 s at its worst,
-  against the hook's limit of 10. Measured the same way on 2026-12-31, under a load of 26 to 30, three
+  against the hook's limit, 10 then and 30 since #5138. Measured the same way on 2026-12-31, under a load of 26 to 30, three
   readings each: 400 small files named on the line in 0.21 to 0.26 s and 2,000 in 1.05 to 1.13 s; a word
   of 24 lists in braces in 0.03 to 0.07 s, where 20 lists gave no answer in 40 s before; and a 1 MB file
   of one line of psql commands in 0.05 to 0.11 s, where it gave none in 40 s before. A word
@@ -16881,7 +16893,11 @@ killed or not. The file is moved to `hook-times.tsv.1` before a line would take 
 the two hold the last few thousand runs, which on a busy Mac is minutes.
 
 A run past a third of its limit is written a second time, to `hook-times-slow.tsv` beside it, so a
-slow spell can still be read a week later (#6163). That file is moved to `hook-times-slow.tsv.1`
+slow spell can still be read a week later (#6163). A limit over 10 seconds and up to 60 is judged as
+10, so such a run is slow past 3.3 seconds: #5138 gave the hooks that had 10 or 15 seconds 30 or 60,
+and a third of those would have hidden runs that were kept before. Over the 5,629 runs on record from
+10:38 to 10:43 PM ET on 2027-01-01, at loads up to 113, this keeps 5 runs where a third of the old
+limits kept 4. That file is moved to `hook-times-slow.tsv.1`
 before a line would take it past 16 MB (16,777,216 bytes, `SLOW_CAP` in `hook-time.pl`), and the
 copy moved aside replaces the one before it. The cap was set from a reading taken on the personal
 MacBook at 4:23 AM ET on 2027-01-01, with the load near 70: about 12 slow runs a minute at about 60
@@ -16897,14 +16913,14 @@ repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for wha
 in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
 starts of itself (`_SC_SUPERVISED` or `PS_READING` set), whose first process is already timed. To
-see which checks come near their limit:
+see which checks ran slow by that rule:
 
 ```bash
 perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 ```
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
-longest run passed a third of its limit, and with `?` one that has no run whose limit could be read.
+longest run was slow by that rule, and with `?` one that has no run whose limit could be read.
 A run with no readable limit is never what earns a `yes`, and a line names the hooks that had one.
 The slow record follows as a part of its own, none of it added to those runs and medians: from when
 to when it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many

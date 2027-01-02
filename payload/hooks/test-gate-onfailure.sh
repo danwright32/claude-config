@@ -181,6 +181,81 @@ for s in "${REFUSING[@]}" "${ADVISORY[@]}"; do
     || bad "#1899 $s is listed in $(basename "$0") but registered for no PreToolUse event, so the list is stale. Take it out."
 done
 
+LEAST_LIMIT=30
+command_or_file_hooks(){
+  python3 - "$1" "$LEAST_LIMIT" "${ADVISORY[@]}" <<'PY'
+import json, re, sys
+settings, least, advisory = sys.argv[1], int(sys.argv[2]), set(sys.argv[3:])
+TOOLS = ("Bash", "Monitor", "Edit", "Write", "MultiEdit", "NotebookEdit")
+CLAUDE_CODE_DEFAULT = 600
+with open(settings, encoding="utf-8") as f:
+    groups = json.load(f)["hooks"]["PreToolUse"]
+seen = set()
+for group in groups:
+    matcher = group.get("matcher", "")
+    tools = [t for t in TOOLS if matcher in ("", "*") or re.fullmatch(matcher, t)]
+    if not tools:
+        continue
+    for h in group.get("hooks", []):
+        command = h.get("command", "")
+        script = command.split()[0].rsplit("/", 1)[-1] if command else "(a hook with no command)"
+        if h.get("onFailure") != "block":
+            if script not in advisory:
+                print("PASSES\t%s\t%s\t%s" % (script, h.get("onFailure", "-"), matcher))
+            continue
+        seen.update(tools)
+        limit = h.get("timeout", CLAUDE_CODE_DEFAULT)
+        whole = isinstance(limit, int) and not isinstance(limit, bool)
+        kind = "HELD" if whole and limit >= least else "SHORT"
+        print("%s\t%s\t%s\t%s" % (kind, script, json.dumps(limit), matcher))
+for tool in TOOLS:
+    if tool not in seen:
+        print("UNGUARDED\t%s\t-\t-" % tool)
+PY
+}
+
+cat > "$WORK/limits.json" <<'JSON'
+{"hooks": {"PreToolUse": [
+  {"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "/h/hooks/new-short.sh", "timeout": 29, "onFailure": "block"},
+    {"type": "command", "command": "/h/hooks/at-least.sh", "timeout": 30, "onFailure": "block"},
+    {"type": "command", "command": "/h/hooks/no-limit.sh", "onFailure": "block"},
+    {"type": "command", "command": "/h/hooks/not-a-number.sh", "timeout": "60", "onFailure": "block"},
+    {"type": "command", "command": "/h/hooks/new-passes.sh", "timeout": 60},
+    {"type": "command", "command": "/h/hooks/rtk-rewrite.sh", "timeout": 5}]},
+  {"matcher": "Bash|mcp__.*slack.*", "hooks": [{"type": "command", "command": "/h/hooks/one-of-two.sh", "timeout": 15, "onFailure": "block"}]},
+  {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "/h/hooks/file-short.sh", "timeout": 10, "onFailure": "block"}]},
+  {"matcher": "MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "/h/hooks/at-least.sh", "timeout": 30, "onFailure": "block"}]},
+  {"hooks": [{"type": "command", "command": "/h/hooks/every-tool.sh", "timeout": 10, "onFailure": "block"}]},
+  {"matcher": "Skill|mcp__.*", "hooks": [{"type": "command", "command": "/h/hooks/other-tool.sh", "timeout": 10, "onFailure": "block"}]}
+]}}
+JSON
+got="$(command_or_file_hooks "$WORK/limits.json" | sort | cut -f1-3 | tr '\t\n' ' ;')"
+want='HELD at-least.sh 30;HELD at-least.sh 30;HELD no-limit.sh 600;PASSES new-passes.sh -;SHORT every-tool.sh 10;SHORT file-short.sh 10;SHORT new-short.sh 29;SHORT not-a-number.sh "60";SHORT one-of-two.sh 15;'
+[ "$got" = "$want" ] && ok \
+  || bad "#5138 canary: the reading of a made up settings file should be [$want] and is [$got]"
+printf '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}\n' > "$WORK/limits-none.json"
+[ "$(command_or_file_hooks "$WORK/limits-none.json" | grep -c '^UNGUARDED')" = 6 ] && ok \
+  || bad "#5138 canary: a settings file with no blocking hook should name all six tools as having none"
+
+if limits="$(command_or_file_hooks "$REG")"; then ok; else
+  limits=""; bad "#5138 the limits in $REG could not be read, so none was checked"
+fi
+held=0
+while IFS=$'\t' read -r kind script said matcher; do
+  case "$kind" in
+    HELD) held=$((held + 1)); ok ;;
+    SHORT) bad "#5138 $script can refuse a command or a file write, and its registration (matcher $matcher) gives it $said seconds, under $LEAST_LIMIT. On a busy Mac Claude Code stops a hook that short before it has run, and the harmless call is refused. Give it \"timeout\": $LEAST_LIMIT or more in settings.hooks.json." ;;
+    PASSES) bad "#5138 $script runs before a command or a file write (matcher $matcher), is not in ADVISORY, and its registration has onFailure=$said, so a run stopped at its limit lets the call through. Add \"onFailure\": \"block\" to it in settings.hooks.json." ;;
+    UNGUARDED) bad "#5138 no blocking hook was found for $script in $REG, so either the settings lost them or this reading no longer finds them" ;;
+    *) bad "#5138 the reading of $REG gave a line it cannot: [$kind $script $said $matcher]" ;;
+  esac
+done <<< "$limits"
+echo "  $held registrations that can refuse a command or a file write have $LEAST_LIMIT seconds or more"
+nv_limits="$(awk -F'\t' '$2 == "no-verify-gate.sh" { print $1, $3 }' <<< "$limits" | sort -u)"
+[ "$nv_limits" = "HELD 60" ] && ok \
+  || bad "#5138 no-verify-gate.sh does the most work on an ordinary agent call and should have 60 seconds on every tool it runs before, not [$nv_limits]"
+
 # --- each list's reason is still true of the script ----------------------------------------------
 REFUSAL_RE='exit 2|permissionDecision.{0,12}deny|"decision"[[:space:]]*:[[:space:]]*"block"'
 # The code is read into a variable before it is matched, never piped into grep -q, which can stop

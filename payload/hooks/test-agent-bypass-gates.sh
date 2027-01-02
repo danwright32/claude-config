@@ -1762,10 +1762,12 @@ now[0] -= 0.5
 want("time is left half a second before that", left.left() > 0, True)
 left = lib.TimeLeft(37, used=0, began=100.0, now=lambda: 100.0, moved=lambda: 40)
 want("no time is left once the clock is moved past the stop", left.left() > 0, False)
-want("what is kept back is whole seconds, above none and under the limit", 0 < lib.KEPT_BACK < 9 and lib.KEPT_BACK == int(lib.KEPT_BACK), True)
+given = lib.hook_limit(sys.argv[6], "no-verify-gate.sh")
+want("the limit the settings beside the hooks give the gate", given, 60)
+want("what is kept back is whole seconds, at least 10 of that limit and under a quarter of it", 10 <= lib.KEPT_BACK < given / 4 and lib.KEPT_BACK == int(lib.KEPT_BACK), True)
 print("; ".join(bad) or "ok")
 PY
-ONE_UNIT="$(python3 -B - "$LIB" "$ONE/tree" "$ONE/bare" "$DIR/lib/hook-time.pl" "$ONE/badbytes" < "$ONE/unit.py" 2>&1)"
+ONE_UNIT="$(python3 -B - "$LIB" "$ONE/tree" "$ONE/bare" "$DIR/lib/hook-time.pl" "$ONE/badbytes" "$DIR/.." < "$ONE/unit.py" 2>&1)"
 check "#5138 the gate's stop is the limit its settings give it, less what is kept back for its words, counted from the hook's start" "$ONE_UNIT"
 
 PATH="$ONE/dead:$PATH" run_hook "$NV_GATE" "$(bash_payload 'git commit --no-verify -m wip' a1b2c3d4)"
