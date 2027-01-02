@@ -70,6 +70,25 @@ test('asleep, a start held for want of a pull request and let through once it ha
   expect(kept()).toEqual([RERUN])
 })
 
+test('asleep, a held start and a held rerun sleep mode then lets through and a guard beneath refuses are still kept for the morning, and the start comes off once it has run (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const github = { ...DEFAULT_IS_MAIN, ...pulls(), ...run('12', 'push') }
+  const { w, clock } = world(on, { ...night(ONLY_MERGES), night: github, refusedBeneath: 'gh ' })
+  await start($ as never, clock)
+  const kept = () => ((s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as { call: string }[]).map(h => h.call)
+  expect(await call($ as never, bash(START))).toMatch(/GitHub shows no open pull request from fix-1 in o\/r/)
+  expect(await call($ as never, bash(RERUN, 'c2'))).toMatch(/was started by push, not by a pull request/)
+  expect(kept()).toEqual([START, RERUN])
+  Object.assign(github, pulls(OPEN_PULL), run('12', 'pull_request'))
+  expect(await call($ as never, bash(START, 'c3'))).toBe('refused beneath')
+  expect(await call($ as never, bash(RERUN, 'c4'))).toBe('refused beneath')
+  expect(`${RERUNS}/${rerunFileOf('o/r', '12')}` in w.files).toBe(true)
+  expect(kept()).toEqual([START, RERUN])
+  w.o.refusedBeneath = undefined
+  expect(await call($ as never, bash(START, 'c5'))).toBe('ran')
+  expect(kept()).toEqual([RERUN])
+})
+
 test('asleep, a start on the default branch is refused whatever pull request names it (#4925)', withDeps, async ($, on) => {
   const { clock } = world(on, { ...night(ONLY_MERGES), night: { ...said(repoEndpoint('o/r'), REPO_PICK, { default_branch: 'fix-1' }), ...pulls(OPEN_PULL) } })
   await start($ as never, clock)

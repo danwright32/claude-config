@@ -283,6 +283,90 @@ test('a command that still acts on a closed pull request or issue is asked: only
   expect(await settledBy({ cmds: [gh('pr', 'close', { positionals: ['44'] }), gh('pr', 'reopen', { positionals: ['44'] })], states: closed }, 'close a pull request')).toBeNull()
 })
 
+const MERGED_12 = { 'o/r#12': 'closed' as const }
+const heldMerge = (call: string) => settledBy({ reads: true, states: MERGED_12 }, 'merge a PR', call)
+const MERGE_12 = 'gh pr merge 12 --squash'
+const HELPER_12 = 'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --squash'
+
+test('a merged pull request settles only the merge: a held call that also holds a command the merge does not answer for is asked (#6133)', async () => {
+  for (const call of [
+    `${MERGE_12} && supabase db push`,
+    `${MERGE_12} && npx supabase db push`,
+    `${MERGE_12} && psql -f x.sql`,
+    `${MERGE_12} && gh workflow run deploy.yml`,
+    `${MERGE_12} && gh run rerun 55`,
+    `${MERGE_12} && wrangler deploy`,
+    `${MERGE_12} && npm run deploy`,
+    `${MERGE_12} && git push`,
+    `${MERGE_12} && git branch -D fix-12`,
+    `${MERGE_12} && ./release.sh`,
+    `${MERGE_12} && echo merged > status.txt`,
+    `${MERGE_12} && echo merged >> ~/notes.txt`,
+    `${MERGE_12} && time git pull`,
+    `${MERGE_12}; gh api -X POST repos/o/r/dispatches`,
+    `${MERGE_12} && python3 -c "import os"`,
+    `${MERGE_12} && tmux new -d x`,
+    `${MERGE_12} && rm -rf build`,
+    `${MERGE_12} && ls | xargs git rm`,
+    `${MERGE_12} && ls | xargs git clean`,
+    `${HELPER_12} && supabase db push`,
+    `supabase db push && ${HELPER_12}`,
+    "bash -c 'gh pr merge 12 && supabase db push'",
+  ])
+    expect({ call, settled: await heldMerge(call) }).toEqual({ call, settled: null })
+})
+
+test('a merged pull request settles a held call whose other commands leave nothing undone: a move between folders, a print, a wait, a git command that stays in its working tree, a plain GitHub read (#6133)', async () => {
+  for (const call of [
+    MERGE_12,
+    HELPER_12,
+    `${MERGE_12} && git pull`,
+    `${MERGE_12} && git checkout main && git pull`,
+    `cd /w/apps/config && ${MERGE_12} --repo o/r`,
+    `pushd /w/apps/config && ${MERGE_12} --repo o/r`,
+    `${MERGE_12} && echo merged`,
+    `${MERGE_12} && printf 'merged\n'`,
+    `${MERGE_12} 2>&1 | tail -5`,
+    `sleep 30 && ${MERGE_12}`,
+    `${MERGE_12}; wait`,
+    `${MERGE_12} && gh run list --limit 3`,
+    `${MERGE_12}; gh run watch 55`,
+    `${MERGE_12} && git status > /dev/null 2>&1`,
+    `rtk ${MERGE_12} && rtk git pull`,
+    `(${MERGE_12})`,
+  ])
+    expect({ call, settled: await heldMerge(call) }).toEqual({ call, settled: '#12 is closed or merged' })
+})
+
+test('a plain read of the pull request a held call merges leaves nothing undone, so the merge still settles the call; a read of another one, a read with no merge beside it and a change to it do not (#6133)', async () => {
+  for (const call of [`${MERGE_12} && gh pr view 12`, `${MERGE_12} && gh pr view 12 --json state`, `${HELPER_12} && gh pr view 12 --json state`, `${MERGE_12} && gh pr checks 12`, `gh pr view 12 && ${MERGE_12}`, `${MERGE_12} && gh pr close 12`])
+    expect({ call, settled: await heldMerge(call) }).toEqual({ call, settled: '#12 is closed or merged' })
+  const bothClosed = { reads: true as const, states: { 'o/r#12': 'closed' as const, 'o/r#13': 'closed' as const } }
+  for (const call of [`${MERGE_12} && gh pr view 13`, 'gh pr view 12', 'gh pr view 12 --json state && echo ok', `${MERGE_12} && gh pr comment 12 --body done`, `${MERGE_12} && gh pr edit 12 --add-label shipped`])
+    expect({ call, settled: await settledBy(bothClosed, 'merge a PR', call) }).toEqual({ call, settled: null })
+  const closed = { reads: true as const, states: { 'o/r#31': 'closed' as const } }
+  for (const call of ['gh pr ready 31 && gh pr view 31 && ./notify.sh', 'gh pr view 31 && ./notify.sh'])
+    expect({ call, settled: await settledBy(closed, UNCERTAIN, call) }).toEqual({ call, settled: null })
+})
+
+test('a call the reader could not tell is settled as before by its pull request or its worktree, except where it plainly holds a database change, a deploy or a workflow start (#6133)', async () => {
+  const green = { reads: true as const, states: { 'o/r#31': 'open' as const }, pr: { 31: GREEN } }
+  const closed = { reads: true as const, states: { 'o/r#31': 'closed' as const } }
+  const gone = { reads: true as const, folders: [ROOT] }
+  const READY = 'gh pr ready 31'
+  for (const more of ['./notify.sh', 'make lint', 'git push origin fix-31']) {
+    expect({ more, settled: await settledBy(green, UNCERTAIN, `${READY} && ${more}`) }).toEqual({ more, settled: 'pull request #31 is open with every check green' })
+    expect({ more, settled: await settledBy(closed, UNCERTAIN, `${READY} && ${more}`) }).toEqual({ more, settled: '#31 is closed or merged' })
+  }
+  expect(await settledBy(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && ./notify.sh`)).toBe(GONE_SAID)
+  for (const more of ['supabase db push', 'npx supabase db push', 'psql -f x.sql', 'gh workflow run deploy.yml', 'gh run rerun 55', 'wrangler deploy', 'npm run deploy']) {
+    expect({ more, settled: await settledBy(green, UNCERTAIN, `${READY} && ${more}`) }).toEqual({ more, settled: null })
+    expect({ more, settled: await settledBy(closed, UNCERTAIN, `${READY} && ${more}`) }).toEqual({ more, settled: null })
+  }
+  for (const more of ['supabase db push', 'psql -f x.sql', 'wrangler deploy', 'npm run deploy'])
+    expect({ more, settled: await settledBy(gone, UNREAD_SCRIPT, `cd ${TREE} && bun test && ${more}`) }).toEqual({ more, settled: null })
+})
+
 test('the morning picker tool says a held database change is always asked, whatever is recommended (#6116)', () => {
   expect(MORNING_PICKER_DESCRIPTION).toContain(
     'A row that gives no reason he is needed is settled on your recommendation instead, and he is not asked; a row already put to him, a 3.n question during an interview he asked for, and a database change sleep mode held because it deletes data or could not be told to delete nothing, are asked all the same, and such a database change is refused unless its "needs" is "cannot-be-undone".',

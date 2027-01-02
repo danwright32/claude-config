@@ -105,7 +105,7 @@ const gitReads = (c: Cmd): boolean => {
  */
 export const READER_DOES_NOT_KNOW = 'a program the write reader does not know'
 
-const commandReads = (c: Cmd): boolean => {
+export const commandReads = (c: Cmd): boolean => {
   if (c.unread || c.verdict || c.script || c.xargs || c.language || c.program || c.heredocs?.length || c.derived?.some(d => d !== null)) return false
   if ((c.behind ?? []).some(b => b !== 'rtk')) return false
   if (c.git) return gitReads(c)

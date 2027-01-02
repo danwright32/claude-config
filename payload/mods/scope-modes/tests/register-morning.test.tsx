@@ -568,14 +568,17 @@ const morningAfter6116 = async ($: unknown, on: On, held: Record<string, unknown
   return morningOf(w)[0] as string
 }
 
-test('a refused row stored before the mark existed still reads, and a fact still settles it (#6116)', withDeps, async ($, on) => {
+test('a refused row stored before the mark existed still reads: a fact still settles one whose every command the fact answers for, and one that also pushes a database change is asked (#6116, #6133)', withDeps, async ($, on) => {
   const m = await morningAfter6116($, on, [
     { label: 'run supabase db push', call: 'gh pr close 44 --delete-branch && supabase db push', banned: true },
     { label: 'delete a branch', call: 'git push origin --delete replaced-fix', banned: true },
+    { label: 'close a pull request', call: 'gh pr close 44 --delete-branch', banned: true },
   ])
-  expect(m).toContain('9.1 delete a branch. The call refused: git push origin --delete replaced-fix')
-  expect(m).not.toContain('9.2 ')
-  expect(m).toContain('run supabase db push: not asked, since #44 is closed or merged')
+  expect(m).toContain('9.1 run supabase db push. The call refused: gh pr close 44 --delete-branch && supabase db push')
+  expect(m).toContain('9.2 delete a branch. The call refused: git push origin --delete replaced-fix')
+  expect(m).not.toContain('9.3 ')
+  expect(m).toContain('close a pull request: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('run supabase db push: not asked')
   expect(m).not.toContain('Held because')
   expect(m).not.toContain('asked of Dan every time')
 })
@@ -612,18 +615,37 @@ test("a database change the night's lists held with the mark is a 9.n row that k
   const m = await morningAfter6116($, on, [
     { label: 'apply database changes with supabase db push', call: 'gh pr close 44 --delete-branch && supabase db push', why: listed, database: { deletes: false, why: 'no dry run of /repo was found in this session' } },
     { label: 'apply database changes with supabase migration up', call: 'gh pr close 44 --delete-branch && supabase migration up', why: listed },
+    { label: 'close a pull request', call: 'gh pr close 44 --delete-branch', why: listed },
   ])
   expect(m).toContain(`9.1 apply database changes with supabase db push (${listed}). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: gh pr close 44 --delete-branch && supabase db push`)
   expect(m).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
-  expect(m).toContain('apply database changes with supabase migration up: not asked, since #44 is closed or merged')
+  expect(m).toContain(`4.1 apply database changes with supabase migration up (${listed}). The call held: gh pr close 44 --delete-branch && supabase migration up`)
+  expect(m).toContain('close a pull request: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('apply database changes with supabase migration up: not asked')
   expect(m).not.toContain('apply database changes with supabase db push: not asked')
-  expect(m).not.toContain('4.1 ')
+  expect(m).not.toContain('4.2 ')
   await turnStart($, 'morning')
   const push = { n: '9.1', kind: 'do', says: 'Apply the pending migrations, which nothing could read to tell whether they delete data', recommend: true }
+  const up = { n: '4.1', kind: 'do', says: 'Apply the pending migrations with supabase migration up', recommend: true }
   const REFUSED = 'row 9.1 is a database change sleep mode held because it could not be told to delete nothing, so it is asked of Dan every time and never settled or left out on your recommendation: give it "needs" as "cannot-be-undone"'
-  expect((await morningTool6116($, { rows: [push] }, 't1')).deny).toContain(REFUSED)
-  expect((await morningTool6116($, { rows: [{ ...push, needs: 'only-dan-knows' }] }, 't2')).deny).toContain(REFUSED)
-  expect((await morningTool6116($, { rows: [{ ...push, needs: 'cannot-be-undone' }] }, 't3')).deny).toBeUndefined()
+  expect((await morningTool6116($, { rows: [push, up] }, 't1')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, needs: 'only-dan-knows' }, up] }, 't2')).deny).toContain(REFUSED)
+  expect((await morningTool6116($, { rows: [{ ...push, needs: 'cannot-be-undone' }, up] }, 't3')).deny).toBeUndefined()
+})
+
+test('no fact settles a row held with the mark, even one whose every command a closed pull request answers for, banned or held by the lists (#6116, #6133)', withDeps, async ($, on) => {
+  const listed = 'o/r is on neither list in mods/sleep-repos.local.json, so tonight it applies no database change'
+  const m = await morningAfter6116($, on, [
+    { label: 'close a marked pull request', call: 'gh pr close 44 --delete-branch', banned: true, database: { deletes: true, why: DROPS_6116 } },
+    { label: 'close a listed pull request', call: 'gh pr close 44', why: listed, database: { deletes: false, why: 'no dry run of /repo was found in this session' } },
+    { label: 'close a plain pull request', call: 'gh pr close 44 --repo o/r', banned: true },
+  ])
+  expect(m).toContain(`9.1 close a marked pull request. Held because it deletes data: ${DROPS_6116}. The call refused: gh pr close 44 --delete-branch`)
+  expect(m).toContain(`9.2 close a listed pull request (${listed}). Held because it could not be told to delete nothing: no dry run of /repo was found in this session. The call refused: gh pr close 44`)
+  expect(m).toContain('close a plain pull request: not asked, since #44 is closed or merged')
+  expect(m).not.toContain('close a marked pull request: not asked')
+  expect(m).not.toContain('close a listed pull request: not asked')
+  expect(m).not.toContain('9.3 ')
 })
 
 const kept6116 = (mustAsk?: unknown) => ({ required: [['9.1', null]], put: [], facts: [], ...(mustAsk === undefined ? {} : { mustAsk }), key: null, keys: [], his: [], unsettled: [], ticked: [], numbered: [] })

@@ -16,7 +16,7 @@ const UNREAD_TOOLS: Record<string, { what: string; does: string }> = {
   run_notebook: { what: 'run a saved notebook with run_notebook', does: 'it runs the statements saved in a notebook,' },
 }
 
-export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean }
+export type DatabaseRefusal = { what: string; why: string; deletes: boolean; retry: boolean; unjudged?: true }
 
 const base = (w: string | undefined) => (w ?? '').split('/').pop() ?? ''
 
@@ -87,9 +87,11 @@ export const readerPayload = (call: { tool: string; raw: string; args: Record<st
   })
 }
 
-export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false })
+export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false, unjudged: true })
 
-export const heldMark = (r: DatabaseRefusal | undefined): HeldDatabase | undefined => (r ? { deletes: r.deletes === true, why: r.why } : undefined)
+export const markOf = (r: DatabaseRefusal): HeldDatabase => ({ deletes: r.deletes === true, why: r.why, ...(r.unjudged === true && r.deletes !== true ? { unjudged: true as const } : {}) })
+
+export const heldMark = (r: DatabaseRefusal | undefined): HeldDatabase | undefined => (r ? markOf(r) : undefined)
 
 export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string }): DatabaseRefusal | undefined => {
   if (r.exitCode !== 0) return readerFailed(r.stderr.trim().split('\n').pop()?.trim() || `it ended with exit code ${r.exitCode}`)
@@ -104,7 +106,8 @@ export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string
   if (a.verdict === 'pass') return undefined
   if (a.verdict !== 'refuse') return readerFailed('its answer could not be read')
   if (typeof a.what !== 'string' || !a.what.trim() || typeof a.why !== 'string' || !a.why.trim()) return { what: 'run a database command', why: 'the reader of what it deletes gave no reason', deletes: false, retry: false }
-  return { what: a.what, why: a.why, deletes: a.deletes === true, retry: a.retry === true && a.deletes !== true }
+  const retry = a.retry === true && a.deletes !== true
+  return { what: a.what, why: a.why, deletes: a.deletes === true, retry, ...(retry ? { unjudged: true as const } : {}) }
 }
 
 const sentence = (why: string) => why.trim().replace(/[.\s]+$/, '')

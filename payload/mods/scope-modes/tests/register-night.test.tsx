@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import type { Register } from 'claude-code'
+import type { On, Register } from 'claude-code'
 import type {} from '../types/index.d.ts'
 import { adminEndpoints, EACH_RUN_PAGE } from '../hooks/adminmerge.ts'
 import { callCutRefusal } from '../hooks/cutstops.ts'
@@ -778,8 +778,12 @@ test('asleep, a database change that deletes data or cannot be told is refused a
   expect((await permission($ as never, MIGRATION.tool, { name: 'x', query: 'drop table t' })).decision?.behavior).toBe('deny')
 })
 
-type KeptRow = { label: string; call: string; why?: string; banned?: true; database?: { deletes: boolean; why: string } }
-const keptRows = (s: { writes: { key: string; value: unknown }[] }) => (s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as KeptRow[]
+type KeptRow = { label: string; call: string; why?: string; banned?: true; database?: { deletes: boolean; why: string; unjudged?: true } }
+type Written = { writes: { key: string; value: unknown }[] }
+const storedRows = (s: Written) => (s.writes.filter(x => x.key === 'wakeHeld').at(-1)?.value ?? []) as (KeptRow & { folder?: string; branch?: string | null })[]
+const keptRows = (s: Written): KeptRow[] => storedRows(s).map(({ folder: _sentFrom, branch: _heldOn, ...row }) => row)
+const keptFolders = (s: Written) => storedRows(s).map(row => row.folder)
+const keptBranches = (s: Written) => storedRows(s).map(row => row.branch)
 
 test('asleep, a database change refused for deleting data is kept with that mark and its reason, and one refused for another ban is kept without one (#6116)', withDeps, async ($, on) => {
   const s = stateWrites(on)
@@ -792,7 +796,7 @@ test('asleep, a database change refused for deleting data is kept with that mark
   expect(said).not.toContain('asking Dan only if it needs him')
   expect(keptRows(s)).toEqual([
     { label: 'delete the branch replaced-fix, and whether its work is merged could not be told', call: 'git push origin --delete replaced-fix', banned: true },
-    { label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why } },
+    { label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why } },
   ])
 })
 
@@ -803,10 +807,10 @@ test('asleep, a database change that could not be told to delete nothing is kept
   const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: { [DELETES_READER]: readerRefuses('run supabase db push', unread, false) } })
   await start($ as never, clock)
   expect(await call($ as never, bash('supabase db push', 'p1'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\. This session keeps it and asks Dan about it when sleep mode ends/)
-  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: false, why: unread } }])
+  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: 'supabase db push', database: { deletes: false, why: unread } }])
   w.o.night = { [DELETES_READER]: readerRefuses('run supabase db push', drops, true) }
   expect(await call($ as never, bash('supabase db push', 'p2'))).toMatch(/A database change that deletes data waits for Dan\./)
-  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why: drops } }])
+  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: drops } }])
 })
 
 test('a mark kept while the held list could not be read survives the read that then answers with the same call unmarked (#6116)', withDeps, async ($, on) => {
@@ -842,10 +846,10 @@ test("asleep, a database change tonight's lists hold is kept with the list's rea
   expect(keptRows(s)).toEqual([{ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } }])
   w.o.night = { [DELETES_READER]: readerRefuses('run supabase migration up', NO_DRY_RUN, false, true) }
   expect(await call($ as never, bash('supabase migration up', 'h2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase migration up/)
-  expect(keptRows(s)[1]).toEqual({ label: 'apply database changes with supabase migration up', call: 'supabase migration up', why: NO_CHANGE_TONIGHT, database: { deletes: false, why: NO_DRY_RUN } })
+  expect(keptRows(s)[1]).toEqual({ label: 'apply database changes with supabase migration up', call: 'supabase migration up', why: NO_CHANGE_TONIGHT, database: { deletes: false, why: NO_DRY_RUN, unjudged: true } })
   w.o.night = {}
   expect(await call($ as never, bash('cd /repo && supabase db push --linked', 'h3'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
-  expect(keptRows(s)[2]).toMatchObject({ call: 'cd /repo && supabase db push --linked', why: NO_CHANGE_TONIGHT, database: { deletes: false } })
+  expect(keptRows(s)[2]).toMatchObject({ call: 'cd /repo && supabase db push --linked', why: NO_CHANGE_TONIGHT, database: { deletes: false, unjudged: true } })
   expect(keptRows(s)[2]?.database?.why).toMatch(/^the reader of what it deletes could not run \(unexpected: python3 -I -B -S .*\), so whether it deletes data cannot be told$/)
 })
 
@@ -886,7 +890,7 @@ test("asleep, a connector statement tonight's lists hold is kept with the list's
   expect(keptRows(s)[1]).toEqual({ label: 'apply a migration with apply_migration', call: `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`, why: NO_CHANGE_TONIGHT })
   w.o.night = {}
   expect(await call($ as never, { ...WRITES, tool_use_id: 'x3' } as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql/)
-  expect(keptRows(s)[2]).toMatchObject({ why: NO_CHANGE_TONIGHT, database: { deletes: false } })
+  expect(keptRows(s)[2]).toMatchObject({ why: NO_CHANGE_TONIGHT, database: { deletes: false, unjudged: true } })
   expect(keptRows(s)[2]?.database?.why).toMatch(/^the reader of what it deletes could not run /)
 })
 
@@ -913,7 +917,7 @@ test('asleep, a call refused as banned that also holds a database change is kept
   w.o.night = { [DELETES_READER]: readerRefuses('run supabase db push', NO_DRY_RUN, false, true) }
   const undried = 'git push origin --delete fourth-fix && supabase db push'
   expect(await call($ as never, bash(undried, 'n4'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
-  expect(keptRows(s)[3]).toEqual({ label: 'delete the branch fourth-fix, and whether its work is merged could not be told', call: undried, banned: true, database: { deletes: false, why: NO_DRY_RUN } })
+  expect(keptRows(s)[3]).toEqual({ label: 'delete the branch fourth-fix, and whether its work is merged could not be told', call: undried, banned: true, database: { deletes: false, why: NO_DRY_RUN, unjudged: true } })
   w.o.night = { [DELETES_READER]: READER_PASSES }
   expect(await call($ as never, bash(both, 'n5'))).toContain(' This session keeps it and asks Dan about it when sleep mode ends, whatever it would recommend,')
   expect(keptRows(s)[0]?.database).toEqual({ deletes: true, why: DROPS_A_COLUMN })
@@ -963,7 +967,7 @@ test('a held list read late keeps the stored reason and the stored mark for dele
   expect(keptRows(s)).toEqual([])
   unreadable = false
   expect(await call($ as never, bash('git push origin --delete replaced-fix', 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
-  expect(keptRows(s)[0]).toEqual({ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, banned: true, database: { deletes: true, why: DROPS_A_COLUMN } })
+  expect(keptRows(s)[0]).toEqual({ label: 'apply database changes with supabase db push', call: 'supabase db push', why: NO_CHANGE_TONIGHT, database: { deletes: true, why: DROPS_A_COLUMN } })
   expect(keptRows(s).length).toBe(2)
 })
 
@@ -977,6 +981,647 @@ test('asleep, a held database change whose mark cannot be written is still refus
   await clock.advance(MIN)
   await clock.settle()
   expect(morningOf(w)[0]).toContain(`9.1 apply database changes with supabase db push (${NO_CHANGE_TONIGHT}). Held because it deletes data: ${DROPS_A_COLUMN}. The call refused: supabase db push`)
+})
+
+const keptCalls = (s: Written) => keptRows(s).map(h => h.call)
+const FIX_9 = HELPER_MERGE(9)
+const heldFix = async ($: unknown, on: On, o: Opts = {}) => {
+  const s = stateWrites(on)
+  const github = { ...adminGithub('success'), ...openPull(9), ...earlierDeploy('failure') }
+  const { w, clock } = world(on, { files: { ...night(DEPLOY_NIGHT).files, ...earlierEntry(5) }, night: github, ...o })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(FIX_9, 'f1'))).toMatch(/^Blocked overnight: this would merge PR #9 in o\/r, and the deploy of PR #5/)
+  expect(keptCalls(s)).toEqual([FIX_9])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  Object.assign(github, openPull(9, 'Fixes the overnight deploy of #5'))
+  await clock.advance(MIN)
+  return { s, w, clock }
+}
+const letPastTheDeploy = (w: { files: Record<string, unknown> }) => deployFile(9, 'past', 5) in w.files
+
+test('asleep, a held merge sleep mode then lets through and a guard beneath refuses is still kept for the morning (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldFix($, on, { refusedBeneath: FIX_9 })
+  expect(await call($ as never, bash(FIX_9, 'f2'))).toBe('refused beneath')
+  expect(letPastTheDeploy(w)).toBe(true)
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+test('asleep, a held merge let through whose result comes back marked as an error is still kept for the morning (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldFix($, on, { erroredBeneath: FIX_9 })
+  expect(await call($ as never, bash(FIX_9, 'f2'))).toBe('Exit code 1')
+  expect(letPastTheDeploy(w)).toBe(true)
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+test('asleep, a held merge let through whose call throws is still kept for the morning (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldFix($, on, { throwsBeneath: FIX_9 })
+  const said = await call($ as never, bash(FIX_9, 'f2')).catch((err: unknown) => `threw ${String(err)}`)
+  expect(said).toBe('threw HooksError: no implementation for tool.call')
+  expect(letPastTheDeploy(w)).toBe(true)
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+test('asleep, a held merge let through that has run to its end, sent from the folder it was held in, is no longer kept for the morning (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldFix($, on)
+  expect(await call($ as never, bash(FIX_9, 'f2'))).toBe('ran')
+  expect(letPastTheDeploy(w)).toBe(true)
+  expect(keptCalls(s)).toEqual([])
+})
+
+test('asleep, a held merge let through and started in the background is still kept, since its start says nothing of how it ended (#6133)', withDeps, async ($, on) => {
+  const { s } = await heldFix($, on)
+  expect(await call($ as never, { tool: 'Bash', command: FIX_9, run_in_background: true, tool_use_id: 'f2' } as never)).toBe('Command running in background with ID: bash_1')
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+test('a held merge started in the background through the merge helper keeps its row, and the morning does not ask about it once GitHub shows it merged (#6133)', withDeps, async ($, on) => {
+  const { s, w, clock } = await heldFix($, on, { gh: { pr: null, issues: { 9: 'CLOSED' } } })
+  expect(await call($ as never, { tool: 'Bash', command: FIX_9, run_in_background: true, tool_use_id: 'f2' } as never)).toBe('Command running in background with ID: bash_1')
+  expect(keptCalls(s)).toEqual([FIX_9])
+  wokeElsewhere(w)
+  await clock.advance(MIN)
+  await clock.settle()
+  const morning = morningOf(w)[0] as string
+  expect(morning).toContain('not asked, since #9 is closed or merged')
+  expect(morning).not.toContain(`The call held: ${FIX_9}`)
+})
+
+test('asleep, a held merge let through that the shell moved to the background is still kept (#6133)', withDeps, async ($, on) => {
+  const { s } = await heldFix($, on, { backgroundedBeneath: FIX_9 })
+  expect(await call($ as never, bash(FIX_9, 'f2'))).toBe('ran')
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+test('asleep, a held call that then ran is taken off without changing its result, and a list that cannot be written is logged and leaves the stored row (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldFix($, on)
+  s.refusing.push('wakeHeld')
+  expect(await call($ as never, bash(FIX_9, 'f2'))).toBe('ran')
+  expect(w.logs.filter(l => l.includes('could not be taken off what this session held overnight'))).toEqual([
+    'scope-modes: a held call that then ran could not be taken off what this session held overnight (state store unavailable); the morning may still name it',
+  ])
+  expect(keptCalls(s)).toEqual([FIX_9])
+})
+
+const MAY_CHANGE_NIGHT = { mayDeploy: ['o/r'], mergeOnly: [], closed: [] }
+const CANNOT_READ = 'supabase/migrations/004_do.sql holds a DO block this reader cannot read'
+const READER_FAILED = expect.stringMatching(/^the reader of what it deletes could not run \(.*\), so whether it deletes data cannot be told$/) as unknown as string
+const DB_PUSH = 'supabase db push'
+type Held = 'with no mark' | 'where the reader failed' | 'where the reader wanted a dry run first' | 'where the reader could not read a file' | 'where the reader said it deletes data'
+const READERS: Record<Held, Record<string, string>> = {
+  'with no mark': { [DELETES_READER]: READER_PASSES },
+  'where the reader failed': {},
+  'where the reader wanted a dry run first': { [DELETES_READER]: readerRefuses('run supabase db push', NO_DRY_RUN, false, true) },
+  'where the reader could not read a file': { [DELETES_READER]: readerRefuses('run supabase db push', CANNOT_READ, false) },
+  'where the reader said it deletes data': { [DELETES_READER]: readerRefuses('run supabase db push', DROPS_A_COLUMN, true) },
+}
+const MARKS: Record<Held, KeptRow['database']> = {
+  'with no mark': undefined,
+  'where the reader failed': { deletes: false, why: READER_FAILED, unjudged: true },
+  'where the reader wanted a dry run first': { deletes: false, why: NO_DRY_RUN, unjudged: true },
+  'where the reader could not read a file': { deletes: false, why: CANNOT_READ },
+  'where the reader said it deletes data': { deletes: true, why: DROPS_A_COLUMN },
+}
+const marked = (held: Held) => (MARKS[held] ? { database: MARKS[held] } : {})
+const listRow = (held: Held) => ({ label: 'apply database changes with supabase db push', call: DB_PUSH, why: NO_CHANGE_TONIGHT, ...marked(held) })
+const heldByLists = async ($: unknown, on: On, held: Held, o: Opts = {}) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS[held], ...o })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'd1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(keptRows(s)).toEqual([listRow(held)])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  w.o.night = READERS['with no mark']
+  return { s, w, clock }
+}
+
+for (const held of ['with no mark', 'where the reader failed', 'where the reader wanted a dry run first'] as const)
+  test(`asleep, a database change the night's lists held ${held} is no longer kept once the same call has run to its end in the folder it was held in (#6133)`, withDeps, async ($, on) => {
+    const { s } = await heldByLists($, on, held)
+    expect(await call($ as never, bash(DB_PUSH, 'd2'))).toBe('ran')
+    expect(keptRows(s)).toEqual([])
+  })
+
+for (const held of ['where the reader could not read a file', 'where the reader said it deletes data'] as const)
+  test(`asleep, a database change the night's lists held ${held} is still kept once the same words have run, since they can apply another change (#6133)`, withDeps, async ($, on) => {
+    const { s } = await heldByLists($, on, held)
+    expect(await call($ as never, bash(DB_PUSH, 'd2'))).toBe('ran')
+    expect(keptRows(s)).toEqual([listRow(held)])
+  })
+
+type ReaderHeld = Exclude<Held, 'with no mark' | 'where the reader wanted a dry run first'>
+const readerRow = (held: ReaderHeld) => ({ label: held === 'where the reader failed' ? 'run a database command' : 'run supabase db push', call: DB_PUSH, ...marked(held) })
+const READER_LINE = `9.1 run supabase db push. Held because it could not be told to delete nothing: ${CANNOT_READ}. The call refused: supabase db push`
+const heldByReader = async ($: unknown, on: On, held: ReaderHeld, o: Opts = {}) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, night: READERS[held], ...o })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'r1'))).toMatch(held === 'where the reader said it deletes data' ? /A database change that deletes data waits for Dan\./ : /A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([readerRow(held)])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  w.o.night = READERS['with no mark']
+  return { s, w, clock }
+}
+
+test('asleep, a push refused because the reader failed is kept marked as never judged and not as banned, and is no longer kept once the same push has run (#6133)', withDeps, async ($, on) => {
+  const { s } = await heldByReader($, on, 'where the reader failed')
+  expect(await call($ as never, bash(DB_PUSH, 'r2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+for (const held of ['where the reader could not read a file', 'where the reader said it deletes data'] as const)
+  test(`asleep, a push the reader refused ${held} is kept with its mark and not as banned, and is still kept once the same words have run (#6133)`, withDeps, async ($, on) => {
+    const { s } = await heldByReader($, on, held)
+    expect(await call($ as never, bash(DB_PUSH, 'r2'))).toBe('ran')
+    expect(keptRows(s)).toEqual([readerRow(held)])
+  })
+
+test('asleep, a call held once as deleting data and once as one whose file the reader could not read keeps the deleting mark, and is still kept once it has run (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByReader($, on, 'where the reader said it deletes data')
+  w.o.night = READERS['where the reader could not read a file']
+  expect(await call($ as never, bash(DB_PUSH, 'r2'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([readerRow('where the reader said it deletes data')])
+  w.o.night = READERS['with no mark']
+  expect(await call($ as never, bash(DB_PUSH, 'r3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([readerRow('where the reader said it deletes data')])
+})
+
+test('asleep, a call held once as judged and once as never judged keeps the judged mark, and is still kept once it has run (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByReader($, on, 'where the reader could not read a file')
+  w.o.night = READERS['where the reader failed']
+  expect(await call($ as never, bash(DB_PUSH, 'r2'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([readerRow('where the reader could not read a file')])
+  w.o.night = READERS['with no mark']
+  expect(await call($ as never, bash(DB_PUSH, 'r3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([readerRow('where the reader could not read a file')])
+})
+
+test('asleep, a call held once as never judged and once as judged takes the judged mark, and is still kept once it has run (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByReader($, on, 'where the reader failed')
+  w.o.night = READERS['where the reader could not read a file']
+  expect(await call($ as never, bash(DB_PUSH, 'r2'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([readerRow('where the reader could not read a file')])
+  w.o.night = READERS['with no mark']
+  expect(await call($ as never, bash(DB_PUSH, 'r3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([readerRow('where the reader could not read a file')])
+})
+
+test('a database change the reader refused, kept with no banned beside its mark, is asked of Dan in the morning in the words it was asked in before (#6133)', withDeps, async ($, on) => {
+  const { w, clock } = await heldByReader($, on, 'where the reader could not read a file')
+  wokeElsewhere(w)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain(READER_LINE)
+  expect(morningOf(w)[0]).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
+  expect(morningOf(w)[0]).not.toContain('/repo')
+})
+
+const storedHeld = (on: On, rows: unknown[]) =>
+  on('state.get', async ($, e, next) => ((e as { key?: string }).key === 'wakeHeld' ? ({ value: { value: rows, version: 1 } } as never) : next(e)))
+const ranWithNothingTakenOff = async ($: unknown, on: On, stored: unknown[], o: Opts) => {
+  storedHeld(on, stored)
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { night: READERS['with no mark'], ...o })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'o1'))).toBe('ran')
+  expect(s.writes.filter(x => x.key === 'wakeHeld')).toEqual([])
+  return { w, clock }
+}
+const READER_NIGHT: Opts = { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) } }
+
+test('a row an earlier version stored as banned beside its mark stays once the same call has run, and the morning asks about it as it did (#6133)', withDeps, async ($, on) => {
+  const { w, clock } = await ranWithNothingTakenOff($, on, [{ ...readerRow('where the reader could not read a file'), banned: true, folder: '/repo' }], READER_NIGHT)
+  wokeElsewhere(w)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain(READER_LINE)
+  expect(morningOf(w)[0]).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
+})
+
+test('a row stored before a mark said whether the reader judged the change stays once the same call has run, though its reason reads as a reader that could not run (#6133)', withDeps, async ($, on) => {
+  const failed = 'the reader of what it deletes could not run (it ended with exit code 2), so whether it deletes data cannot be told'
+  await ranWithNothingTakenOff($, on, [{ label: 'run a database command', call: DB_PUSH, database: { deletes: false, why: failed }, folder: '/repo' }], READER_NIGHT)
+})
+
+test('a row stored with no folder stays once the same call has run, with no mark or with one the reader never judged (#6133)', withDeps, async ($, on) => {
+  await ranWithNothingTakenOff($, on, [{ label: 'run a database command', call: DB_PUSH, database: { deletes: false, why: 'the reader failed', unjudged: true } }], READER_NIGHT)
+})
+
+test('a row the lists held that was stored with no folder stays once the same call has run (#6133)', withDeps, async ($, on) => {
+  await ranWithNothingTakenOff($, on, [{ label: 'apply database changes with supabase db push', call: DB_PUSH, why: NO_CHANGE_TONIGHT }], night(MAY_CHANGE_NIGHT))
+})
+
+test('a stored row with its folder, its branch and a mark the reader never judged comes off once the same call has run there (#6133)', withDeps, async ($, on) => {
+  storedHeld(on, [{ label: 'run a database command', call: DB_PUSH, database: { deletes: false, why: 'the reader failed', unjudged: true }, folder: '/repo', branch: 'scope-modes-616' }])
+  const s = stateWrites(on)
+  const { clock } = world(on, { ...READER_NIGHT, night: READERS['with no mark'] })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'o1'))).toBe('ran')
+  expect(s.writes.filter(x => x.key === 'wakeHeld').map(x => x.value)).toEqual([[]])
+})
+
+test('asleep, a stored mark that cannot be read is not replaced by a later one of a file the reader could not read, and its row is still kept once the call has run (#6133)', withDeps, async ($, on) => {
+  storedHeld(on, [{ label: 'run supabase db push', call: DB_PUSH, database: 'yes', folder: '/repo' }])
+  const s = stateWrites(on)
+  const unread = { label: 'run supabase db push', call: DB_PUSH, database: { deletes: false, why: 'the reason it was held could not be read from what this session kept' } }
+  const { w, clock } = world(on, { ...READER_NIGHT, night: READERS['where the reader could not read a file'] })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'u1'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([unread])
+  w.o.night = READERS['with no mark']
+  expect(await call($ as never, bash(DB_PUSH, 'u2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([unread])
+})
+
+test('asleep, a held database change the reader never judged that a guard beneath refuses, or that comes back as an error, is still kept (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'where the reader failed', { refusedBeneath: DB_PUSH })
+  expect(await call($ as never, bash(DB_PUSH, 'd2'))).toBe('refused beneath')
+  expect(keptRows(s)).toEqual([listRow('where the reader failed')])
+  w.o.refusedBeneath = undefined
+  w.o.erroredBeneath = DB_PUSH
+  expect(await call($ as never, bash(DB_PUSH, 'd3'))).toBe('Exit code 1')
+  expect(keptRows(s)).toEqual([listRow('where the reader failed')])
+})
+
+for (const held of ['with no mark', 'where the reader failed'] as const)
+  test(`asleep, a database change held ${held} is still kept when the same call is sent to the background, however its result says so, and comes off once it runs to its end (#6133)`, withDeps, async ($, on) => {
+    const { s, w } = await heldByLists($, on, held)
+    expect(await call($ as never, { tool: 'Bash', command: DB_PUSH, run_in_background: true, tool_use_id: 'g1' } as never)).toBe('Command running in background with ID: bash_1')
+    expect(keptRows(s)).toEqual([listRow(held)])
+    w.o.backgroundedBeneath = DB_PUSH
+    expect(await call($ as never, bash(DB_PUSH, 'g2'))).toBe('ran')
+    expect(keptRows(s)).toEqual([listRow(held)])
+    w.o.backgroundedBeneath = undefined
+    w.o.movedBeneath = DB_PUSH
+    expect(await call($ as never, bash(DB_PUSH, 'g3'))).toBe('Command was moved to the background (ID: bash_3) after running for 120s')
+    expect(keptRows(s)).toEqual([listRow(held)])
+    w.o.movedBeneath = undefined
+    expect(await call($ as never, { tool: 'Monitor', description: 'watch the push', command: DB_PUSH, timeout_ms: 1800000, tool_use_id: 'g4' } as never)).toBe('Monitor started (task g4, expires in 30m unless the source ends first)')
+    expect(keptRows(s)).toEqual([listRow(held)])
+    expect(await call($ as never, bash(DB_PUSH, 'g5'))).toBe('ran')
+    expect(keptRows(s)).toEqual([])
+  })
+
+test('asleep, a held call let through that was interrupted before it ended is still kept, and comes off once it runs to its end (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark', { interruptedBeneath: DB_PUSH })
+  expect(await call($ as never, bash(DB_PUSH, 'i1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  w.o.interruptedBeneath = undefined
+  expect(await call($ as never, bash(DB_PUSH, 'i2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+test('asleep, a held command let through whose result comes back in a form that cannot be read is still kept, and comes off once its result says it was not interrupted (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark', { unreadBeneath: DB_PUSH })
+  expect(await call($ as never, bash(DB_PUSH, 'u1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  w.o.unreadBeneath = undefined
+  expect(await call($ as never, bash(DB_PUSH, 'u2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+const HELD_ON = 'scope-modes-616'
+
+test('asleep, a held call is kept with the branch checked out in its folder, is still kept when the same words run there on another branch, and comes off once they run on the branch it was held on (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark')
+  expect(keptBranches(s)).toEqual([HELD_ON])
+  w.o.branch = 'fix-1'
+  expect(await call($ as never, bash(DB_PUSH, 'b1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(keptBranches(s)).toEqual([HELD_ON])
+  w.o.branch = undefined
+  expect(await call($ as never, bash(DB_PUSH, 'b2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+test('asleep, a held call sent from a folder whose branch cannot be read, or whose head is detached, is still kept (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark')
+  w.o.branchReaderFails = 'mod-kit is not loaded'
+  expect(await call($ as never, bash(DB_PUSH, 'b1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  w.o.branchReaderFails = undefined
+  w.o.branch = ''
+  expect(await call($ as never, bash(DB_PUSH, 'b2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  w.o.branch = undefined
+  expect(await call($ as never, bash(DB_PUSH, 'b3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+for (const [how, at] of [['a detached head', { branch: '' }], ['a branch that cannot be read', { branchReaderFails: 'mod-kit is not loaded' }]] as const)
+  test(`asleep, a call held on ${how} is kept with no branch, so it stays once the same words have run there, as it stood and then on a branch (#6133)`, withDeps, async ($, on) => {
+    const { s, w } = await heldByLists($, on, 'with no mark', at)
+    expect(keptFolders(s)).toEqual(['/repo'])
+    expect(keptBranches(s)).toEqual([undefined])
+    expect(await call($ as never, bash(DB_PUSH, 'b0'))).toBe('ran')
+    expect(keptRows(s)).toEqual([listRow('with no mark')])
+    w.o.branch = undefined
+    w.o.branchReaderFails = undefined
+    expect(await call($ as never, bash(DB_PUSH, 'b1'))).toBe('ran')
+    expect(keptRows(s)).toEqual([listRow('with no mark')])
+  })
+
+test('asleep, the branch is read once as a call is held and once as a call let through matches a row, never for a call that matches none or one sent from a folder that cannot be read (#6133)', withDeps, async ($, on) => {
+  const unread = (w: { logs: string[] }) => w.logs.filter(l => l.includes('the branch checked out where a held call was sent from could not be read')).length
+  const { s, w } = await heldByLists($, on, 'with no mark', { branchReaderFails: 'mod-kit is not loaded' })
+  expect(unread(w)).toBe(1)
+  expect(await call($ as never, bash('echo done', 'c1'))).toBe('ran')
+  expect(await call($ as never, bash('supabase db push --dry-run', 'c2'))).toBe('ran')
+  expect(unread(w)).toBe(1)
+  expect(await call($ as never, bash(DB_PUSH, 'c3'))).toBe('ran')
+  expect(unread(w)).toBe(2)
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(await call($ as never, { tool: 'Bash', command: DB_PUSH, tool_use_id: 'c4', agentId: 'a9' } as never)).toMatch(/^Blocked overnight: this would apply database changes with supabase db push, and which repository this reaches could not be told/)
+  expect(unread(w)).toBe(2)
+  expect(keptFolders(s)).toEqual([undefined])
+})
+
+test('asleep, the same words held on two branches of one folder are one row with no branch, which stays whichever branch they then run on (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark')
+  w.files[CURRENT] = asleepRecord({ repos: CLOSED_NIGHT })
+  w.o.branch = 'fix-1'
+  expect(await call($ as never, bash(DB_PUSH, 'b1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  expect(keptBranches(s)).toEqual([undefined])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  expect(await call($ as never, bash(DB_PUSH, 'b2'))).toBe('ran')
+  w.o.branch = undefined
+  expect(await call($ as never, bash(DB_PUSH, 'b3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+})
+
+test('a stored row of a folder in no repository, which has no branch to differ, comes off once the same call has run in that folder, and stays when it runs in a checkout (#6133)', withDeps, async ($, on) => {
+  storedHeld(on, [{ label: 'run a database command', call: DB_PUSH, database: { deletes: false, why: 'the reader failed', unjudged: true }, folder: '/repo', branch: null }])
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...READER_NIGHT, night: READERS['with no mark'] })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(DB_PUSH, 'n1'))).toBe('ran')
+  expect(s.writes.filter(x => x.key === 'wakeHeld')).toEqual([])
+  w.o.noRepo = true
+  expect(await call($ as never, bash(DB_PUSH, 'n2'))).toBe('ran')
+  expect(s.writes.filter(x => x.key === 'wakeHeld').map(x => x.value)).toEqual([[]])
+})
+
+test('a row stored with its folder and no branch stays once the same call has run there (#6133)', withDeps, async ($, on) => {
+  await ranWithNothingTakenOff($, on, [{ label: 'run a database command', call: DB_PUSH, database: { deletes: false, why: 'the reader failed', unjudged: true }, folder: '/repo' }], READER_NIGHT)
+})
+
+const GIT_PUSH = 'git push'
+test('asleep, a push held on the default branch stays when the same words later push another branch from that folder (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, branch: 'main' })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(GIT_PUSH, 'p1'))).toMatch(/^Blocked overnight: this would push main straight to GitHub/)
+  expect(keptCalls(s)).toEqual([GIT_PUSH])
+  expect(keptBranches(s)).toEqual(['main'])
+  w.o.branch = 'fix-1'
+  expect(await call($ as never, bash(GIT_PUSH, 'p2'))).toBe('ran')
+  expect(keptCalls(s)).toEqual([GIT_PUSH])
+})
+
+const HANDS_ON = ['tmux new-session -d supabase db push', 'screen -dm supabase db push', 'coproc supabase db push', 'launchctl submit -l x -- supabase db push']
+
+test('asleep, a held call whose program hands the work on and returns is still kept once it has run: its exit says nothing of how the work ended (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'] })
+  await start($ as never, clock)
+  const sent = [...HANDS_ON, DB_PUSH]
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `h${k}`)) }).toEqual({ words, said: expect.stringMatching(/^Blocked overnight: this would apply database changes with supabase db push/) })
+  expect(keptCalls(s)).toEqual(sent)
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `n${k}`)) }).toEqual({ words, said: 'ran' })
+  expect(keptCalls(s)).toEqual(HANDS_ON)
+})
+
+const OTHER_PUSH = 'git -C /other push'
+test('asleep, a push that names the folder it acts in, held while that folder is on the default branch, stays once the same words have run with that folder on another branch (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) }, branch: 'fix-1', branches: { '/other': 'main' } })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(OTHER_PUSH, 'p1'))).toMatch(/^Blocked overnight: this would push main straight to GitHub/)
+  expect(keptCalls(s)).toEqual([OTHER_PUSH])
+  expect(keptFolders(s)).toEqual(['/repo'])
+  expect(keptBranches(s)).toEqual(['fix-1'])
+  w.o.branches = { '/other': 'fix-2' }
+  expect(await call($ as never, bash(OTHER_PUSH, 'p2'))).toBe('ran')
+  expect(keptCalls(s)).toEqual([OTHER_PUSH])
+})
+
+const NAMES_A_FOLDER = ['supabase --workdir /repo db push', 'supabase db push --workdir=/repo', 'npx supabase --workdir sub db push']
+const NAMES_NO_FOLDER = [DB_PUSH, 'npx supabase db push']
+
+test('asleep, a held database change that names the folder it acts in is still kept once it has run, while the same change naming none comes off (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'] })
+  await start($ as never, clock)
+  const sent = [...NAMES_A_FOLDER, ...NAMES_NO_FOLDER]
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `h${k}`)) }).toEqual({ words, said: expect.stringMatching(/^Blocked overnight: this would apply database changes with supabase db push/) })
+  expect(keptCalls(s)).toEqual(sent)
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `n${k}`)) }).toEqual({ words, said: 'ran' })
+  expect(keptCalls(s)).toEqual(NAMES_A_FOLDER)
+})
+
+test('a held call let through asleep that is still running when sleep mode ends keeps its row, and the morning asks Dan about it (#6133)', withDeps, async ($, on) => {
+  const { s, w, clock } = await heldByLists($, on, 'where the reader wanted a dry run first')
+  w.o.whileRunning = said => {
+    if (said === DB_PUSH) wokeElsewhere(w)
+  }
+  expect(await call($ as never, bash(DB_PUSH, 'd2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('where the reader wanted a dry run first')])
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain(`9.1 apply database changes with supabase db push (${NO_CHANGE_TONIGHT}). Held because it could not be told to delete nothing: ${NO_DRY_RUN.replace(/\.$/, '')}. The call refused: supabase db push`)
+})
+
+test('a held call sent again once the Mac is awake keeps its row, though sleep mode is on again by the time it has run (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, night(CLOSED_NIGHT))
+  await start($ as never, clock)
+  expect(await call($ as never, bash('gh pr merge 12', 'a1'))).toMatch(/^Blocked overnight: this would merge a PR/)
+  expect(keptCalls(s)).toEqual(['gh pr merge 12'])
+  wokeElsewhere(w)
+  w.o.whileRunning = said => {
+    if (said === 'gh pr merge 12') w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  }
+  expect(await call($ as never, bash('gh pr merge 12', 'a2'))).toBe('ran')
+  expect(keptCalls(s)).toEqual(['gh pr merge 12'])
+})
+
+const OTHER_CHECKOUT = '/repo/.claude/worktrees/w'
+const ELSEWHERE: Opts = { agents: [{ id: 'a3', status: 'running', cwd: OTHER_CHECKOUT }], origins: { [OTHER_CHECKOUT]: 'git@github.com:o/r.git', '/other': 'git@github.com:o/r.git' } }
+const fromAgent = (id: string) => ({ tool: 'Bash', command: DB_PUSH, tool_use_id: id, agentId: 'a3' }) as never
+
+test('asleep, a held call that ran after the session moved to another folder is still kept, and comes off once it runs in the folder it was held in (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark', ELSEWHERE)
+  w.o.cwd = '/other'
+  expect(await call($ as never, bash(DB_PUSH, 'e1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  w.o.cwd = '/repo'
+  expect(await call($ as never, bash(DB_PUSH, 'e2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+test('asleep, a call the session held is still kept when a subagent in another folder runs the same words (#6133)', withDeps, async ($, on) => {
+  const { s } = await heldByLists($, on, 'with no mark', ELSEWHERE)
+  expect(await call($ as never, fromAgent('e1'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(keptFolders(s)).toEqual(['/repo'])
+})
+
+test("asleep, a call a subagent held is kept with the subagent's own folder, stays when the session runs the same words, and comes off once the subagent runs them (#6133)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'], ...ELSEWHERE })
+  await start($ as never, clock)
+  expect(await call($ as never, fromAgent('e1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(keptFolders(s)).toEqual([OTHER_CHECKOUT])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  expect(await call($ as never, bash(DB_PUSH, 'e2'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(await call($ as never, fromAgent('e3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+test('asleep, the same words held from two folders are one row with no folder, which stays whichever folder they then run in, so the morning asks about it once (#6133)', withDeps, async ($, on) => {
+  const { s, w, clock } = await heldByLists($, on, 'with no mark', ELSEWHERE)
+  w.files[CURRENT] = asleepRecord({ repos: CLOSED_NIGHT })
+  expect(await call($ as never, fromAgent('e1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(keptFolders(s)).toEqual([undefined])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  expect(await call($ as never, bash(DB_PUSH, 'e2'))).toBe('ran')
+  expect(await call($ as never, fromAgent('e3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(await call($ as never, bash(DB_PUSH, 'e4'))).toBe('ran')
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  wokeElsewhere(w)
+  await clock.advance(MIN)
+  await clock.settle()
+  expect(morningOf(w)[0]).toContain(`4.1 apply database changes with supabase db push (${NO_CHANGE_TONIGHT}). The call held: supabase db push`)
+  expect(morningOf(w)[0]).not.toContain('4.2 ')
+})
+
+test('asleep, a held call takes off only the row that stood when it was let through: the same words refused again while it ran keep the row, which comes off at the next run to its end (#6133)', withDeps, async ($, on) => {
+  const { s, w } = await heldByLists($, on, 'with no mark')
+  let again = 0
+  w.o.whileRunning = async said => {
+    if (said !== DB_PUSH || again++) return
+    w.files[CURRENT] = asleepRecord({ repos: CLOSED_NIGHT })
+    expect(await call($ as never, bash(DB_PUSH, 'w2'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+    w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  }
+  expect(await call($ as never, bash(DB_PUSH, 'w1'))).toBe('ran')
+  expect(again).toBe(1)
+  expect(keptRows(s)).toEqual([listRow('with no mark')])
+  expect(await call($ as never, bash(DB_PUSH, 'w3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([])
+})
+
+const NOT_ONE_COMMAND = [`${DB_PUSH} | tail -5`, `${DB_PUSH}; echo done`, `${DB_PUSH}\necho done`, `${DB_PUSH} || true`, `${DB_PUSH} && echo done`, `cd /repo && ${DB_PUSH}`, `${DB_PUSH} &`, `! ${DB_PUSH}`, `{ ${DB_PUSH}; }`]
+
+test('asleep, a held call whose exit status may speak for another command is still kept once it has run: a pipe, a second command, an or, an and, a background mark, a negation and a group (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'] })
+  await start($ as never, clock)
+  const sent = [...NOT_ONE_COMMAND, DB_PUSH]
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `h${k}`)) }).toEqual({ words, said: expect.stringMatching(/^Blocked overnight: this would apply database changes with supabase db push/) })
+  expect(keptCalls(s)).toEqual(sent)
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `n${k}`)) }).toEqual({ words, said: 'ran' })
+  expect(keptCalls(s)).toEqual(NOT_ONE_COMMAND)
+})
+
+const TIP = 'a'.repeat(40)
+const IN_MAIN = `git -C /repo merge-base --is-ancestor ${TIP} refs/remotes/origin/main`
+const REMOVE = 'git branch -D replaced-fix'
+const REMOVE_AND_PUSH = `${REMOVE} && supabase db push`
+const BANNED_LABEL = expect.stringContaining('delete the branch replaced-fix')
+const workUnmerged = (reader: string) => ({ [IN_MAIN]: { fails: '' }, [DELETES_READER]: reader })
+const workMerged = (reader: string) => ({ [IN_MAIN]: '', [DELETES_READER]: reader })
+const bannedNight = (reader: string): Opts => ({
+  files: { [CURRENT]: asleepRecord({ workers: ['s1'], repos: MERGE_ONLY_NIGHT }) },
+  branchTip: TIP,
+  night: workUnmerged(reader),
+})
+const UNREADABLE = READERS['where the reader could not read a file'][DELETES_READER] as string
+const UNREADABLE_MARK = MARKS['where the reader could not read a file']
+
+test('asleep, a row kept because Dan bans the action stays once the same call has run, with the mark of a file the reader could not read or with none (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, bannedNight(UNREADABLE))
+  await start($ as never, clock)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps, so this did not delete the branch replaced-fix/)
+  expect(await call($ as never, bash(REMOVE, 'b2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  const rows = [
+    { label: BANNED_LABEL, call: REMOVE_AND_PUSH, banned: true, database: UNREADABLE_MARK },
+    { label: BANNED_LABEL, call: REMOVE, banned: true },
+  ]
+  expect(keptRows(s)).toEqual(rows)
+  w.o.night = workMerged(READER_PASSES)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b3'))).toBe('ran')
+  expect(await call($ as never, bash(REMOVE, 'b4'))).toBe('ran')
+  expect(keptRows(s)).toEqual(rows)
+})
+
+test('asleep, a call Dan bans that the reader later refuses for a file it could not read stays banned, and is still kept once it has run (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, bannedNight(READER_PASSES))
+  await start($ as never, clock)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b1'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)).toEqual([{ label: BANNED_LABEL, call: REMOVE_AND_PUSH, banned: true }])
+  w.o.night = workMerged(UNREADABLE)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b2'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  const row = { label: 'run supabase db push', call: REMOVE_AND_PUSH, banned: true, database: UNREADABLE_MARK }
+  expect(keptRows(s)).toEqual([row])
+  w.o.night = workMerged(READER_PASSES)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b3'))).toBe('ran')
+  expect(keptRows(s)).toEqual([row])
+})
+
+test('asleep, a call the reader refused that Dan then bans, with the reader passing, is kept as banned with the mark it had (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...bannedNight(UNREADABLE), night: workMerged(UNREADABLE) })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b1'))).toMatch(/A database change that cannot be told to delete nothing waits for Dan\./)
+  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: REMOVE_AND_PUSH, database: UNREADABLE_MARK }])
+  w.o.night = workUnmerged(READER_PASSES)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)).toEqual([{ label: 'run supabase db push', call: REMOVE_AND_PUSH, banned: true, database: UNREADABLE_MARK }])
+})
+
+test("asleep, a call the night's lists held with no mark that Dan then bans is kept as banned, so it never comes off (#6133)", withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), branchTip: TIP, night: workUnmerged(READER_PASSES) })
+  await start($ as never, clock)
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b1'))).toMatch(/^Blocked overnight: this would apply database changes with supabase db push/)
+  const row = { label: 'apply database changes with supabase db push', call: REMOVE_AND_PUSH, why: NO_CHANGE_TONIGHT }
+  expect(keptRows(s)).toEqual([row])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  expect(await call($ as never, bash(REMOVE_AND_PUSH, 'b2'))).toMatch(/^Refused: sleep mode is on and Dan bans this while he sleeps/)
+  expect(keptRows(s)).toEqual([{ ...row, banned: true }])
+})
+
+test('asleep, a held connector call is matched by the tool and input it was kept under, and is no longer kept once that same call has run (#6133)', withDeps, async ($, on) => {
+  const s = stateWrites(on)
+  const drops = 'the statement deletes data: it drops a table. Statement: drop table t'
+  const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: { [DELETES_READER]: READER_PASSES } })
+  await start($ as never, clock)
+  const DROP = { tool: 'mcp__claude_ai_Supabase__execute_sql', query: 'drop table t', tool_use_id: 'x1' }
+  expect(await call($ as never, MIGRATION as never)).toMatch(/^Blocked overnight: this would apply a migration with apply_migration/)
+  w.o.night = { [DELETES_READER]: readerRefuses('change a database with execute_sql', drops, true) }
+  expect(await call($ as never, DROP as never)).toMatch(/^Blocked overnight: this would change a database with execute_sql/)
+  const migrationKey = `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`
+  const dropKey = `${DROP.tool} ${JSON.stringify({ query: 'drop table t' })}`
+  expect(keptCalls(s)).toEqual([migrationKey, dropKey])
+  w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })
+  w.o.night = { [DELETES_READER]: READER_PASSES }
+  expect(await call($ as never, { ...MIGRATION, query: 'create table u (id int)', tool_use_id: 'm2' } as never)).toBe('ran')
+  expect(keptCalls(s)).toEqual([migrationKey, dropKey])
+  expect(await call($ as never, { ...MIGRATION, tool_use_id: 'm3' } as never)).toBe('ran')
+  expect(keptCalls(s)).toEqual([dropKey])
+  expect(await call($ as never, { ...DROP, tool_use_id: 'x2' } as never)).toBe('ran')
+  expect(keptCalls(s)).toEqual([dropKey])
 })
 
 test('asleep, a push with no dry run behind it is refused with the way to settle it, and is not kept for the morning (#5964)', withDeps, async ($, on) => {
@@ -1145,10 +1790,10 @@ test('asleep, a mod-kit older than this mod refuses each call as one it cannot c
   for (const c of plain) expect(await call($ as never, bash(c))).toBe(SKEW_DENY)
   const named = ['supabase db push', 'su""pabase db push', "cd /quiet && p's'ql -f drop.sql", 'PS\\QL -c "drop table t"']
   for (const [i, c] of named.entries()) expect(await call($ as never, bash(c, `k${i}`))).toBe(SKEW_DENY)
-  const unread = { deletes: false, why: `the reader of what it deletes could not run (${SKEW}), so whether it deletes data cannot be told` }
+  const unread = { deletes: false, why: `the reader of what it deletes could not run (${SKEW}), so whether it deletes data cannot be told`, unjudged: true }
   expect(keptRows(s).map(h => [h.call, h.why, h.database])).toEqual([...plain.map(c => [c, SKEW, undefined]), ...named.map(c => [c, SKEW, unread])])
   expect(await call($ as never, { ...MIGRATION, tool_use_id: 'k9' } as never)).toMatch(/^Blocked overnight: /)
-  expect(keptRows(s).at(-1)).toMatchObject({ call: `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`, database: { deletes: false } })
+  expect(keptRows(s).at(-1)).toMatchObject({ call: `${MIGRATION.tool} ${JSON.stringify({ name: 'x', query: MIGRATION.query })}`, database: { deletes: false, unjudged: true } })
   expect(w.reached.length).toBe(before)
   // Dan hears it once, never once a call.
   expect(w.toasts.filter(t => t.includes('out of step'))).toEqual([SKEW])
