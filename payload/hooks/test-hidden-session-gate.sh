@@ -23,8 +23,14 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK="$DIR/check-command-rules.sh"
 JUDGE="$DIR/command_rules_gate.py"
 WORKDIR="$(mktemp -d)"
+case "${WORKDIR%/}" in
+  ''|/|"${HOME%/}")
+    echo "FAIL: $(basename "$0"): the throwaway folder came back as '$WORKDIR', so nothing was run."
+    printf 'SUITE-RESULT passed=0 failed=1\n'
+    exit 1 ;;
+esac
 trap 'rm -rf "$WORKDIR"' EXIT
-WORKDIR="$(cd "$WORKDIR" && pwd -P)"
+WORKDIR="$(cd "${WORKDIR:?}" && pwd -P)" || exit 1
 
 pass=0; fail=0
 ok(){ pass=$((pass + 1)); }
