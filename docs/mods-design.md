@@ -101,8 +101,8 @@ and settles its own surfaces in rounds of its own before it is built.
    while the transcript's notice says the previous version stays loaded), its tools leave the
    session, and nothing retries it. A reload delivers `isInteractive` as the session's start did, so
    a mod gating its setup on it was not the cause, though it was the first suspect. mod-kit's
-   `session.start`, at a reload, touches (`touch -c`, a time change alone) the manifest of every mod
-   that depends on it and changed since mod-kit last started in that session, which Claude Code
+   `session.start`, at a reload that changed mod-kit's own files, touches (`touch -c`, a time change alone) the manifest of every mod
+   that depends on it and changed since mod-kit last started on changed files in that session, which Claude Code
    takes as a save and loads the mod again, now against the new mod-kit. Proven end to end on the
    real mod-kit the same day: the dependent was unloaded, mod-kit reloaded and touched it, and it
    loaded again with its tool.
@@ -143,6 +143,31 @@ and settles its own surfaces in rounds of its own before it is built.
    left: a real change costs one touch for each open session, and one more at a turn where another
    provider the mod depends on changed too, since each session must load the mod again after its own
    copy of the provider. A touch reaches them all.
+   **mod-kit asks only when its own files changed (#6147, 2027-01-01).** That first fix left each
+   session one ask for each changed mod, at whatever moment its mod-kit next started, and a replaced
+   hooks worker is such a moment. Counted on the work MacBook on 2027-01-01 from 10:55 AM to 6:26 PM
+   ET, with about eight sessions open: 24 waves, one change to three mods answered eight times over
+   more than three hours, with no change to mod-kit's own code behind it. In three headless sessions
+   of 2.1.358, each replaced worker made mod-kit touch a mod that had changed earlier, and all three
+   sessions loaded it again. A replaced worker builds every mod again against the mod-kit there is, so
+   no mod is behind it and there is nothing to ask. So each start lists mod-kit's files, before
+   anything else it does, and compares them with the list of its last start in the session: each
+   file's path, time and size. Any difference is a change, an older time included, because the sync
+   copies with `rsync -a`, which keeps the source's times. Everything in the folder counts but
+   `.claude-plugin/types`, which Claude Code writes there by itself. On the same files mod-kit touches
+   nothing, says so in the debug log, and leaves the time of its last start where it was, so a mod
+   that changed before a replaced worker is still asked for when mod-kit does change. (That time moved
+   at every start before, which could lose such a mod.) No list yet, one that does not read as one, or
+   files that cannot be listed count as a change, and the last two are said in the session (files that
+   cannot be listed at the session's own start only in the debug log, since that start asks nothing). The list
+   is kept only once the asking is done, so a start cut off in the middle asks again at the next, and
+   after a start that could not list its files the next one counts as a change too. It is the
+   session's, in `$.state`, and not this start's: the question is what this session's mods were last
+   asked against, and a start keeps nothing of its own for the next to compare with. The look at a
+   turn's start is as it was, and still tries again a mod that could not be touched or was holding
+   its reload back. What is left: a real change to mod-kit still costs one round for each open
+   session, and a delivery that lands between mod-kit's code being read and its files being listed is
+   taken for the code already running.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
