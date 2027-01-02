@@ -408,7 +408,7 @@ echo "merge-reader-places: a script's file is read once, for the functions it de
 
 REAL_PYTHON="$(command -v python3)"
 mkdir -p "$WORK/counted"
-printf '#!/bin/bash\n[ "$2" != read-lists ] || printf "start\\n" >> "%s"\nexec "%s" "$@"\n' "$WORK/starts" "$REAL_PYTHON" > "$WORK/counted/python3"
+printf '#!/bin/bash\nfor word in "$@"; do [ "$word" != read-lists ] || { printf "start\\n" >> "%s"; break; }; done\nexec "%s" "$@"\n' "$WORK/starts" "$REAL_PYTHON" > "$WORK/counted/python3"
 chmod +x "$WORK/counted/python3"
 printf '%s\n' '#!/bin/bash' 'echo() { printf "%s\n" "$1"; }' 'echo push' 'git status' > "$FEAT/says-push.sh"
 : > "$WORK/starts"

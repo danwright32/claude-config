@@ -101,8 +101,8 @@ and settles its own surfaces in rounds of its own before it is built.
    while the transcript's notice says the previous version stays loaded), its tools leave the
    session, and nothing retries it. A reload delivers `isInteractive` as the session's start did, so
    a mod gating its setup on it was not the cause, though it was the first suspect. mod-kit's
-   `session.start`, at a reload, touches (`touch -c`, a time change alone) the manifest of every mod
-   that depends on it and changed since mod-kit last started in that session, which Claude Code
+   `session.start`, at a reload that changed mod-kit's own files, touches (`touch -c`, a time change alone) the manifest of every mod
+   that depends on it and changed since mod-kit last started on changed files in that session, which Claude Code
    takes as a save and loads the mod again, now against the new mod-kit. Proven end to end on the
    real mod-kit the same day: the dependent was unloaded, mod-kit reloaded and touched it, and it
    loaded again with its tool.
@@ -143,6 +143,31 @@ and settles its own surfaces in rounds of its own before it is built.
    left: a real change costs one touch for each open session, and one more at a turn where another
    provider the mod depends on changed too, since each session must load the mod again after its own
    copy of the provider. A touch reaches them all.
+   **mod-kit asks only when its own files changed (#6147, 2027-01-01).** That first fix left each
+   session one ask for each changed mod, at whatever moment its mod-kit next started, and a replaced
+   hooks worker is such a moment. Counted on the work MacBook on 2027-01-01 from 10:55 AM to 6:26 PM
+   ET, with about eight sessions open: 24 waves, one change to three mods answered eight times over
+   more than three hours, with no change to mod-kit's own code behind it. In three headless sessions
+   of 2.1.358, each replaced worker made mod-kit touch a mod that had changed earlier, and all three
+   sessions loaded it again. A replaced worker builds every mod again against the mod-kit there is, so
+   no mod is behind it and there is nothing to ask. So each start lists mod-kit's files, before
+   anything else it does, and compares them with the list of its last start in the session: each
+   file's path, time and size. Any difference is a change, an older time included, because the sync
+   copies with `rsync -a`, which keeps the source's times. Everything in the folder counts but
+   `.claude-plugin/types`, which Claude Code writes there by itself. On the same files mod-kit touches
+   nothing, says so in the debug log, and leaves the time of its last start where it was, so a mod
+   that changed before a replaced worker is still asked for when mod-kit does change. (That time moved
+   at every start before, which could lose such a mod.) No list yet, one that does not read as one, or
+   files that cannot be listed count as a change, and the last two are said in the session (files that
+   cannot be listed at the session's own start only in the debug log, since that start asks nothing). The list
+   is kept only once the asking is done, so a start cut off in the middle asks again at the next, and
+   after a start that could not list its files the next one counts as a change too. It is the
+   session's, in `$.state`, and not this start's: the question is what this session's mods were last
+   asked against, and a start keeps nothing of its own for the next to compare with. The look at a
+   turn's start is as it was, and still tries again a mod that could not be touched or was holding
+   its reload back. What is left: a real change to mod-kit still costs one round for each open
+   session, and a delivery that lands between mod-kit's code being read and its files being listed is
+   taken for the code already running.
 6. **A session fact lives in `$.state`, never only in the module (#1695, #1703).** The engine fires
    `session.start` once per process and then once per fresh load of a mod (a hot reload, which a
    sync pull of a changed mod causes), never at `/clear`, and runs the code again in a fresh module
@@ -859,6 +884,10 @@ the spec rather than chosen afresh, and open to Dan changing:
 - A background agent listed as running whose tool calls have stopped for twenty minutes (#759) is
   named ahead of the jobs: "agent fix CI quiet 34m, left to Claude"; Claude is told once on its next
   tool result, with the agent, how long, and the last tool call it started and whether it returned.
+  One whose claim with the bigger is better guard is still moving is not named here: Claude is
+  told once, with no turn started for it, that the agent is waiting on the guard, at which step,
+  and how long ago the claim last moved. Once the claim has not moved for two minutes the agent
+  is quiet like any other (#6165, "A claim answered before the search" below).
 - A PR whose refresh failed keeps what was last read with its age: "PR #649 checks running, as of
   12m ago" (the spec's "stale with its age"). One that last read as passing stays hidden.
 - The Compact row says why it shows, in amber (#1596, Dan on 2026-10-23, of "ctx 18% [ Compact ]",
@@ -1213,11 +1242,16 @@ shell hooks' reader, `hooks/lib/session_registry.py`, takes the same rule from #
   the readers at "cannot be read" until its last stamp is five minutes old.
 - **Both readers, one table.** The mod and `hooks/lib/session_registry.py` answer the same cases,
   `payload/mods/session-registry/tests/process-records.ts`, which each one's suite runs.
-- **Said at the start (#6115).** An interactive session looks for its own record a minute after it
-  starts, up to five looks a minute apart, and says one transcript line once two looks found it
-  missing. A look that failed, or a folder that is not there, says nothing there, and neither does a
-  headless run. A mod loaded again while the session's record is open does not say it again; a
-  session resumed after a clean end starts a new record, so there it is said once more.
+- **Said at the start (#6115, #6157).** An interactive session looks for its own record a minute
+  after it starts, up to five looks a minute apart, and says one transcript line once two looks
+  found the same thing: the record missing from a folder that is there, or the folder not there. The
+  two are counted apart and each has its own words, so one look of each says nothing yet. A look
+  that failed counts toward neither, a folder that may not be read included, however often it fails,
+  and a headless run says nothing. The folder is gone only where listing it fails with `ENOENT`:
+  Claude Code's `$.fs.exists` also answers no for a folder inside one that may not be read, whose
+  listing fails with `EACCES` (Claude Code 2.1.358, 2027-01-01). A mod loaded again while the
+  session's record is open does not say it again; a session resumed after a clean end starts a new
+  record, so there it is said once more.
 - **Where it is asked.** The list, the archive at a session start and the search for a transcript
   (made for every session the list calls open) ask the one rule. A session's own record on disk is
   gone on with only where its process also began before the last stamp, so a session resumed after a
@@ -1591,7 +1625,10 @@ taken from the spec's words or the existing patterns, and each is open to Dan ch
   own reader rather than a stand-in that split inside quotes: a test cannot import another mod's
   files, so each mod whose tests need it keeps a byte for byte copy under `tests/mod-kit`, which
   `tools/check-mod-shared-parts.sh` holds to mod-kit's own, naming the `cp` that brings a stale one
-  back.
+  back. The test parts are kept the same way: `tests/hang-ceiling.ts` (`test` itself, with a limit
+  only a hang reaches), `tests/core.ts` (Claude Code's core standing in) and, since #6145,
+  `tests/fastest-times.ts` (`takesUnder`, which compares two timings and keeps measuring before it
+  fails).
 - Winding down finds what to finish from the branch the session is on when it turns on: its PR, the
   issues the PR closes or refers to (Refs, Ref or References, never Part of, which names an epic as
   often, #1812), and the branch and worktree. An open one is finished, the verification its fix
@@ -4220,7 +4257,34 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   question and 10 on a question with a sentence after it, against 147 for the check as it stood
   on the same records. All 10 of the second kind, read one by one, were questions Dan had to
   answer; of the 199 turn ends that hold a question mark and pass, 19 hold it in the last
-  paragraph, and none of the 19 was a question to him. A decision asked for with no question mark
+  paragraph, and none of the 19 was a question to him.
+  What the row shows is the question as written (#6150, 2026-12-31). As first built the shown text
+  left out every mark the plain reading took for bold or italics, and some were parts of names:
+  "Should I delete test-*.sh and build-*.sh?" was pinned as "test-.sh and build-.sh",
+  `__init__.py` as `init.py`, and a path kept its stars only by a rule of its own. Now the plain
+  reading decides whether the reply asks Dan something, and `asWritten` copies the question out of
+  the reply. It takes off only marks around the whole question: they stand right before its first
+  word, nothing in it closes them, and the same marks stand right after its question mark. So
+  "**a.ts** and **b.ts?**" keeps all its marks, as two pairs, and "**Shall I push? It is green.**"
+  is shown with the two stars before "Shall", since a name can open on a mark too. A mark that could
+  be either is kept: a stray star costs little and a wrong file name in a question about deleting
+  does not. A name that ends in a full stop and a star ("Should I delete foo.* and bar.sh?") is read
+  as the end of a sentence by the plain reading, so the row's words are looked for further back
+  (`isAfterAName`), while the decision to hold reads what it read before. A lead-in between
+  two or three marks ("**Done.** `main` is green, shall I push?", "__Done.__ shall I push?") is no
+  name, so the row begins after it. The rule that a star beside
+  a slash opens no italics stays for that decision: without it "*Should the */5 job go first?* It is
+  ready." is not held. Run over the 39,499 replies recorded on the personal MacBook on 2026-12-31,
+  152 of which ask, old and new code held the same ones, and two shown texts changed, each by marks
+  alone. A question is matched to a row by the whole question (`wholeQuestion`), since two
+  long ones can be the same up to the cut at 300 characters, and by `isSameQuestion`, which passes
+  over bold stars around whole words, quote marks and backticks. So one pinned at one turn end and
+  again at a later one with only those changed is one row, and with any other change it is two. A
+  step is matched by its exact words. Matching by the plain reading was built
+  and taken out in review: it reads every address as the same letters, so the same question about two
+  pull requests was one row and the first was lost. An extra row costs little, since Dan's next
+  message takes both off.
+  A decision asked for with no question mark
   ("Tell me which of the two you want", "your call", "needs your approval") was built, measured
   and left out: it added 43 holds in the 7 days and 11 of the 43 were a decision put to him in
   that reply. Eight were the reply saying that nothing needed his decision, and most of the rest
@@ -4254,7 +4318,9 @@ not settled by either and are waiting on Dan; until he decides, the build does t
   held one with nothing said. Since the lessons review of 2026-12-31 both are pinned, the held
   one first, unless the held one is let go. The same question asked again is one row, told by
   `isSameQuestion`: the same words in the same order, with a leading "Should I", "Do you want me
-  to" and the like left out. As first built the two were one row wherever either held enough of
+  to" and the like left out, and bold stars around whole words with it. As first built it dropped
+  every star and underscore, so a turn held for `__init__.py` that ended on `init.py` pinned only
+  the second (#6150). Before that the two were one row wherever either held enough of
   the other's telling words. That took "Shall I rotate the keys now?" for the held "Shall I delete
   the old backups and rotate the keys?", and the held one was gone with nothing said, so the rule
   was reversed the same day. A question asked again in other words is now two rows, which his next
@@ -6212,9 +6278,12 @@ ones marked open are the builder's choice, waiting on Dan.
   asked it lists what is kept under the remote's name and says the rest may be missing.
 - **An announcement owed is kept beside the cards, not among them** (#3667): an announce merge's
   owed Slack draft is kept in the same store under keys of its own per pull request
-  (`announce:`, `announce-out:`, `announce-done:`), outside the newest 50, so cards piling up
-  never drop it. The README section "An approved announcement is owed as a Slack draft until it is
-  settled (#3667)" holds the rules.
+  (`announce:`, `announce-out:`, `announce-draft:`, `announce-done:`), outside the newest 50, so
+  cards piling up never drop it. A saved draft and a settling are separate keys because they are
+  separate facts (#6205): a draft never settles one, and a draft saved after Mark sent lists it
+  again. When merged changes were last read on GitHub is one more key, `announce-read`. The README
+  section "An announcement is listed for agents until it is marked sent (#3667, #6205)" holds the
+  rules.
 - **The card is mod-kit's boxed card** (`$.modkit.card`, #663), since only mod-kit draws a result
   row: the state word leads the bold title in its colour (green `success`, grey, amber `warning`),
   then why live could not be confirmed, what changed, "See it:" and the link, and the numbered
@@ -11216,9 +11285,16 @@ line is a reader's one time `proceed` on a held command (#5706). The rules and t
   to 20% in those ending 12-21 to 12-25, and 24% to 49% in those ending 12-26 to 12-29, when the
   read hardly ever finished (552 of 564 first edits on 12-27 and 12-28 unread). Half stands clear of
   every week the read was working in, and a whole week like those two days would pass it; no week so
-  far has. Under 50 first edits (`GROWTH_FLOOR`) it says nothing about the rate: of 15,542 first
+  far has. Under 50 first edits (`FIRST_EDITS_FLOOR`) it says nothing about the rate: of 15,542 first
   edits up to 12-18, no run of 50 in a row was over half unread (40% at most), while some runs of 30
   were. On 12-19, as the read slowed, some runs of 50 were too. The quietest week here had 607.
+- **When most first edits were judged with no list of files** (#6152). One more sentence, with its
+  two counts, by the same counting, the same half and the same floor of 50, read from `files.state`
+  on the `judged` records: `unlisted` against `listed`. It says none of those edits could be held
+  because an issue names another file in the same folder. A record with neither, as every record
+  written before #6081 is, is left out of both counts. The half and the floor are carried over from
+  growth, not measured for the list: records had carried `files` for one hour when this was built,
+  and all 27 first edits in them were `listed` (the personal MacBook's log, 2027-01-01).
 - **The stamp.** `weekly-line.stamp` sits beside the log in `~/.claude-area-check`, outside the temp
   folder macOS cleans after about three and a half days. The review writes it, from the runner's
   `now`, only in the branch where its reason was delivered, so a review that failed to build its
@@ -14152,11 +14228,12 @@ that rule, 2026-12-07) makes the exception below.
   - A pass that reads under no format: the work is claimed again under an offer Dan picked,
     with the claim tool for a branch or the cover tool for an issue. `keepPass` writes the
     claim over such a pass at its own key, its shape in `errors.jsonl` first with none of its
-    text, and only
-    once the claim stands removes any other pass of that branch that does not read, each kept
-    the same way. A claim that fails has therefore taken nothing away, and the merge stays
-    held. Dan is shown a line, and the claim tool's answer says why each did not read. Where
-    the error line is not written nothing is written over or removed.
+    text. Any other pass of that branch that does not read is removed once the claim has been
+    answered, each kept the same way ("A claim answered before the search" below). A claim that
+    fails has therefore taken nothing away, and the merge stays held. Dan is shown a line that
+    says why each did not read, for the one written over as the claim stands and for the others
+    once they are removed, and the claim tool's answer says nothing of them (#6165). Where the
+    error line is not written nothing is written over or removed.
     Only a claim under his pick does this: a pass a tool writes of its own accord (an
     exemption, a pairing, a release) still fails on such a pass, which may be one from his
     answer.
@@ -14594,14 +14671,55 @@ is `hooks/again.ts` and `hooks/replaced.ts`, with `offeredAgain` in `hooks/uncla
   again as one of them, ahead of the call that asks Dan, which still ends the answer. An agent
   is told nothing of them: it cannot know which job an earlier pick of the session was.
 - **One family of words, one shape on record.** Every answer whose write replaced something
-  ends in `replacedTold`'s words: a claim over a claim under another offer, a claim or a cover
-  over passes that did not read (#4768, which the builder's claim and the cover used to leave
-  out), and an offer over a pick. Every decisions line says it under `replaced` in the one shape
+  ends in `replacedTold`'s words: a claim over a claim under another offer, a cover over passes
+  that did not read (#4768), and an offer over a pick. A claim over passes that did not read
+  says so to Dan and to the record files, and not in its answer (#6165). Every decisions line says it under `replaced` in the one shape
   above, held by the type of the function that writes the line.
 - **Not covered.** A job offered again in another session, one offered again by an offer that
   does not say so, and the picks left unbuilt before this shipped. A session can name a pick
   that is not the same job: the guard cannot check that, so Dan is shown a line each time and
   the earlier pick is retired only by his own answer to the new offer.
+
+### A claim answered before the search (#6165), built 2027-01-01
+
+Dan picked "Bigger (Recommended)" on 2027-01-01. It is `hooks/pass-memory.ts`, with `keepPass`
+and the search in `hooks/passes.ts`, the record of a claim under way in `hooks/agents.ts`, and its
+reader in the job watcher's `hooks/register.ts`.
+
+- **What was slow.** A claim kept its pass and then, before it answered, read every other pass
+  the guard keeps, one at a time, looking for a damaged one of the same branch. On the personal
+  MacBook on 2027-01-01 the store kept 529 passes and a claim took 3.4 to 6.2 seconds, nearly all
+  of it that search, and three at once took over 8.
+- **The claim answers first.** The pass is written and read back as before, and the search starts
+  one second after. One search runs at a time and serves every claim waiting when it starts. The
+  claim has to stand still when a damaged pass is about to be removed: where it was released,
+  merged or written over in between, the pass stays. Dan is told of a damaged pass the claim was
+  written over as soon as the claim stands, before it is answered, and the search tells him only
+  of those it removed itself, with one `damaged-passes-removed` line in `events.jsonl`. A search
+  that fails is said as the guard's own failure, for each branch it was for, and the searches in
+  line behind it still run.
+- **Which branch each pass belongs to is remembered for the session** (`passSubjects` in
+  `$.state`, never on disk). A pass's key is made from its branch, so a branch once read
+  there can be trusted for that key. Only a pass that reads, and whose key is the one its branch
+  makes, is remembered; any other is read by every search. A key not seen before is always read,
+  so a pass another session writes later is found, and a pass of the branch being looked for is
+  always read, so one damaged since is found. An agent's change in a checkout on no branch, which
+  looks for the pass its agent holds for an issue, goes through the same memory.
+- **What a mistake here costs.** The search only removes, and the merge hold (#4600 above) does
+  not use the memory: it reads the passes itself. So a damaged pass the search misses holds a
+  merge and never lets one through.
+- **What is still lost when a session ends, or the mod is loaded again, before its search is
+  done.** The removals not yet made, and nothing says that they were not: each such pass stays,
+  its merge stays held, and the next claim of the branch searches again. Where it ends in the
+  moment between a removal and its line, Dan's line and the events line for that one pass are
+  lost too, and its shape is already in `errors.jsonl`.
+- **A claim says where it is.** `claiming` in `$.state` holds, for each agent with a claim under
+  way, its step and when it last moved, and is taken off when the claim ends, whatever it came to.
+  The job watcher takes a claim for moving only when it moved in the last two minutes and since
+  the worker every mod shares last started.
+- **Not covered.** The gap of about two minutes between claims seen on the work MacBook is not
+  explained. #5678 and #5415 have the same cause, a read of every record of a kind one at a time,
+  and are not changed here.
 
 ### Merges the hold did not place (#4788), built 2026-12-10
 

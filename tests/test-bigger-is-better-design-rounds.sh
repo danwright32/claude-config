@@ -173,7 +173,7 @@ for (const [file, fixture, record] of [
 }
 {
   n++
-  const skill = readFileSync(`${skillPath}/SKILL.md`, 'utf8')
+  const skill = readFileSync(`${tmp}/whole.md`, 'utf8')
   const wants = ['`' + D.DESIGN_TOOL + '`', '`design`', '`path`', '"howFar"']
   const missing = wants.filter(w => !skill.includes(w))
   say('the design rounds skill names the design tool as the mod registers it, its two fields and the record', D.DESIGN_TOOL.startsWith('mcp__') && missing.length === 0, `the skill does not hold ${JSON.stringify(missing)}`)
@@ -181,6 +181,11 @@ for (const [file, fixture, record] of [
 console.log(`DONE\t${n}`)
 JS
 
+if ! python3 -I "$ROOT/payload/hooks/lib/skill-audit.py" whole "$SKILL" > "$TMP/whole.md" 2> "$TMP/whole.err"; then
+  echo "FAIL: the design rounds skill could not be put back together with the parts beside it: $(cat "$TMP/whole.err" "$TMP/whole.md" | tail -1)"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
 out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$MOD/hooks/design.ts" "$MOD/tests/fixtures.ts" "$MOD/hooks/offer-format-1.ts" "$SKILL" "$TMP" 2>&1)"; rc=$?
 # The checks node does not run are taken off: the designs written, the refused spec, the page
 # settled before the round, the count under node itself and the bytecode folder.

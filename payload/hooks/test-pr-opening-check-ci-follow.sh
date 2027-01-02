@@ -367,6 +367,10 @@ ci_run --ci-trial
 check_eq "a trial whose ahead run did not pass exits 1" "1" "$RC"
 verdict
 check_eq "and records no failure either" "4" "$VRC"
+answer "running run=601 since=1 url=u prev=none runs=ci.yml=601=queued" > "$GH_DIR/ahead"
+ci_run --ci-trial
+check "a trial still going at the deadline stops" "FAILED: the trial: STOPPED after" "$OUT"
+check_not "and blames no setting nobody made" "PR_OPENING_CHECK_DEADLINE_SECONDS" "$OUT"
 
 echo "R3 a repository with whole repository checks runs them as before, and asks GitHub nothing"
 mk r3

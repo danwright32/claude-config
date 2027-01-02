@@ -1,7 +1,9 @@
 import type { EngineInterface, On } from 'claude-code'
+import type { BiggerIsBetterClaiming } from '../types/index.d.ts'
 import { GUARD, GUARD_SAID, MOD, loadFirst, type OffersTool } from './feature.ts'
 import { among, isCount, isTime } from './kept-values.ts'
 import { cutOwn } from './mod-kit/hold.ts'
+import { errorText } from './mod-kit/skew.ts'
 import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
@@ -22,7 +24,6 @@ import {
   bare,
   base,
   claimLine,
-  claimReplaced,
   claimedUnder,
   exemptLine,
   heldAt,
@@ -44,6 +45,7 @@ import {
   refused,
   replacedBy,
   replacedSaid,
+  replacedTold,
   sha256,
   stamped,
   strangers,
@@ -662,12 +664,36 @@ export const onIssue = (checkout: Subject, issue: number): Subject => ({
   shown: `issue #${issue} in ${base(checkout.main)}`,
 })
 
-// A claim by an agent the main session dispatched: the pass its issue's dispatch allows, on the
-// branch its worktree is on, or for its issue where the worktree is on no branch.
+const claimingRef = { plugin: 'bigger-is-better', key: 'claiming' } as const
+type ClaimStep = 'finding the checkout' | 'reading its dispatch' | 'reading the offer' | 'keeping the pass' | 'writing its line'
+
+async function claimingChanged($: EngineInterface, change: (claiming: BiggerIsBetterClaiming) => BiggerIsBetterClaiming): Promise<void> {
+  try {
+    const mostWritersAtOnce = 20
+    for (let i = 0; i < mostWritersAtOnce; i++) {
+      const held = await $.state.get(claimingRef)
+      const before = held.value ?? {}
+      const next = change(before)
+      if (next === before || (await $.state.set(claimingRef, next, { ifVersion: held.version })).isSet) return
+    }
+    throw new Error('it kept changing as it was written')
+  } catch (err) {
+    $.ui.log(`${MOD}: could not keep which claims are under way, so an agent waiting on one may be said to be hung: ${errorText(err, MOD)}`, { to: 'debug' })
+  }
+}
+async function claimMoved($: EngineInterface, agent: string, step: ClaimStep): Promise<void> {
+  const at = await $.clock.now()
+  await claimingChanged($, claiming => ({ ...claiming, [agent]: { step, at } }))
+}
+async function claimEnded($: EngineInterface, agent: string): Promise<void> {
+  await claimingChanged($, claiming => (claiming[agent] === undefined ? claiming : Object.fromEntries(Object.entries(claiming).filter(([id]) => id !== agent))))
+}
+
 async function agentClaim($: EngineInterface, input: Record<string, unknown>, agent: string): Promise<Answer> {
   const problem = agentClaimProblem(input)
   if (problem !== undefined) return refused($, 'claim', 'input', problem, { agent })
   const issue = input.issue as number
+  await claimMoved($, agent, 'finding the checkout')
   const at = await placedThere($, input.path as string, 'claim', 'claim', { builder: true, rest: { agent, issue } })
   if (!('subject' in at)) return at
   const noBranch = at.subject.branch === null
@@ -675,6 +701,7 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
   if (isReviewerBranch(subject.branch)) return { result: `${subject.shown} is a reviewer's branch, which the guard does not judge, so there is nothing to claim. Carry on with the review.` }
   const of = `issue #${issue} of ${base(subject.main)}`
   const session = await $.session.id()
+  await claimMoved($, agent, 'reading its dispatch')
   const dispatchStep = await step($, `read the dispatch for issue #${issue}`, 'nothing was claimed', async () => (await dispatchAt($, issueSubject(subject.main, issue))).dispatch)
   if ('said' in dispatchStep) return unkept(dispatchStep, CLAIM_AGAIN)
   const d: Dispatch | undefined = dispatchStep.value
@@ -695,10 +722,16 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
     )
     return 'said' in s ? unkept(s, CLAIM_AGAIN) : undefined
   }
-  const passStep = (make: Parameters<typeof keepPass>[2]) => step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, make))
+  const passStep = async (make: Parameters<typeof keepPass>[2]) => {
+    await claimMoved($, agent, 'keeping the pass')
+    const kept = await step($, 'keep the pass for this claim', 'nothing was claimed', () => keepPass($, key, make))
+    await claimMoved($, agent, 'writing its line')
+    return kept
+  }
 
   if (d.offer !== undefined) {
     const id = d.offer
+    await claimMoved($, agent, 'reading the offer')
     const offerStep = await step($, `read offer ${id}`, 'nothing was claimed', () => storedOffer($, id))
     if ('said' in offerStep) return unkept(offerStep, CLAIM_AGAIN)
     const stored: Stored | undefined = offerStep.value
@@ -718,14 +751,10 @@ async function agentClaim($: EngineInterface, input: Record<string, unknown>, ag
       `write the decisions line for the claim of offer ${id}`,
       `the claim stands in the guard's store and is missing from ${DECISIONS}`,
     )
-    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${await claimReplaced($, kept, id, subject.shown)}` }
+    return { result: `Changes to ${subject.shown} are now built under offer ${id}, ${asked(stored)}: ${bare(versionOf(stored).what)}. Build that version and no other. ${more}${replacedTold.claim(kept.replaced, id, subject.shown)}` }
   }
   const underHis = (standing: Pass, whose: string) =>
     `${subject.shown} is already being built under ${standing.offer !== undefined ? `Dan's pick (offer ${standing.offer})` : "a pass from Dan's own answer"}, and ${whose} never replaces his answer. Carry on under that pass.`
-  // What a tool's pass replaced is the pass it was written over, where that one still passed
-  // (`passesNow`), and nothing else: keepPass sets
-  // a pass that does not read aside only for a claim under Dan's pick, so the answers below say
-  // nothing of one.
   const replacedOf = (k: Parameters<typeof replacedBy>[0]) => replacedSaid(replacedBy(k))
   const lasts = subject.lasting ? '' : ' This session only.'
 
@@ -865,6 +894,10 @@ export const agents = (on: On, tool: OffersTool) => {
     if (agent === null || input.offer !== undefined) return next(e)
     const refusedBeneath = await $.modkit.screen(e)
     if (refusedBeneath) return refusedBeneath
-    return agentClaim($, input, agent)
+    try {
+      return await agentClaim($, input, agent)
+    } finally {
+      await claimEnded($, agent)
+    }
   }).catch(($, e, next) => cutOwn(GUARD, next))
 }

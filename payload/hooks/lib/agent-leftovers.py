@@ -1,59 +1,17 @@
 #!/usr/bin/env python3
-"""Which processes did an agent's commands leave running? (claude-config#3561)
-
-Read by agent-leftovers-gate.sh at an agent's hand back and at its stop. It reports; it never
-stops anything (a process is stopped by whoever started it, by the process id traced to it, L1011).
-
-THE TIE, each step measured on the personal MacBook on 2026-11-25 (bash-shell-mark.sh has the
-measurements):
-
-  1. Every shell the Bash tool starts in a session leaves a file named for its process id in that
-     session's marker folder, holding the string the shell was started with (bash-shell-mark.sh's
-     line). The shell leads its own process group, so that number is the group's id.
-  2. A process is a leftover of THIS SESSION when its group's leader has gone, a marker for that
-     group is in this session's folder, and no process in the group started before the marker was
-     made. Another session's shell left its marker in another folder, so its children are never
-     listed here, whatever second they started in.
-  3. It is THIS AGENT'S only when the shell's own record shows the agent's command started it:
-     the marker was made while one of the agent's own Bash calls was running (the agent's
-     transcript gives each call's start and end), the command in the marker is that call's command
-     (as the agent asked for it, or as a hook rewrote it, which the transcript also records), no
-     more shells of the session were started with that command in that span than the agent made
-     calls of it, and the group's oldest process started before the call ended. The time alone is
-     no tie: two agents of one session run Bash at once, and another agent's shell then starts
-     inside this agent's call (claude-config#4004).
-  4. A group whose marker was made while a call of the agent's was running, and which rule 3 does
-     not tie to the agent, is one of two things. Its marker holds a command the agent did not ask
-     for: it is another agent's or this conversation's own, and is passed over, as a marker made
-     while no call of the agent's was running is. That reading is trusted only while some shell of
-     the session did record a command of the agent's own, which is the proof that the match works
-     at all. Anything else is UNPLACED: said, with why, and never as the agent's (UNPLACED below).
-
-WHAT IT COSTS. One narrow read of the process table (ps -axo pid=,ppid=,pgid=) and one stat per
-group whose leader has gone; on 2026-11-25 that table held 1,017 rows and 8 such groups, and the
-read took 21 to 30 ms (median 23 ms, 7 runs, load average 13.7) beside 23 to 37 ms for python to
-start. Start times, commands, markers and the transcript are read only once a group is tied to the
-session, which on a healthy day is never. Each ps is killed at PS_SECONDS.
-
-WHAT IT CANNOT TELL, and says so rather than say nothing was left:
-  - the process table cannot be read (ps fails or times out, as it does inside a sandbox);
-  - the session's shells are not recorded (it started before bash-shell-mark.sh was installed);
-  - the agent's transcript cannot be read (a nested agent's is never written);
-  - whose a group is when its marker holds no command (a shell started before commands were
-    recorded, a time limit runner's group) or when rule 3 leaves it open;
-  - a process that left its shell's group (setsid, a job control shell, a runner that makes a
-    group of its own, until that runner records its group: bash-shell-mark.sh).
-And one thing it can get wrong: two agents ask for the very same command at once, the other
-agent's shell leaves a process, and the marker of the finishing agent's own shell is made again by
-a later shell given the same number before the check runs. One marker with that command is then
-left, the other agent's, and it is read as the finishing agent's.
-
-usage: agent-leftovers.py gate    hook payload on stdin; prints action, text and note, each
-                                  separated by the byte 0x1f: refuse | notice | none
+"""usage: agent-leftovers.py gate    hook payload on stdin; prints action, text, note, unspooled,
+                                  held and accepted, each separated by the byte 0x1f. action:
+                                  refuse | notice | none. text: what to show. note: what of it to
+                                  spool once shown. unspooled: what to spool if it is not shown.
+                                  held: the file that holds text until a hand back that showed it
+                                  is accepted. accepted: how many were before this one; empty
+                                  when showing text now is the last time
        agent-leftovers.py dir <session id>    prints that session's marker folder
        agent-leftovers.py ran <marker file>   prints the command that shell recorded; exit 1 and
                                               nothing when the marker holds none it can read
 """
+import ctypes
+import itertools
 import json
 import os
 import re
@@ -64,15 +22,23 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import handbacks  # noqa: E402
 import os_clock  # noqa: E402
 
+STARTED = time.monotonic()
+CHECK_SECONDS = 10
 PS_SECONDS = 5
+ANSWER_SECONDS = 3
 MAX_REFUSALS = 2
 SLACK = 2.0          # seconds either side of a call: a start time is whole seconds
 MARK_BYTES = 262144  # a marker longer than this is read as holding no command: the parse is per character
 TIE_CALLS = 5        # how many of the agent's latest calls are looked at for a shell that recorded one,
 TIE_MARKS = 20       # and how many markers of each call's span, oldest first
 PLAIN = re.compile(r'\A[A-Za-z0-9_-]{1,64}\Z')  # \Z, never $: $ also matches before a final line break
+BUNDLE = re.compile(r'\A(/.*?\.app/Contents/)(MacOS/)?')
+APP_NAMES = {'__CFBundleIdentifier', 'XPC_SERVICE_NAME'}
+SESSION_NAME = 'CLAUDE_CODE_SESSION_ID'
+APP_OPENING = 60
 ISSUE = 'claude-config#3561'
 
 
@@ -89,10 +55,6 @@ def marks_root():
 
 
 def state_root():
-    """Where the gate keeps what it has already said and how often it refused an agent: this Mac's
-    own state folder, which is never synced, and never the marker folders, which only a session's
-    own shells write. One empty file per session it could not read and one small file per agent
-    that left something, so there is nothing to sweep."""
     return os.path.join(os.path.expanduser('~'), '.claude', 'state', 'agent-leftovers')
 
 
@@ -167,6 +129,65 @@ def read_table():
     if not rows:
         raise Unread('the process table held no row that could be read')
     return rows, detail
+
+
+def environ_names(pid):
+    stand_in = os.environ.get('AGENT_LEFTOVERS_PS')
+    try:
+        if stand_in is not None:
+            with open(stand_in + '.environ', encoding='utf-8', errors='replace') as f:
+                words = json.load(f).get(str(pid), [])
+        elif sys.platform == 'darwin':
+            ctl_kern, kern_procargs2 = 1, 49
+            size = ctypes.c_size_t(1 << 20)
+            buf = ctypes.create_string_buffer(size.value)
+            if ctypes.CDLL(None).sysctl((ctypes.c_int * 3)(ctl_kern, kern_procargs2, pid), 3, buf, ctypes.byref(size), None, 0) != 0:
+                return None
+            argc, rest = int.from_bytes(buf.raw[:4], sys.byteorder), buf.raw[4:size.value]
+            after_path = rest.partition(b'\0')[2].lstrip(b'\0').split(b'\0')
+            words = [os.fsdecode(w) for w in itertools.takewhile(bool, after_path[argc:])]
+        else:
+            with open('/proc/%d/environ' % pid, 'rb') as f:
+                words = [os.fsdecode(w) for w in f.read().split(b'\0') if w]
+    except (OSError, ValueError, AttributeError):
+        return None
+    return {w.partition('=')[0] for w in words} or None
+
+
+def program_of(pid):
+    stand_in = os.environ.get('AGENT_LEFTOVERS_PS')
+    try:
+        if stand_in is not None:
+            with open(stand_in + '.programs', encoding='utf-8', errors='replace') as f:
+                return json.load(f).get(str(pid))
+        if sys.platform == 'darwin':
+            path = ctypes.create_string_buffer(4096)
+            size = ctypes.CDLL(None).proc_pidpath(pid, path, len(path))
+            return os.fsdecode(path.raw[:size]) if size > 0 else None
+        return os.readlink('/proc/%d/exe' % pid)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def opened_by_the_system(rows):
+    return [pid for pid, parent, pgid in rows if parent == 1 and pid == pgid]
+
+
+def an_apps_own(members, facts, opened):
+    for pid, started, _ in members:
+        bundle = BUNDLE.match(program_of(pid) or '')
+        if not bundle:
+            return False
+        names = environ_names(pid)
+        if names is not None:
+            if SESSION_NAME in names or not names & APP_NAMES:
+                return False
+            continue
+        if bundle.group(2) or not any(
+                0 <= started - facts[p][0] <= APP_OPENING and (program_of(p) or '').startswith(bundle.group(1) + 'MacOS/')
+                for p in opened if p in facts and facts[p][0] is not None):
+            return False
+    return True
 
 
 def rewritten(attachment):
@@ -344,7 +365,8 @@ def survey(session, transcript):
     if not tied:
         return out
     try:
-        facts = detail([p for g in tied for p in groups[g]])
+        opened = opened_by_the_system(rows)
+        facts = detail([p for g in tied for p in groups[g]] + opened)
     except Unread as e:
         return dict(out, state='unread', why=str(e))
     calls = bash_calls(transcript) if transcript else None
@@ -360,6 +382,8 @@ def survey(session, transcript):
             continue  # older than the shell that made the marker: not that shell's
         rows_out = [{'pid': p, 'pgid': pgid, 'started': s, 'command': c} for p, s, c in sorted(members)]
         if calls is None:
+            if an_apps_own(members, facts, opened):
+                continue
             out['unsure'] += [dict(r, why='no-transcript') for r in rows_out]
             out['state'], out['why'] = 'no-transcript', 'the transcript of the agent (%s) could not be read' % (transcript or 'none named')
             continue
@@ -402,7 +426,8 @@ def survey(session, transcript):
             else:
                 out['mine'] += [dict(r, call=own[0]) for r in rows_out]
                 continue
-        out['unsure'] += [dict(r, why=why) for r in rows_out]
+        if not an_apps_own(members, facts, opened):
+            out['unsure'] += [dict(r, why=why) for r in rows_out]
     return out
 
 
@@ -463,7 +488,6 @@ def save_state(path, state):
 
 
 def once(path):
-    """True the first time: an exclusive create, so two hand backs at once say it once."""
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -471,21 +495,54 @@ def once(path):
     except FileExistsError:
         return False
     except OSError:
-        return True  # it cannot be remembered, so it is said: twice is better than never
+        return True
+
+
+def not_yet_shown(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text, unspooled, accepted = (f.read().split('\x1f') + ['', ''])[:3]
+        return text, unspooled, int(accepted) if accepted.isdigit() else None
+    except OSError:
+        return '', '', None
+
+
+def accepted_handbacks(transcript, wait):
+    until = min(time.monotonic() + ANSWER_SECONDS, STARTED + CHECK_SECONDS)
+    found = handbacks.read(transcript, until)
+    if found and wait:
+        found = handbacks.until_answered(found, lambda deadline: handbacks.read(transcript, deadline), until - time.monotonic())
+    return len(found.reports) if found else None
+
+
+def hold(path, text, unspooled, accepted):
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        tmp = '%s.%d' % (path, os.getpid())
+        with open(tmp, 'w', encoding='utf-8', errors='replace') as f:
+            f.write('\x1f'.join([text, unspooled, accepted]))
+        os.replace(tmp, path)
+        return path
+    except OSError:
+        return ''
+
+
+def joined(*parts):
+    return ' '.join(p for p in parts if p)
 
 
 def gate(payload):
     agent = payload.get('agent_id')
     session = payload.get('session_id')
     if not isinstance(agent, str) or not agent:
-        return 'none', '', ''
+        return ('none',)
     event = payload.get('hook_event_name')
     handback = event == 'PreToolUse' and payload.get('tool_name') == 'SubagentHandback'
     if not handback and event != 'SubagentStop':
-        return 'none', '', ''
+        return ('none',)
     if not isinstance(session, str) or not PLAIN.match(session) or not PLAIN.match(agent):
         return 'notice', ('LEFTOVER PROCESS CHECK DID NOT RUN: the hook payload names no session or agent this check can read '
-                          '(session %r, agent %r), so what the agent left running could not be told (%s).' % (session, agent, ISSUE)), ''
+                          '(session %r, agent %r), so what the agent left running could not be told (%s).' % (session, agent, ISSUE)),
     transcript = payload.get('agent_transcript_path') or ''
     if not transcript and isinstance(payload.get('transcript_path'), str) and payload['transcript_path'].endswith('.jsonl'):
         transcript = '%s/subagents/agent-%s.jsonl' % (payload['transcript_path'][:-6], agent)
@@ -493,8 +550,8 @@ def gate(payload):
     root = state_root()
     said_dir = os.path.join(root, 'said')
     state_path = os.path.join(root, 'agents', '%s.%s.json' % (session, agent))
-    notes = []    # said to Dan: what the check could not tell
-    acts = []     # said to Dan and spooled for the orchestrating session: what somebody has to act on
+    held_path = os.path.join(root, 'agents', '%s.%s.unsaid' % (session, agent))
+    notes, acts = [], []
 
     if found['state'] == 'unread':
         if once(os.path.join(said_dir, '%s.unread' % session)):
@@ -508,18 +565,7 @@ def gate(payload):
 
     state = load_state(state_path)
     settled = set(state['settled'])
-    unsure = [p for p in found['unsure'] if key(p) not in settled]
     mine = [p for p in found['mine'] if key(p) not in settled]
-    for why in UNPLACED:
-        some = [p for p in unsure if p['why'] == why]
-        if some:
-            one = len(some) == 1
-            acts.append('LEFTOVER PROCESS CHECK: %d process%s still running could not be placed: %s. %s in a process group '
-                         'numbered for a shell this session\'s Bash tool started, and %s. Nothing was stopped, and nothing shows '
-                         'agent %s started %s. Stop one only once you have checked that no agent still running started it and '
-                         'that it is not needed (%s).'
-                         % (len(some), '' if one else 'es', '; '.join(line_of(p) for p in some), 'It is' if one else 'Each is',
-                            UNPLACED[why].replace('%s', agent), agent, 'it' if one else 'any of them', ISSUE))
 
     action, text = 'none', ''
     if mine:
@@ -547,24 +593,41 @@ def gate(payload):
                          'Nothing was stopped. Stop each with kill and its process id once you have checked it is not needed (%s).'
                          % (agent, len(unnamed), '' if len(unnamed) == 1 else 'es', '; '.join(line_of(p) for p in unnamed), ISSUE))
             settled |= {key(p) for p in unnamed}
-    if action != 'refuse':
-        # A refusal carries only the agent's own processes and the notice is not shown, so what
-        # could not be told stays unsettled until a pass that does say it.
-        settled |= {key(p) for p in unsure}
 
     if action == 'refuse' or settled != set(state['settled']):
         state['settled'] = sorted(settled)
         if not save_state(state_path, state) and action == 'refuse':
-            # The count cannot be kept, so a refusal now would be a refusal at every attempt.
             action, text = 'none', ''
             acts.append('LEFTOVER PROCESS CHECK: agent %s left %d process%s its commands started still running (%s), and the check '
                          'could not keep count of its refusals under %s, so the hand back was let through. Nothing was stopped (%s).'
                          % (agent, len(mine), '' if len(mine) == 1 else 'es', '; '.join(line_of(p) for p in mine), root, ISSUE))
     if action == 'refuse':
-        return action, text, ''
-    if notes or acts:
-        return 'notice', ' '.join(acts + notes), ' '.join(acts)
-    return 'none', '', ''
+        return action, text
+
+    unsure = [p for p in found['unsure'] if key(p) not in settled and once(os.path.join(said_dir, '%s.unplaced.%s' % (session, key(p))))]
+    for why in UNPLACED:
+        some = [p for p in unsure if p['why'] == why]
+        if some:
+            one = len(some) == 1
+            acts.append('LEFTOVER PROCESS CHECK: %d process%s still running could not be placed: %s. %s in a process group '
+                         'numbered for a shell this session\'s Bash tool started, and %s. Nothing was stopped, and nothing shows '
+                         'agent %s started %s. Stop one only once you have checked that no agent still running started it and '
+                         'that it is not needed. This is said once in a session for each process (%s).'
+                         % (len(some), '' if one else 'es', '; '.join(line_of(p) for p in some), 'It is' if one else 'Each is',
+                            UNPLACED[why].replace('%s', agent), agent, 'it' if one else 'any of them', ISSUE))
+    earlier, owed, before = not_yet_shown(held_path)
+    fresh = joined(*acts, *notes)
+    if not earlier and not fresh:
+        return ('none',)
+    accepted = accepted_handbacks(transcript, wait=bool(earlier) and not handback)
+    if None not in (before, accepted) and accepted > before:
+        earlier = owed = ''
+    text = joined(earlier, fresh)
+    if not text:
+        return ('none',)
+    unspooled = joined(owed, fresh)
+    count = str(accepted) if handback and accepted is not None else ''
+    return 'notice', text, joined(owed, *acts), unspooled, hold(held_path, text, unspooled, count), count
 
 
 def main(argv):
@@ -587,8 +650,8 @@ def main(argv):
             return 3
         if not isinstance(payload, dict):
             return 3
-        action, text, note = gate(payload)
-        sys.stdout.write('\x1f'.join([action, text, note]))
+        answer = gate(payload)
+        sys.stdout.write('\x1f'.join(answer + ('',) * (6 - len(answer))))
         return 0
     sys.stderr.write(__doc__)
     return 64

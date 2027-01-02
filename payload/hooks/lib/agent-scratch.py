@@ -7,7 +7,6 @@ import datetime
 import fcntl
 import glob
 import importlib.util
-import itertools
 import json
 import os
 import re
@@ -19,9 +18,9 @@ import zoneinfo
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import session_record  # noqa: E402
+import handbacks  # noqa: E402
+from handbacks import blocks, records, text_of  # noqa: E402
 
-ANSWER_WAITS = session_record.WAITS + (1.0,)
 MAX_REFUSALS = 2
 SLACK = 2.0
 STARTED = time.monotonic()
@@ -105,7 +104,7 @@ def recorded_scratchpad(transcript, deadline):
         with open(transcript, encoding='utf-8', errors='replace') as fh:
             for line in fh:
                 if time.monotonic() > deadline:
-                    break
+                    return last, False
                 if '"scratchpadDirectory"' not in line:
                     continue
                 try:
@@ -116,35 +115,43 @@ def recorded_scratchpad(transcript, deadline):
                 if isinstance(path, str) and os.path.basename(path) == 'scratchpad':
                     last = path
     except OSError:
-        return None
-    return last
+        return last, False
+    return last, True
 
 
 def find_scratchpad(session, transcript, deadline):
     roots = temp_roots()
-    told = recorded_scratchpad(transcript, deadline)
+    told, read = recorded_scratchpad(transcript, deadline)
     if told and any(os.path.realpath(told).startswith(os.path.realpath(r) + os.sep) for r in roots):
-        return told
+        return told, read
     for root in roots:
         for d in glob.glob(os.path.join(glob.escape(root), '*', session)):
             if os.path.isdir(d):
-                return os.path.join(d, 'scratchpad')
-    return None
+                return os.path.join(d, 'scratchpad'), read
+    return None, read
 
 
 def is_copy(d, names):
     return 'claude-sync' in names or '.git' in names or ('payload' in names and os.path.isdir(os.path.join(d, 'payload', 'hooks')))
 
 
+def is_folder(entry):
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
 def measure(sp, deadline, first=()):
     folders, bad, stopped, seen = {}, 0, False, set()
     try:
-        names = sorted(os.listdir(sp), key=lambda n: (n not in first, n))
+        entries = sorted(os.scandir(sp), key=lambda e: (e.name not in first, e.name))
     except OSError:
         return None, 1, False
-    for name in names:
+    for entry in entries:
+        name = entry.name
         top = os.path.join(sp, name)
-        f = {'bytes': 0, 'copy': 0, 'archive': 0, 'newest': 0.0, 'loose': False, 'partial': False}
+        f = {'bytes': 0, 'copy': 0, 'archive': 0, 'newest': 0.0, 'loose': not is_folder(entry), 'partial': False, 'reached': not stopped}
         folders[name] = f
         if stopped:
             f['partial'] = True
@@ -460,32 +467,6 @@ class Told:
         self.reports, self.unanswered = [], False
 
 
-def text_of(content):
-    if isinstance(content, str):
-        return content
-    return '\n'.join(b['text'] for b in content if isinstance(b, dict) and isinstance(b.get('text'), str)) if isinstance(content, list) else ''
-
-
-def records(transcript, wanted):
-    with open(transcript, encoding='utf-8', errors='replace') as fh:
-        for line in fh:
-            if not wanted(line):
-                continue
-            try:
-                o = json.loads(line)
-            except ValueError:
-                continue
-            m, queued = (o.get('message'), o.get('attachment')) if isinstance(o, dict) else (None, None)
-            if isinstance(m, dict):
-                yield o, m.get('content')
-            elif isinstance(queued, dict) and queued.get('type') == 'queued_command':
-                yield o, queued.get('prompt')
-
-
-def blocks(content, kind):
-    return [b for b in content if isinstance(b, dict) and b.get('type') == kind] if isinstance(content, list) else []
-
-
 def given_folder(brief, sp, places):
     named = set()
     for place in places:
@@ -495,13 +476,13 @@ def given_folder(brief, sp, places):
 
 
 def read_agent(transcript, sp, deadline):
-    told, places, wrote, hands, paths = Told(), spellings(sp), {}, {}, None
+    told, places, wrote, hands, paths = Told(), spellings(sp), {}, handbacks.HandBacks(), None
 
     def wanted(line):
         if time.monotonic() > deadline:
             raise TimeoutError
         return ('"tool_use"' in line or (told.brief is None and '"user"' in line)
-                or ('"tool_result"' in line and any(i in line for i in hands.keys() | wrote.keys())))
+                or ('"tool_result"' in line and any(i in line for i in hands.sent.keys() | wrote.keys())))
 
     try:
         for o, content in records(transcript, wanted):
@@ -514,9 +495,6 @@ def read_agent(transcript, sp, deadline):
                 told.first = t if told.first is None else min(told.first, t)
             for b in uses:
                 given, tool = b.get('input') if isinstance(b.get('input'), dict) else {}, b.get('name')
-                if tool == 'SubagentHandback':
-                    hands[str(b.get('id'))] = str(given.get('message') or '')
-                    continue
                 if tool in FILE_WRITERS:
                     made = [str(given.get(FILE_WRITERS[tool]) or '')]
                 elif tool == 'Bash' and not told.why:
@@ -533,50 +511,43 @@ def read_agent(transcript, sp, deadline):
                     wrote[str(b.get('id'))] = (tool, names)
             for b in blocks(content, 'tool_result'):
                 i, failed = str(b.get('tool_use_id')), b.get('is_error') is True
-                if i in hands:
-                    report = hands.pop(i)
-                    if not failed and re.search(r'"success"\s*:\s*true', text_of(b.get('content'))):
-                        told.reports.append(report)
-                elif i in wrote and failed and (wrote[i][0] != 'Bash' or NEVER_RAN.match(text_of(b.get('content')))):
+                if i in wrote and failed and (wrote[i][0] != 'Bash' or NEVER_RAN.match(text_of(b.get('content')))):
                     del wrote[i]
+            hands.take(content)
     except OSError:
         return None
     for _, names in wrote.values():
         told.wrote |= names
     told.brief = given_folder(told.brief or '', sp, places)
-    told.unanswered = bool(hands)
+    told.reports, told.unanswered = hands.reports, hands.unanswered
     return told
 
 
 def answered(told, transcript, sp):
-    bound = left('AGENT_SCRATCH_READ_SECONDS')
-    deadline = time.monotonic() + bound
-    turns = [wait for wait, spent in zip(ANSWER_WAITS, itertools.accumulate(ANSWER_WAITS)) if spent <= bound]
-
-    def read_again(last):
-        nonlocal told
-        told = read_agent(transcript, sp, deadline) or told
-        return not told.unanswered or time.monotonic() >= deadline
-
-    if told.unanswered:
-        session_record.waited(read_again, turns, time.sleep)
-    return told
+    return handbacks.until_answered(told, lambda deadline: read_agent(transcript, sp, deadline), left('AGENT_SCRATCH_READ_SECONDS'))
 
 
-def used_by_others(transcript, sp, agent, stops, deadline):
+def used_by_others(transcript, sp, agent, stops, deadline, among):
     places, used = spellings(sp), set()
     pat = re.compile('(?:' + '|'.join(re.escape(p) for p in places) + ')/(' + NAME + ')')
+    ways_in = {'scratchpad'} | {os.path.dirname(p) for p in places}
+    asked = {s for n in among for s in (n, json.dumps(n)[1:-1])}
+    went = False
 
     def in_time(line):
+        nonlocal went
         if time.monotonic() > deadline:
             raise TimeoutError
-        return any(p in line for p in places)
+        uses = '"tool_use"' in line
+        went = went or (uses and any(w in line for w in ways_in))
+        return (any(p in line for p in places) or (went and uses and '"Bash"' in line)) and any(n in line for n in asked)
 
     try:
         for path in agent_transcripts(transcript):
             other = re.sub(r'\Aagent-', '', os.path.basename(path)[:-len('.jsonl')])
             if other == agent or (other in stops and not worked_since(path, stops[other] + SLACK, deadline)):
                 continue
+            went = False
             for o, content in records(path, in_time):
                 if o.get('type') != 'assistant':
                     used.update(n.rstrip('.') for n in pat.findall(text_of(content)))
@@ -702,14 +673,20 @@ class State:
             return False
 
 
+def not_reached(folders):
+    return sum(not f['reached'] for f in folders.values())
+
+
 def report_line(folders, finished, unknown_bytes, total, floor, disk, unsearched):
     rows = sorted(finished, key=lambda n: -folders[n]['bytes'])
     shown = ', '.join('%s %s (last written %s)' % (n, human(folders[n]['bytes']), et(folders[n]['newest'])) for n in rows[:10])
     more, loose = rows[10:], [f['bytes'] for f in folders.values() if f['loose']]
-    count = len(folders) - len(loose)
-    line = 'Scratchpad: %s%s in %d folder%s%s.' % (
-        'at least ' if floor else '', human(total), count, '' if count == 1 else 's',
-        ' and %d loose file%s' % (len(loose), '' if len(loose) == 1 else 's') if loose else '')
+    count, past = len(folders) - len(loose), not_reached(folders)
+    least = 'at least ' if floor else ''
+    line = 'Scratchpad: %s%s in %d folder%s%s%s.' % (
+        least, human(total), count, '' if count == 1 else 's',
+        ' and %d loose file%s' % (len(loose), '' if len(loose) == 1 else 's') if loose else '',
+        ' (%d of these %s not reached in the time allowed, so their sizes are not counted)' % (past, 'was' if past == 1 else 'were') if past else '')
     if rows:
         line += ' Finished folders holding it (nothing changed since their agent stopped, and no agent still at work names them): %s%s.' % (
             shown, '; and %d more holding %s' % (len(more), human(sum(folders[n]['bytes'] for n in more))) if more else '')
@@ -717,9 +694,9 @@ def report_line(folders, finished, unknown_bytes, total, floor, disk, unsearched
         line += ' No folder is listed as finished, since it could not be told which folders agents still at work use.'
     else:
         line += ' No folder is known to be finished.'
-    line += ' Folders not known to be finished hold %s.' % human(unknown_bytes)
+    line += ' Folders not known to be finished hold %s%s.' % (least, human(unknown_bytes))
     if loose:
-        line += ' Loose files hold %s.' % human(sum(loose))
+        line += ' Loose files hold %s%s.' % (least, human(sum(loose)))
     if disk:
         line += ' Disk: %s' % disk
     return line
@@ -736,16 +713,19 @@ def gate(payload):
                           '(session %r, agent %r), so what the agent left in the scratchpad could not be told (%s).' % (session, agent, ISSUE)), ''
     transcript = own_transcript(payload, agent)
     until = time.monotonic() + left('AGENT_SCRATCH_READ_SECONDS')
-    sp = find_scratchpad(session, transcript, until)
-    if sp is None:
+    sp, read = find_scratchpad(session, transcript, until)
+    if sp is None or (not read and not os.path.isdir(sp)):
+        kind, why = ('unfound', 'no temp folder for session %s was found under %s' % (
+            session, ', '.join(temp_roots()) or 'any temp folder (AGENT_SCRATCH_TMP names none that exists)')) if sp is None else (
+            'unlooked', 'its transcript could not be read to its end, so where Claude Code put the scratchpad could not be told, '
+                        'and there is none at %s' % sp)
         with State(session) as state:
-            if 'unfound' in state.said:
+            if kind in state.said:
                 return 'none', '', ''
-            state.said.add('unfound')
+            state.said.add(kind)
             once = 'This is said once a session' if state.save() else 'That this was said could not be recorded, so it may be said again'
-        return 'notice', ('SCRATCHPAD CHECK COULD NOT MEASURE what agent %s left: no temp folder for session %s was found under %s, '
-                          'so the scratchpad\'s size is not known. %s (%s).'
-                          % (agent, session, ', '.join(temp_roots()) or 'any temp folder (AGENT_SCRATCH_TMP names none that exists)', once, ISSUE)), ''
+        return 'notice', ('SCRATCHPAD CHECK COULD NOT MEASURE what agent %s left: %s, so the scratchpad\'s size is not known. %s (%s).'
+                          % (agent, why, once, ISSUE)), ''
     if not os.path.isdir(sp):
         return 'none', '', ''
 
@@ -757,11 +737,12 @@ def gate(payload):
     notes = []
     if folders is None:
         return 'notice', ('SCRATCHPAD CHECK COULD NOT MEASURE what agent %s left: %s could not be listed (%s).' % (agent, sp, ISSUE)), ''
-    floor = bool(bad or stopped)
+    floor, past = bool(bad or stopped), not_reached(folders)
     total = sum(f['bytes'] for f in folders.values())
     if stopped:
-        notes.append('SCRATCHPAD CHECK stopped measuring %s at its time bound of %.1fs, so its size is at least %s and the folders '
-                     'past that point are not counted (%s).' % (sp, walk, human(total), ISSUE))
+        notes.append('SCRATCHPAD CHECK stopped measuring %s at its time bound of %.1fs, so its size is at least %s%s (%s).'
+                     % (sp, walk, human(total), ' and the %d entr%s past that point %s not measured' % (
+                         (past, 'y', 'was') if past == 1 else (past, 'ies', 'were')) if past else '', ISSUE))
     if bad:
         notes.append('SCRATCHPAD CHECK: %d entr%s in %s could not be read, so its size is at least %s (%s).'
                      % (bad, 'y' if bad == 1 else 'ies', sp, human(total), ISSUE))
@@ -779,8 +760,8 @@ def gate(payload):
     heavy = [n for n in mine if folders[n]['bytes'] > limit]
     for n in mine:
         if folders[n]['partial'] and n not in heavy:
-            notes.append('SCRATCHPAD CHECK: %s could not be read to its end, so whether this folder of agent %s is over the %s limit is not known (%s).'
-                         % (os.path.join(sp, n), agent, human(limit), ISSUE))
+            notes.append('SCRATCHPAD CHECK: %s could not be read to its end, so whether this %s of agent %s is over the %s limit is not known (%s).'
+                         % (os.path.join(sp, n), 'file' if folders[n]['loose'] else 'folder', agent, human(limit), ISSUE))
     unnamed, need_line, disk = [], False, ''
     reports = [] if handback or not heavy else answered(told, transcript, sp).reports
     if handback:
@@ -799,13 +780,14 @@ def gate(payload):
         return '%s, of it copies of the repository %s, archives %s and other files %s' % (
             human(f['bytes']), human(f['copy']), human(f['archive']), human(other))
 
-    busy = set()
+    busy, among = set(), set(unnamed)
     if need_line or unnamed:
         try:
-            stops = recorded(record_path(session))[1]
+            done, stops = recorded(record_path(session))[:2]
         except UNREADABLE:
-            stops = {}
-        busy = used_by_others(transcript, sp, agent, stops, time.monotonic() + left('AGENT_SCRATCH_SCAN_SECONDS')) if transcript else None
+            done, stops = {}, {}
+        among |= folders.keys() & done.keys()
+        busy = used_by_others(transcript, sp, agent, stops, time.monotonic() + left('AGENT_SCRATCH_SCAN_SECONDS'), among) if transcript else None
 
     with State(session) as state:
         accepted = len(told.reports) if told else None
@@ -816,7 +798,7 @@ def gate(payload):
             refused = 0
         elif round_of is None and handback:
             state.refusals[agent] = (refused, accepted)
-        finished = [n for n, f in folders.items() if busy is not None and n not in busy and n in state.done and n not in mine
+        finished = [n for n, f in folders.items() if busy is not None and n in among - busy and n in state.done and n not in mine
                     and not f['loose'] and not f['partial'] and f['newest'] <= state.done[n] + SLACK]
         unknown = sum(f['bytes'] for n, f in folders.items() if n not in finished and not f['loose'])
         if state.why:

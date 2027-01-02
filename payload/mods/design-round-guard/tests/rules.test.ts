@@ -1,4 +1,5 @@
 import { expect } from 'claude-code/testing'
+import { takesUnder } from './mod-kit/tests/fastest-times.ts'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import {
   spoolNote,
@@ -2748,26 +2749,13 @@ test('#2223: four times as much mod hook code takes under six times as long to r
   const file = (n: number) =>
     "import type { Register } from 'claude-code'\n" + Array.from({ length: n }, (_, i) => chunk(i)).join('') +
     "export const register: Register = on => {\n  on('tool.call', async ($, e) => { await show0($, []) })\n}\n"
-  // A file's reading is kept by its name and text (#4591), so each timing reads a text no earlier
-  // one read: the same text again would time the kept reading, not the reading.
-  let timings = 0
-  const timed = (n: number) => {
-    const before = `// timing ${++timings}\n${file(n)}`
+  let textsMade = 0
+  const readingOfANewText = (n: number) => () => {
+    const before = `// text ${++textsMade}\n${file(n)}`
     const after = before.replace('rows.map(r => r.trim())', 'rows.map(r => r.trim() + "")')
-    const start = performance.now()
-    expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
-    return performance.now() - start
+    return () => expect(modHookTsChange([], 'rows.ts', before, after)).toBeUndefined()
   }
-  timed(10)
-  let small = Infinity
-  let large = Infinity
-  for (let round = 0; round < 7; round++) {
-    small = Math.min(small, timed(100))
-    large = Math.min(large, timed(400))
-  }
-  expect(small).toBeGreaterThan(0)
-  const ratio = large / small
-  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+  takesUnder({ times: 6, leastRounds: 7, yardstick: readingOfANewText(100), subject: readingOfANewText(400) })
 })
 
 // #2726: Claude Code runs every mod in one hooks worker and replaces it when a heartbeat goes
@@ -2791,17 +2779,6 @@ test('#2727, #4591: a hook that timed out says so, a restarted hooks worker says
     expect([why, cannotCheck(why)]).toEqual([why, `Blocked: the design round guard could not check this call (${why}), so it was stopped. Try again; if it keeps failing, tell Dan.`])
 })
 
-// #2948: mentionedLookFiles found names with one pattern whose run of name characters, tried from
-// every place in a long run holding no dot and letters, went to its end and back each time: about 1.2
-// s for 40,000 such characters, inside the hooks worker's heartbeat, for a large patch or heredoc.
-// Judged against the same characters read as sixteen texts a sixteenth as long, so both sides do the
-// same work and take about as long as each other, and a busy machine stretches both alike. Each
-// side's fastest of fifteen interleaved rounds is taken, since load only ever adds time (#4494).
-// Measured 2026-12-05 on the personal MacBook, the one long text took 0.44 to 0.96 times as long as
-// the sixteen short ones in 133 runs at load 80 to 141, and with the one pattern put back 16 to 24
-// times; at seven rounds the same load reached 2.8. The work cannot be counted instead: the slow
-// reading happened inside the pattern engine, which reports nothing a test can count. And what it
-// finds is the same as the one pattern found, on text shaped every way it reads.
 test('#2948: mentionedLookFiles reads one text in under four times as long as the same characters in sixteen short texts, and finds what the one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+*[\]()-]+\.[A-Za-z]+\b/g
   for (const text of [
@@ -2811,36 +2788,18 @@ test('#2948: mentionedLookFiles reads one text in under four times as long as th
     'aaaa'.repeat(50) + '.tsx ' + 'b/'.repeat(40) + 'c.css',
   ]) {
     const expected = new Set<string>()
-    // What the one pattern matched, read through the same rest of mentionedLookFiles.
     for (const m of text.matchAll(ONE_PATTERN)) for (const w of mentionedLookFiles(m[0])) expected.add(w)
     expect([text, mentionedLookFiles(text)]).toEqual([text, [...expected]])
   }
-  const timed = (n: number, copies: number) => {
+  const reading = (n: number, copies: number) => {
     const text = `${'a/b_c-d'.repeat(n)} app/page.tsx`
-    const start = performance.now()
-    for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
-    return performance.now() - start
+    return () => () => {
+      for (let c = 0; c < copies; c++) expect(mentionedLookFiles(text)).toEqual(['app/page.tsx'])
+    }
   }
-  timed(375, 16)
-  timed(6000, 1)
-  let short = Infinity
-  let long = Infinity
-  for (let round = 0; round < 15; round++) {
-    short = Math.min(short, timed(375, 16))
-    long = Math.min(long, timed(6000, 1))
-  }
-  const ratio = long / Math.max(short, 0.05)
-  expect({ ratio: Math.round(ratio * 10) / 10, under: ratio < 4 }).toEqual({ ratio: expect.any(Number), under: true })
+  takesUnder({ times: 4, leastRounds: 15, yardstick: reading(375, 16), subject: reading(6000, 1) })
 })
 
-// #2948, measured 2026-11-14 on Claude Code 2.1.325: a design round's captured page (capture-chrome.js)
-// inlines its fonts and images as base64, one run of 150,000 name characters for each font. Read before
-// #2972, a git apply of three such captures held the hooks worker past its heartbeat, and the engine's
-// own log named the design round guard. mentionedModHookFiles kept the same shape of pattern, so a
-// program carrying such a run (a heredoc writing a capture) still read it for minutes: 80,000
-// characters took 4 to 5 s. And each reader kept its names in a list it searched once per name, so
-// 40,000 distinct names took 2.9 s. Judged by growth between two sizes, the median of seven rounds:
-// four times the input took about sixteen times as long.
 const base64Run = (n: number): string => {
   let seed = 2948
   let s = ''
@@ -2850,16 +2809,6 @@ const base64Run = (n: number): string => {
   }
   return btoa(s)
 }
-const growth = (timed: (n: number) => number, small: number): number => {
-  timed(small / 10)
-  const ratios: number[] = []
-  for (let round = 0; round < 7; round++) {
-    const a = timed(small)
-    const b = timed(small * 4)
-    ratios.push(b / Math.max(a, 0.05))
-  }
-  return [...ratios].sort((a, b) => a - b)[3] ?? Infinity
-}
 test('#2948: mentionedModHookFiles reads four times a base64 run in under six times as long, and finds what its one pattern found', () => {
   const ONE_PATTERN = /[\w./~@+-]+\.[cm]?ts\b/g
   for (const text of [
@@ -2867,7 +2816,6 @@ test('#2948: mentionedModHookFiles reads four times a base64 run in under six ti
     'mods/a/hooks/x.ts/mods/b/hooks/y.ts mods/c/hooks/z.tsx mods/d/hooks/w.ts-x mods/e/hooks/v.cts_1 ...mods/f/hooks/u.ts',
     'mods/g/hooks/a.ts.ts mods/h/hooks/b.mts mods/h/hooks/b.mts @x/mods/i/hooks/c.ts~ ~/mods/j/hooks/d.ts+',
     `${'a/'.repeat(60)}mods/k/hooks/e.ts ${base64Run(300)}`,
-    // A run starting with ts and ending in no hook file once never ended (lessons review of c510731).
     'tsx tsc ts tsconfig.json tsts t.ts .ts ts.ts tstsx mods/l/hooks/f.ts',
   ]) {
     const expected: string[] = []
@@ -2877,42 +2825,24 @@ test('#2948: mentionedModHookFiles reads four times a base64 run in under six ti
     }
     expect([text.slice(0, 80), mentionedModHookFiles(text)]).toEqual([text.slice(0, 80), expected])
   }
-  const middle = growth(n => {
+  const reading = (n: number) => {
     const text = `src: url("data:font/woff2;base64,${base64Run(n)}") mods/demo/hooks/rules.ts`
-    const start = performance.now()
-    expect(mentionedModHookFiles(text)).toEqual(['mods/demo/hooks/rules.ts'])
-    return performance.now() - start
-  }, 4000)
-  expect({ ratio: Math.round(middle * 10) / 10, under: middle < 6 }).toEqual({ ratio: expect.any(Number), under: true })
+    return () => () => expect(mentionedModHookFiles(text)).toEqual(['mods/demo/hooks/rules.ts'])
+  }
+  takesUnder({ times: 6, leastRounds: 7, yardstick: reading(4_000), subject: reading(16_000) })
 })
-test('#2948: each name reader reads six thousand distinct names in one text in under three times as long as the same names in 120 texts of fifty, the fastest of fifteen rounds each', () => {
-  for (const [name, read, named] of [
-    ['mentionedLookFiles', mentionedLookFiles, (i: number) => `app/p${i}.css`],
-    ['mentionedModHookFiles', mentionedModHookFiles, (i: number) => `mods/m/hooks/h${i}.ts`],
-  ] as const) {
+for (const [name, read, named] of [
+  ['mentionedLookFiles', mentionedLookFiles, (i: number) => `app/p${i}.css`],
+  ['mentionedModHookFiles', mentionedModHookFiles, (i: number) => `mods/m/hooks/h${i}.ts`],
+] as const) {
+  test(`#2948: ${name} reads six thousand distinct names in one text in under three times as long as the same names in 120 texts of fifty`, () => {
     const names = Array.from({ length: 6000 }, (_, i) => named(i))
     const one = [names.join(' ')]
     const fifties = Array.from({ length: 120 }, (_, k) => names.slice(k * 50, (k + 1) * 50).join(' '))
-    const timed = (texts: readonly string[]): number => {
-      let found = 0
-      const start = performance.now()
-      for (const text of texts) found += read(text).length
-      const took = performance.now() - start
-      expect(found).toBe(names.length)
-      return took
-    }
-    timed(fifties)
-    timed(one)
-    let short = Infinity
-    let long = Infinity
-    for (let round = 0; round < 15; round++) {
-      short = Math.min(short, timed(fifties))
-      long = Math.min(long, timed(one))
-    }
-    const ratio = long / Math.max(short, 0.05)
-    expect({ name, ratio: Math.round(ratio * 10) / 10, under: ratio < 3 }).toEqual({ name, ratio: expect.any(Number), under: true })
-  }
-})
+    const reading = (texts: readonly string[]) => () => () => expect(texts.reduce((found, text) => found + read(text).length, 0)).toBe(names.length)
+    takesUnder({ times: 3, leastRounds: 15, yardstick: reading(fifties), subject: reading(one) })
+  })
+}
 
 // #2948: a reader of a text larger than the heartbeat allows for reads it in pieces, cut only where a
 // name cannot run on (whitespace), and pauses between them, so the hooks worker answers its heartbeat
