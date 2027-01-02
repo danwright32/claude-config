@@ -25871,11 +25871,11 @@ is refused too, naming the value and saying to `cd` to the folder and leave the 
 the same flag would be refused again. Only a push with something else in its command (another
 command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
 not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
-bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
-(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
-test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
-migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
-a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+bare `--` is no flag, so that push is a real one. The words of a command are read both ways at each
+flag, as above, so `supabase --profile x migration up` is counted as the database change it is. A
+`--dry-run` or `--help` that is the value of a flag known to take one (`--profile`, `--workdir`,
+`-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a test holds the guard's copy
+in `nobuild.ts` to) is neither a dry run nor a request for help. `supabase migrations up` is counted
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
