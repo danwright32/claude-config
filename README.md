@@ -10398,7 +10398,7 @@ reads nor marks unreadable fails the suite, and so does a form whose shells diff
 row says, where the shells are the versions measured. A shell at another version is named in a
 `SUITE-PART-UNMEASURED` line, and a row that compared nothing for that reason counts as no pass.
 It also holds the records a gate refuses by name, the lines no shell runs and the lines that only
-look like these forms, the reader's processor time on a text four times as long (eighteen
+look like these forms, the reader's processor time on a text four times as long (twenty
 shapes), and a sample of the forms at the gates: 20 at `no-verify-gate.sh` and
 `amend-force-push-gate.sh`, and 11 at every merge gate. Nine pushes behind a `cd` with a
 redirection of both streams are judged in the folder the push gates ask for (`ps_repo_dir` in
@@ -10444,6 +10444,30 @@ reader must follow none of the three main does not follow. It does not cover
 a thing not in the lists. `noglob` is left out of the second list: bash has no such command, so
 it stays where zsh moves, and the reader follows the `cd` as it did before. The counts are the
 suite's own, read from its lists on 2026-12-31.
+
+Those rows ask the shells of the machine, so a form its shells do not run is compared with
+nothing there. On 2027-01-01 bash 5.3.9 on GitHub ran `>|o A[;]=x gh pr merge 7` and `2>|o
+A[1;2]+=x gh pr merge 7`, which bash 3.2.57 on this Mac does not run (behind a redirection it
+takes `A[` for a command's name), and ran the merge of `>|o A[;]=x cd sub; gh pr merge 7` in
+`sub`. The reader read no merge behind the bar and named no change of folder, and the rows
+passed here. A setting whose subscript holds a separator is now read behind a redirection that
+ends on a bar as it is behind any other, and a `cd` behind it is named as one the reading does
+not follow. Rows that ask the reader alone hold that on any machine. Eleven such settings behind
+each of six such redirections, 66 lines, must read as they do behind `>o`, and each of four
+changes of folder behind two of the settings, 56 lines, must be named. Of the 289 pairs the
+reader may give nothing
+only for the twelve with such a setting behind `noglob`, `command`, `builtin` or a closing word,
+which none of bash 3.2.57, bash 5.3.9 and zsh 5.9 runs. Of the 1,068 and 496 lines it may leave
+a merge where the line started, with no change named, only behind a `cd` that a pipe or `&` ends
+and behind a heredoc named `cd`. Each of the 222 merges must be placed where its row says a
+measured shell ran it, or have a change of folder named. Five of the lines that dress a `cd` are
+followed into `sub` though no measured shell runs them (`A[1 + 1]=x cd sub &>|o`, where bash
+refuses the redirection and zsh the subscript), as each half is followed alone, and a row holds
+that answer. The reader looks back to the start of the command at each such bar with
+a bracket behind it, and that work counts toward its bound on reading subscripts: of one command
+with a word that opens a bracket behind each such redirection, 30 redirections are read and 50
+are marked unreadable (two more shapes of the processor time rows). No bash between those two
+versions and no zsh but 5.9 was asked.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
 after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last

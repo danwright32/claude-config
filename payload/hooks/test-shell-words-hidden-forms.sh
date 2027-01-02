@@ -567,6 +567,31 @@ answer("a subscript holding blanks is one setting", settings("A[1 + 1]=x gh pr m
 answer("a subscript holding brackets of its own is one setting",
        settings("A[a[1 2]]+=x gh pr merge 7"), [["A[a[1 2]]+=x"]])
 answer("a setting env is handed with a subscript is the command's", settings("env A[1]=x gh pr merge 7"), [["A[1]=x"]])
+A_REDIRECTION_THAT_ENDS_ON_A_BAR = (">|o", "2>|o", ">| o", ">>|o", "&>|o", ">&|o")
+SETTINGS_THAT_HOLD_A_SEPARATOR = ("A[;]=x", "A[1;2]+=x", "A[1|2]=x", "A[1&2]=x", "A[;]=x B[;]=y", "B=2 A[;]=x", "A[;]=x B=2",
+                                  "A[1]=x A[;]=y", "A[;]=x >|p", ">p A[;]=x", "A[;]=x >p B[;]=y")
+answer("control: behind a redirection with no bar, a subscripted setting that holds a separator is the command's, in %d lines"
+       % len(SETTINGS_THAT_HOLD_A_SEPARATOR),
+       [held for held in SETTINGS_THAT_HOLD_A_SEPARATOR
+        if settings(">o %s gh pr merge 7" % held)[-1:] != [[word for word in held.split() if "=" in word]]], [])
+answer("behind a redirection that ends on a bar such a setting is the command's as well, the reader's own answer whatever "
+       "the bash of this machine runs, in %d lines" % (len(A_REDIRECTION_THAT_ENDS_ON_A_BAR) * len(SETTINGS_THAT_HOLD_A_SEPARATOR)),
+       ["%s %s" % (bar, held) for bar in A_REDIRECTION_THAT_ENDS_ON_A_BAR for held in SETTINGS_THAT_HOLD_A_SEPARATOR
+        if settings("%s %s gh pr merge 7" % (bar, held)) != settings(">o %s gh pr merge 7" % held)
+        or not reads(sw, "%s %s gh pr merge 7" % (bar, held), MERGE)], [])
+MANY_IN_FRONT = [piece * count + "A[;]=x gh pr merge 7" for piece in (">|o B[1]=y ", ">|o B[;]=y ", "2>|o ")
+                 for count in (1, 3, 30, 400)]
+answer("behind many such redirections, with a subscripted setting behind each or none, the command is read or the line is "
+       "said to be unreadable, in %d lines" % len(MANY_IN_FRONT),
+       ["%d characters opening on %s" % (len(line), line[:24]) for line in MANY_IN_FRONT
+        if not (reads(sw, line, MERGE) or unreadable(sw, line))], [])
+answer("behind one of them and behind three the command itself is read, with no unreadable mark standing in for it",
+       [line for line in MANY_IN_FRONT if len(line) < 80 and not reads(sw, line, MERGE)], [])
+A_COMMAND_WORD_OR_A_CLOSING_WORD = ("noglob", "command", "builtin", "if true; { true }", "if true; then true; fi", "{ true; }")
+answer("of the lines with two of these forms together, the reader gives no command and no unreadable mark only for a setting "
+       "that holds a separator behind a command's word or a closing word, whatever the shells of this machine run",
+       [line for line in TWO_FRONTS_TOGETHER if not (reads(sw, line, MERGE) or unreadable(sw, line))],
+       ["%s %s %s" % (front, held, MERGE[0]) for front in A_COMMAND_WORD_OR_A_CLOSING_WORD for held in ("A[;]=x", "A[1;2]+=x")])
 
 
 def rests(line):
@@ -876,6 +901,10 @@ row_of_the_measured_shells(not misclaimed, "each of those merges runs in the fol
                            "%d differ, the first: %s" % (len(misclaimed), "; ".join(misclaimed[:4])))
 row(placed_somewhere >= len(SHELLS) * 10, "control: the shells on this machine ran the merge behind a cd in several lines",
     "only %d runs across %d shells, so the rows above compared the reader with nothing" % (placed_somewhere, len(SHELLS)))
+answer("the reader places each of those merges in a folder its row says a measured shell ran it in, or names a change of "
+       "folder it does not follow, whatever the shells of this machine run",
+       [line for line, in_bash, in_zsh in A_CD_IN_FRONT_OF_A_MERGE for where in (in_bash, in_zsh)
+        if where is not NOWHERE and placed(line) not in ((READ_IN[where], False), (READ_IN[where], True), ("", True))], [])
 answer("a cd in these forms moves the commands after it only where no shell stays, in %d lines of %d"
        % (len(A_CD_BOTH_SHELLS_MOVE_FOR), len(A_CD_IN_FRONT_OF_A_MERGE)),
        [line for line, _, _ in A_CD_IN_FRONT_OF_A_MERGE if placed(line)[0] == "sub"],
@@ -938,6 +967,25 @@ row(not misplaced, "wherever bash or zsh runs a merge behind a cd with a redirec
 row(placed_somewhere >= len(SHELLS) * 100 and followed >= 50,
     "control: the shells ran the merge behind many of those redirections, and the reader follows the cd behind many",
     "%d runs across %d shells and %d lines followed, so the row above compared little" % (placed_somewhere, len(SHELLS), followed))
+A_CHANGE_OF_FOLDER_BEHIND_SUCH_A_SETTING = ("cd sub", "builtin cd sub", "pushd sub", "{ cd sub }")
+answer("a change of folder behind a setting that holds a separator, behind a redirection that ends on a bar, is named as one "
+       "the reading does not follow, as it is behind a redirection with no bar: the reader's own answer, in %d lines"
+       % ((1 + len(A_REDIRECTION_THAT_ENDS_ON_A_BAR)) * 2 * len(A_CHANGE_OF_FOLDER_BEHIND_SUCH_A_SETTING)),
+       [(front, held, move) for held in ("A[;]=x", "A[1;2]+=x") for move in A_CHANGE_OF_FOLDER_BEHIND_SUCH_A_SETTING
+        for front in (">o",) + A_REDIRECTION_THAT_ENDS_ON_A_BAR
+        if placed("%s %s %s; gh pr merge 7" % (front, held, move)) != ("", True)], [])
+A_CD_NO_MEASURED_SHELL_RUNS = ("A[1 + 1]=x cd sub &>|o", "A[1 + 1]=x cd sub >&|o", "A[1 + 1]=x cd sub >>|o",
+                               "A[1 + 1]=x cd &>|o sub", "A[1 + 1]=x cd >>|o sub")
+answer("a cd behind a setting only bash reads, with a redirection only zsh reads behind it or in front of its folder, is "
+       "followed as it is with either alone: the reader's own answer, in %d lines of those that dress a cd, which no "
+       "measured shell runs" % len(A_CD_NO_MEASURED_SHELL_RUNS),
+       [placed(line + "; gh pr merge 7") for line in A_CD_NO_MEASURED_SHELL_RUNS
+        if line + "; gh pr merge 7" in A_DRESSED_CD], [("sub", False)] * len(A_CD_NO_MEASURED_SHELL_RUNS))
+answer("of the lines that dress a cd, the reader places the merge where the line started with no change of folder named only "
+       "behind a cd that a pipe or an ampersand ends, and of those with each redirection in front only behind a heredoc "
+       "named cd, whatever the shells of this machine run",
+       [line for line in A_DRESSED_CD + A_CD_BEHIND_EACH_REDIRECTION if placed(line) in (("", False), (None, False))
+        and not (" | cat; " in line or " &; " in line or "<<- cd sub; " in line)], [])
 
 
 def push_folder(line):
@@ -1350,6 +1398,10 @@ GROWS = [
     ("a word of many # signs behind an opening bracket", lambda n: "[ " + "a#" * n, 5000),
     ("many subscripted settings that each hold a separator, in front of one command", lambda n: "A[;]=x " * n + "true", 400),
     ("one cd of many redirections that end on a bar", lambda n: "cd sub " + ">|o " * n, 2000),
+    ("many lines of a setting that holds a separator behind a redirection that ends on a bar",
+     lambda n: ">|o A[;]=x true\n" * n, 400),
+    ("one command of many redirections that end on a bar, each with a word that opens a bracket behind it",
+     lambda n: ">|o y x[ " * n + "true", 8000),
 ]
 for what, text_of, n in GROWS:
     small, big = least_pair(read_time(text_of(n)), read_time(text_of(4 * n)))

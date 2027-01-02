@@ -1600,6 +1600,11 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
 
     subscripts_scanned, text_and_one_more = [0], []
 
+    def count_scanned(characters):
+        subscripts_scanned[0] += characters
+        if subscripts_scanned[0] > SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ * n + LONG_TEXT:
+            raise unreadable()
+
     def keep_whole_where_a_subscript_holds(f, at):
         if not ZSH_PAST or ADDS_NAME or at < f.get("until", -1):
             return
@@ -1608,15 +1613,18 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         if opens < 0 and "setting_ends" in f:
             head, starts, further = "_" + s[f["setting_ends"]:at], f["setting_ends"] - 1, True
             opens = _subscript_opens(head) if "[" in head else -1
+        elif opens < 0 and "[" in head and f.get("typed_from", [(starts,)])[0][0] < starts:
+            starts, further = f["typed_from"][0][0], True
+            head = s[starts:at]
+            count_scanned(len(head))
+            opens = _subscript_opens(head)
         if opens < 0:
             return
         if not text_and_one_more:
             text_and_one_more.append(s + "\n")
         opens += starts
         end = _subscript_end(text_and_one_more[0], opens, n)
-        subscripts_scanned[0] += (n if end < 0 else end) - opens
-        if subscripts_scanned[0] > SCAN_OF_SUBSCRIPTS_PER_CHARACTER_READ * n + LONG_TEXT:
-            raise unreadable()
+        count_scanned((n if end < 0 else end) - opens)
         if end > at and (s.startswith("=", end) or s.startswith("+=", end)):
             f["until"] = f["setting_ends"] = end
             if not further:
