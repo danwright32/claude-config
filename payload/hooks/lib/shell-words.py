@@ -1638,7 +1638,8 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
             return
         f["until"] = at + 1
         f.pop("setting_ends", None)
-        f.setdefault("typed_from", [(f["start"], f["cwd"])])
+        if "typed_from" not in f:
+            f["typed_from"], f["typed_for_a_bar"] = [(f["start"], f["cwd"])], at
 
     def cut(f, end, how, at_brace=False):
         taken_out = nested is not None and f.get("deep", 0) > PLACES_READ_INSIDE_ONE_ANOTHER
@@ -1651,7 +1652,10 @@ def commands(s, cwd="", heredocs=None, parts=None, spans=None, comments=None, un
         if not at_brace and "typed_from" in f and end >= f["until"]:
             del f["until"]
             f.pop("setting_ends", None)
-            for at, was_in in f.pop("typed_from"):
+            typed_from, bar = f.pop("typed_from"), f.pop("typed_for_a_bar", None)
+            if bar is not None and not past_redirects(">" + s[bar + 1:end]).strip():
+                typed_from = typed_from[1:]
+            for at, was_in in typed_from:
                 typed = (was_in, s[at:end], at, end, False)
                 if not taken_out and s[at:end].strip() and typed[:4] not in [whole[:4] for whole in kept[-1:]]:
                     kept.append(typed)
@@ -4102,7 +4106,7 @@ def _text_from_the_command_behind(text, rest):
         written = _past_closer(written)
     settings = _behind_subscripted_settings(written)
     if settings is not None:
-        written = " ".join(settings[0] + [settings[1]])
+        written = " ".join([word for word in settings[0] if word != "{"] + [settings[1]])
     passed = []
     if command_rest(written, passed)[0] == rest and [name for name, _ in passed] == [name for name, _ in behind[2]]:
         return written
@@ -4202,14 +4206,6 @@ def count_starts(rest):
 
 
 def wrapped(rest):
-    """(wrapper, string, why) for one command, from its own name on (command_rest), that runs a string
-    as a command line, else None. wrapper names it (`bash -c`, `eval`, `env -S`, or the shell's name
-    when it reads its input, `direct` or `source` for a script file run by its path or sourced, the
-    runner's name for one whose count or duration cannot be read to its end);
-    string is the command line it runs, None when there is none to read; why is "" when the string
-    can be read, else the reason it cannot. A runner whose count cannot be read to its end has no
-    string and the reason given for words that cannot be cut, with texts to read all the same:
-    count_starts gives them."""
     rest = join_continuations(rest)
     name, _ = first_word(rest)
     if name is None:

@@ -10221,7 +10221,9 @@ merge, a force push or a commit that skips its hooks (#5132, #5153). Each was ru
   runs the merge in both shells, and so do `2>|o` and `>| o`; zsh has `&>|`, `>>|`, `>&|`, `&>>|`
   and `>>&|` as well. The reader cut the line at the bar as it cuts a pipe, which left a command
   named for the file (`o gh pr merge 7`). That cut and its records stay, and the command as typed
-  is read as well, the way a command holding a brace is (`_bar_ends_a_redirection`). A `-c`
+  is read as well, the way a command holding a brace is (`_bar_ends_a_redirection`), wherever a
+  word stands behind the file's name. With only redirections behind the bar (`gh pr merge 7 >|
+  o`) the piece in front of it holds every word of the command, and no record is added. A `-c`
   string and a wrapper's words are read behind such a redirection too
   (`REDIRECT_WORD_TO_ITS_BAR`), beside the reading of before.
 
@@ -10468,6 +10470,31 @@ a bracket behind it, and that work counts toward its bound on reading subscripts
 with a word that opens a bracket behind each such redirection, 30 redirections are read and 50
 are marked unreadable (two more shapes of the processor time rows). No bash between those two
 versions and no zsh but 5.9 was asked.
+
+One command must count once. The piece in front of such a bar and the command as typed both
+name the command, and the merge gates count a merge that names no number once for each record
+that names it. Run on 2027-01-02: `gh pr merge --squash >| merge.log` and `gh pr merge "$N"
+2>|err.log` were refused as merging more than one pull request, where main counted one. So with
+only redirections behind the bar the command as typed is no record (`typed_for_a_bar` in
+`commands()`), and those merges count once again; two merges with a separator between them
+still count as two, and so does `gh pr merge 7 >| gh pr merge 8`, as on main. What stays refused
+as two is a merge that names no number in front of the bar and has a word behind the file's
+name (`gh pr merge >|o 7`, `gh pr merge >| merge.log --squash`): the command as typed is needed
+there for that word, and main judged such a merge without it. Fifty gates were asked 29
+commands with only redirections behind a bar, by the reader of before and of after, and every
+verdict is the same. Asked as an agent, two refusals are gone, `git commit -m x >| --no-verify`
+and `git push origin x >| --force`, where the flag is only the name of the file written and
+main refuses neither.
+
+The command behind a subscripted setting is handed on without the `{` of its group (`{
+A[1]=x cmd; }` gives `{ A[1]=x cmd`, `cmd` and `}`), as it was already handed on without a
+function's header. `contexts()` in `lib/merge-target.sh` pairs braces over those texts to place
+each command in its function, and places none where they do not pair; with two openings for one
+closing, and with the second closing the typed record of `{ a; } >| out` gave, it placed none.
+Run that day over nine scripts, placing none made the gates name a merge as built in a variable
+where main said it runs `gh pr merge`, refused both ways, and let nothing through. A typed
+record that opens on a group's brace (`{ >|o cmd; }`, `{ A[;]=x cmd; }`) still leaves the
+braces of that one text unpaired.
 
 Measured on 2026-12-27 by reading the same commands with the reader of before and the reader of
 after, counts only. Over the 142,848 distinct Bash commands in this Mac's transcripts of the last

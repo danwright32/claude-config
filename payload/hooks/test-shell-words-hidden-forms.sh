@@ -1545,6 +1545,106 @@ for g in $merge_gates; do
 done
 if [ "$refusing" -ge 1 ]; then pass; else fail "control: no merge gate refused the merge typed plainly in this world, so no form was compared with it"; fi
 
+echo "hidden forms: one merge with a redirection that ends on a bar behind it is one merge at the merge gates (#5132)"
+
+merges_more_than_one() { mt_merge_span_why "$1" "$FEAT" >/dev/null 2>&1; }
+if merges_more_than_one 'gh pr merge --squash'; then fail "control: the merge gates count more than one pull request in the merge typed plainly"; else pass; fi
+if merges_more_than_one 'gh pr merge --squash; gh pr merge --squash'; then pass; else fail "control: the merge gates count one pull request in two merges that name no number, so the rows below say nothing"; fi
+ONE_MERGE_WITH_ONLY_REDIRECTIONS_BEHIND_THE_BAR=(
+  'gh pr merge --squash >| merge.log'
+  'gh pr merge --squash >|merge.log'
+  'gh pr merge "$N" 2>|err.log'
+  'gh pr merge --squash >| out 2>| err'
+  'gh pr merge --squash >| out 2>&1'
+  'gh pr merge --squash &>| merge.log'
+  'gh pr merge --squash >| "$LOG"'
+  '{ gh pr merge --squash >| merge.log; }'
+  'if true; then gh pr merge --squash >| merge.log; fi'
+  'gh pr merge --squash >| merge.log && gh pr view 7'
+  "bash -c 'gh pr merge --squash >| merge.log'"
+  "zsh -c 'gh pr merge --squash >>| merge.log'"
+)
+for c in "${ONE_MERGE_WITH_ONLY_REDIRECTIONS_BEHIND_THE_BAR[@]}"; do
+  if mt_is_pr_merge "$c" "$FEAT"; then pass; else fail "the merge gates' reader did not read a merge in [$c]"; fi
+  if merges_more_than_one "$c"; then fail "the merge gates count more than one pull request in the one merge of [$c]"; else pass; fi
+done
+TWO_MERGES_WITH_SUCH_A_REDIRECTION=(
+  'gh pr merge 7 >| merge.log; gh pr merge 8 >| merge.log'
+  'gh pr merge --squash >| merge.log; gh pr merge --squash >| merge.log'
+  'gh pr merge 7 >| merge.log && gh pr merge 8 2>| err.log'
+  'gh pr merge --squash >| merge.log | gh pr merge --squash'
+  'gh pr merge --squash >| "$(gh pr merge 8)"'
+)
+for c in "${TWO_MERGES_WITH_SUCH_A_REDIRECTION[@]}"; do
+  if merges_more_than_one "$c"; then pass; else fail "the merge gates count one pull request in the two merges of [$c]"; fi
+done
+COUNTED_AS_TWO_ON_MAIN_AND_STILL='gh pr merge 7 >| gh pr merge 8'
+if merges_more_than_one "$COUNTED_AS_TWO_ON_MAIN_AND_STILL"; then pass; else fail "the merge gates counted two pull requests in [$COUNTED_AS_TWO_ON_MAIN_AND_STILL] before this reading, and no longer do"; fi
+MORE_THAN_ONE='merges more than one pull request'
+out="$(gate block-red-merge.sh "$FEAT" "${TWO_MERGES_WITH_SUCH_A_REDIRECTION[0]}")"
+if holds "$out" "$MORE_THAN_ONE"; then pass; else fail "control: block-red-merge.sh does not say [$MORE_THAN_ONE] of [${TWO_MERGES_WITH_SUCH_A_REDIRECTION[0]}], so the rows below say nothing: $out"; fi
+for c in "${ONE_MERGE_WITH_ONLY_REDIRECTIONS_BEHIND_THE_BAR[@]:0:3}"; do
+  out="$(gate block-red-merge.sh "$FEAT" "$c")"
+  if holds "$out" "$MORE_THAN_ONE"; then fail "block-red-merge.sh refuses the one merge of [$c] as more than one pull request: $out"; else pass; fi
+done
+
+echo "hidden forms: the braces the merge gates pair to place each command in its function (#5132)"
+
+python3 -B - "$HOOK_DIR" > "$WORK/placed.tsv" 2> "$WORK/placed-err.txt" <<'PY'
+import importlib.util
+import re
+import sys
+
+hooks = sys.argv[1]
+spec = importlib.util.spec_from_file_location("shell_words", hooks + "/lib/shell-words.py")
+sw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sw)
+source = open(hooks + "/lib/merge-target.sh").read()
+pattern = re.search(r"^FDEF = .*\n", source, re.M)
+function = re.search(r"^def contexts\(ts\):\n(?:[ \t]+.*\n)+", source, re.M)
+if not pattern or not function:
+    print("FAIL\tcontexts() or FDEF was not found in lib/merge-target.sh, so no placing was asked of them")
+    sys.exit(0)
+space = {"re": re}
+exec(pattern.group(0) + function.group(0), space)
+PLACED = [
+    ("control", "f() { true; }; f", ["f", "", ""]),
+    ("control", "{ true; }", ["", ""]),
+    ("control", "{ true", [None]),
+    ("row", "{ A[1]=x true; }", ["", "", ""]),
+    ("row", "{ B=1 A[1]=x true; }", ["", "", ""]),
+    ("row", "f() { true; }; { A[1]=x true; }; f", ["f", "", "", "", "", ""]),
+    ("row", "{ true; } >| out", ["", "", ""]),
+    ("row", "{ true; } 2>|out", ["", "", ""]),
+    ("row", "f() { true; } >| out; f", ["f", "", "", ""]),
+    ("row", "{ true >| out; }", ["", "", ""]),
+    ("row", "f() { true >| out; }; f", ["f", "f", "", ""]),
+]
+for kind, line, placed in PLACED:
+    texts = [text.strip() for _, text, _, _, _ in sw.every_command(line)]
+    got = space["contexts"](texts)
+    print("%s\t%s: the commands of [%s] are placed %r, not %r (its commands: %r)" % (
+        "ok" if got == placed else "FAIL", kind, line, got, placed, texts))
+AS_BEFORE_THE_TYPED_RECORD = [
+    ("gh pr merge --squash >| merge.log", ["gh pr merge --squash >", "merge.log"]),
+    ("gh pr merge --squash >| out 2>| err", ["gh pr merge --squash >", "out 2>", "err"]),
+    ("{ true; } >| out", ["{ true", "} >", "out"]),
+]
+for line, pieces in AS_BEFORE_THE_TYPED_RECORD:
+    texts = [text.strip() for _, text, _, _, _ in sw.every_command(line)]
+    print("%s\trow: [%s], with only redirections behind its bar, is read as %r, not its pieces alone %r" % (
+        "ok" if texts == pieces else "FAIL", line, texts, pieces))
+PY
+placed_rc=$?
+if [ "$placed_rc" -eq 0 ]; then pass; else fail "the placing did not run to its end: python exited $placed_rc: $(tail -3 "$WORK/placed-err.txt" | tr '\n' ' ')"; fi
+placed_rows=0
+while IFS=$'\t' read -r verdict what; do
+  [ -n "$verdict" ] || continue
+  placed_rows=$((placed_rows + 1))
+  if [ "$verdict" = ok ]; then pass; else fail "$what"; fi
+done < "$WORK/placed.tsv"
+if [ "$placed_rows" -eq 14 ]; then pass; else fail "the placing printed $placed_rows rows, not the 14 it makes"; fi
+
 echo "hidden forms: the folder the merge gates judge a merge in, behind a cd in these forms (#5132)"
 
 mkdir -p "$FEAT/sub"
