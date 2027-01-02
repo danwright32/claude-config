@@ -5188,6 +5188,15 @@ What #6204 changed, so the rest of this section reads true:
   change merged before it into a gap in the dev update. A reason that says nothing is a short list
   of placeholder words plus a reason holding no letter or digit (the builder's). No length floor
   was set, because no real reason had been written to measure one against (L172).
+- **Sessions read the rule in one file, and no channel is said aloud (#6206).** The gate refuses at
+  the merge, the last moment to learn a post was owed, so the question is also asked at discovery or
+  planning and when the pull request is written. `skills/milestone/ANNOUNCING.md` holds it and every
+  other instruction points there, because the feature interview still said the wording needed his
+  approval after #6204 removed that. Its two examples are put to the gate by a test, since an example
+  is copied more faithfully than the rule beside it (L562). Until then the interview said nothing
+  where a repository named no channel, so a change to what people do in an app could ship with Dan
+  never hearing that nobody would be told; now that is one line to him. Whether a whole feature is
+  announced is still his answer (#3669).
 - **The answer is one line, read as GitHub shows the description** (review of #6204). The first
   build joined every line under the heading into the reason, so a bare `No` passed whenever the
   block was last: the session link every description here ends with became its reason. Now the

@@ -6,6 +6,10 @@ trigger: /pennie-dev-update
 
 # /pennie-dev-update
 
+Run this only when Dan asks for it. Telling agents about a change does not depend on this skill:
+each pull request settles that itself (`~/.claude/skills/milestone/ANNOUNCING.md`), and its post
+becomes a Slack draft once the change is live, whether or not a dev update is ever run.
+
 Two jobs, run together every time:
 
 1. **Draft the post.** What shipped and reached production since the last update, written for
