@@ -1979,7 +1979,8 @@ def night_client(finding):
     return None
 
 
-FETCHER_FLAGS_WITH_NO_VALUE = ("-y", "--yes", "--no-install", "--quiet", "--silent", "--prefer-offline", "--bun", "--")
+FETCHER_FLAGS_WITH_NO_VALUE = ("-y", "--yes", "--no", "--no-install", "-q", "--quiet", "-s", "--silent", "--verbose",
+                               "--offline", "--prefer-offline", "--bun", "--")
 
 
 def _past_fetchers(words, fetchers=FETCHERS):
@@ -2144,8 +2145,8 @@ GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
 GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
 SHELL_RUNS_OR_WRITES = re.compile(r"[()\[\]{}^#$!`<>]")
 QUOTED = "\0"
-FILLED_IN_FROM_FILE_NAMES = re.compile(r"[*?\[]")
 PATTERN_MAY_BECOME_AN_OPTION = re.compile(r"(?:^|\s)(?:[-" + QUOTED + r"]\S*)?[*?]")
+THE_SHELL_WRITES_THE_WORD = re.compile(r"[\[{(^]|\S#")
 
 
 def _is_up(words):
@@ -2155,6 +2156,11 @@ def _is_up(words):
 
 def _redirects(text):
     return bool(REDIRECT.search(QUOTED_SPAN.sub("", text)))
+
+
+def _a_word_may_become_a_flag(sent):
+    unquoted = QUOTED_SPAN.sub(QUOTED, sent)
+    return bool(THE_SHELL_WRITES_THE_WORD.search(unquoted) or PATTERN_MAY_BECOME_AN_OPTION.search(unquoted))
 
 
 def _runs_nothing_it_is_handed(text, sw):
@@ -2199,7 +2205,7 @@ def _not_local(command, sw, cwd):
             rest, settings = sw.command_rest(text, runners)
             sent = strip_redirects(rest)
             words = _past_fetchers(sw.command_words(sent))
-            if words and _base(words[0]) == "supabase" and FILLED_IN_FROM_FILE_NAMES.search(QUOTED_SPAN.sub(QUOTED, sent)):
+            if words and _base(words[0]) == "supabase" and _a_word_may_become_a_flag(sent):
                 faults.append((NOT_ITS_OWN_COMMAND, shown))
                 continue
             if not words or any("$" in w or "`" in w for w in words) or _base(words[0]) != "supabase":

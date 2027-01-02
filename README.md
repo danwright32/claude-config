@@ -26005,9 +26005,11 @@ What the reader counts as deleting, and as a change it cannot tell:
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
   goes ahead. A run is read through `npx`, `bunx`, `pnpx` or `pnpm dlx` past one flag at most, and
   only one on the list `FETCHER_FLAGS_WITH_NO_VALUE`: any other may take `supabase` as its value and
-  run the next word as the package (`pnpx -C supabase migration up`). A run with a file name pattern
-  outside quotes is not taken to stay on this Mac, since a file named `--linked` turns `--linke?`
-  into a target. Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
+  run the next word as the package (`pnpx -C supabase migration up`). A run with a brace,
+  a parenthesis, a bracket, a `^` or a `#` inside a word, outside quotes, is not taken to stay on
+  this Mac, since zsh writes `--linke{d..d}` as `--linked`; nor is one with a `*` or `?` in a word
+  that starts with it, a dash or a quote, since a file named `--linked` turns `--linke?` into a
+  target (`--workdir apps/*` cannot, and goes ahead). Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
   status` with no target flag and no redirection, and beside a command that runs nothing it is handed even where its
   words name a client: `cd`, `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`,
   `status`, `diff` or `commit` (the lists beside `_not_local` in `db-write-calls.py`). Such a

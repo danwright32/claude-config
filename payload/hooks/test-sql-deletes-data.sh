@@ -766,7 +766,7 @@ run "a migration up behind a pnpx flag that takes a value is not read as local" 
 run "nor is one behind a package pnpx is told to fetch by -p" 'refuse|False|*' "pnpx -p x supabase migration up"
 for fetcher in npx pnpx bunx "pnpm dlx"; do
   run "a migration up through $fetcher at a version written as a number goes ahead" "$PASSES" "$fetcher supabase@2.1.0 migration up"
-  for flag in -y --yes --no-install --quiet --silent --prefer-offline --bun; do
+  for flag in -y --yes --no --no-install -q --quiet -s --silent --verbose --offline --prefer-offline --bun; do
     run "a migration up through $fetcher behind a flag known to take no value goes ahead: $flag" "$PASSES" "$fetcher $flag supabase migration up"
   done
   for flag in --package=x -p=x --call=x -c --shell-mode -p --package --call -C --dir --filter --reporter -w --workspace --cwd --registry --not-a-flag-we-know; do
@@ -807,10 +807,22 @@ supabase migration up --linke[d]
 mkdir -p -- --linked && supabase migration up --linke?
 npx supabase migration up *
 supabase start && supabase migration up "--linke"?
+git add supabase && supabase migration up --linke{d..d}
+supabase migration up --linke{d..d}
+pnpx supabase migration up --linke{d..d}
+supabase migration up {--linked,}
+supabase migration up --linked(N)
+supabase migration up apps(N)
+supabase migration up --linke^x
+supabase migration up --linkedd#
+supabase migration up --workdir apps/[ab]
 FILLED
 run "a run in braces is still read as the run it holds" "$PASSES" "{ supabase migration up; }"
 run "and so is one in a subshell" "$PASSES" "(supabase migration up)"
 run "and one whose output goes to a file" "$PASSES" "supabase migration up > out.txt"
+run "and one with a comment after it" "$PASSES" "supabase migration up # apply it here"
+run "and one with a pattern that starts with a plain folder name, which cannot become a flag" "$PASSES" "supabase migration up --workdir apps/*"
+run "and one with a pattern inside quotes" "$PASSES" "supabase migration up --workdir 'apps/{a}'"
 run "a migration up through npx behind a double dash goes ahead" "$PASSES" "npx -- supabase migration up"
 run "a harmless command with a variable in it is said to be beside the run, which is its own command" 'refuse|False|True|run supabase migration up|*another command in the call names a database client (echo "supabase $TARGET")*' 'echo "supabase $TARGET" && supabase migration up'
 run "a run handed to a shell in one quoted word is said to be run by another program, not to be beside one" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "pnpx -c 'supabase migration up --linked'"
