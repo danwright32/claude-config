@@ -824,7 +824,7 @@ run "and one with a comment after it" "$PASSES" "supabase migration up # apply i
 run "and one with a pattern that starts with a plain folder name, which cannot become a flag" "$PASSES" "supabase migration up --workdir apps/*"
 run "and one with a pattern inside quotes" "$PASSES" "supabase migration up --workdir 'apps/{a}'"
 run "a migration up through npx behind a double dash goes ahead" "$PASSES" "npx -- supabase migration up"
-run "a harmless command with a variable in it is said to be beside the run, which is its own command" 'refuse|False|True|run supabase migration up|*another command in the call names a database client (echo "supabase $TARGET")*' 'echo "supabase $TARGET" && supabase migration up'
+run "a harmless command with a variable in it is said to make the call more than plain words, and the run is not said to be another program's" 'refuse|False|True|run supabase migration up|*holds more than plain words*send `supabase migration up` alone*' 'echo "supabase $TARGET" && supabase migration up'
 run "a run handed to a shell in one quoted word is said to be run by another program, not to be beside one" 'refuse|False|True|run supabase migration up|*not sent as its own command*' "pnpx -c 'supabase migration up --linked'"
 run "a migration up of the linked project beside another command is said to go to one that is not on this Mac" 'refuse|False|True|run supabase migration up|*not on this Mac (it carries --linked)*' "supabase start && supabase migration up --linked"
 while IFS= read -r beside; do
@@ -850,6 +850,10 @@ git diff supabase/migrations && supabase migration up
 git diff --stat supabase/migrations/*.sql && supabase migration up
 ls supabase/* && supabase migration up
 git commit -m "*** supabase? ***" && supabase migration up
+cd supabase && supabase migration up 2>&1
+cd supabase || true; supabase migration up
+pnpx supabase migration up --workdir apps/*
+pnpx supabase migration up --workdir "my apps/one" 2>&1
 RUNS
 while IFS= read -r beside; do
   [ -n "$beside" ] || continue
@@ -927,6 +931,26 @@ echo psql^a && supabase migration up
 echo psql# && supabase migration up
 echo psql <<< x && supabase migration up
 echo psql < x && supabase migration up
+pnpx supabase migration up >| f --linked
+pnpx supabase migration up <-> --linked
+pnpx supabase migration up > out.txt
+git add supabase && supabase migration up <-> --linked
+git add supabase && supabase migration up >| f --linked
+git add supabase && supabase migration up >! f --linked
+git add supabase && supabase migration up > .git/hooks/pre-commit
+git add supabase && supabase migration up =ls
+git add supabase && supabase migration up ~name
+git add supabase && supabase migration up \--workdir x
+git add supabase && supabase migration up "$X"
+cd supabase & supabase migration up
+echo supabase | supabase migration up
+supabase start && supabase config push migration up
+supabase start && supabase functions deploy migration up
+supabase start && supabase secrets set migration up
+supabase config push migration up && supabase migration up
+supabase migration up >| f --linked
+supabase migration up >! f --linked
+supabase migration up <-> --linked
 supabase start -x studio --linked && supabase migration up
 supabase start -x studio db push && supabase migration up
 supabase -x start db push && supabase migration up
@@ -946,7 +970,7 @@ SET_IN_FRONT='cd supabase && SUPABASE_DB_URL=postgres://h/d supabase migration u
 run "a migration up with a setting in front, in a call that names a client outside the run, is refused in words that are true of it" 'refuse|False|True|run supabase migration up|*a setting or another program in front of it (SUPABASE_DB_URL=postgres://h/d supabase migration up)*names a database client outside the run*send `supabase migration up` alone*' "$SET_IN_FRONT"
 lacks "and it is not said to be beside a command the reader does not know" "does not know to reach no database" Bash "$(bash_in "$SET_IN_FRONT")" "$PROJ" "$NONE_T"
 run "a migration up with a setting in front and nothing else in the call goes ahead, as it did" "$PASSES" "SUPABASE_X=1 supabase migration up"
-run "a migration up beside an echo that writes a file is refused as beside a command that names a client" 'refuse|False|True|run supabase migration up|*another command in the call names a database client (echo supabase > out.txt)*not one this reader knows to reach no database*' "echo supabase > out.txt && supabase migration up"
+run "a migration up beside an echo that writes a file is refused, as a call that holds more than plain words" 'refuse|False|True|run supabase migration up|*names a database client outside the run*holds more than plain words*redirection*' "echo supabase > out.txt && supabase migration up"
 run "a delete sent by db query through bunx at a named version is refused" 'refuse|True|False|run a statement with db query|*' "bunx supabase@latest db query --linked 'delete from runs'"
 run "a package that only starts with a client's name is not read as the client" "$PASSES" "npx supabase-to-zod@latest --input types.ts"
 run "a host that ssh is given a client's name as the user of is not read as the client, and the command line after it is" 'refuse|True|False|run a statement with psql|*' "ssh supabase@db.example.com \"psql -c 'delete from runs'\""

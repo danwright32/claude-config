@@ -726,6 +726,11 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
                                "reach no database (" + shown + "), in a call that also names a database client "
                                "outside the run: this reader lets that stand only where it knows every command in "
                                "the call; send `supabase migration up` alone", False, True)
+            if kind == calls.NOT_PLAIN:
+                return _refuse("run supabase migration up", "the call names a database client outside the run, or runs "
+                               "it through pnpx, and holds more than plain words: a variable, a redirection, a "
+                               "bracket or another character the shell acts on, which this reader does not follow "
+                               "there; send `supabase migration up` alone", False, True)
             return _refuse("run supabase migration up", "it is not sent as its own command: another program or a "
                            "shell runs it, or its words are filled in as it runs" + (" (" + shown + ")" if shown else "")
                            + ", so which database it goes to could not be told; send `supabase migration up` alone, "

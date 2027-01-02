@@ -26009,18 +26009,21 @@ What the reader counts as deleting, and as a change it cannot tell:
   a parenthesis, a bracket, a `^` or a `#` inside a word, outside quotes, is not taken to stay on
   this Mac, since zsh writes `--linke{d..d}` as `--linked`; nor is one with a `*` or `?` in a word
   that starts with it, a dash or a quote, since a file named `--linked` turns `--linke?` into a
-  target (`--workdir apps/*` cannot, and goes ahead). Since #6106 a run on this Mac stays exempt beside `supabase start` or `supabase
-  status` with no target flag and no redirection, and beside a command that runs nothing it is handed even where its
-  words name a client: `cd`, `echo`, `printf`, `pwd`, `true`, `ls`, `mkdir`, `sleep`, and `git add`,
-  `status`, `diff` or `commit` (the lists beside `_not_local` in `db-write-calls.py`). Such a
-  command counts only by its bare name, with the git subcommand as its next word, with no `$` or
-  backtick anywhere in it, quoted or not, and with no redirection, bracket, brace, `^`, `!` or `#`
-  outside quotes, so one that writes a file (`echo ... > .git/hooks/pre-commit`) or runs its words (zsh's `*(e:'...':)`) does
-  not; nor does one with a file name pattern that could become an option (a word that starts with
-  the pattern, a dash or a quote, as `--outpu?=...` does), a `printf -v`, which sets a variable, or a git command with `--output` or
-  `--ext-diff`, whole or shortened, which writes a file or runs a program. Once the call names a
-  client outside the run that way, every other command in it must be on those lists or a run on
-  this Mac, so a function or an alias made in the call cannot stand in for one, and each run must
+  target (`--workdir apps/*` cannot, and goes ahead); nor is one in a call that holds `>|`, `>!` or
+  `<->`, which zsh and this reader take in different ways. Since #6106 a run on this Mac stays
+  exempt beside `supabase start` or `supabase status` with no target flag, and beside a command that
+  runs nothing it is handed even where its words name a client: `cd`, `echo`, `printf`, `pwd`,
+  `true`, `ls`, `mkdir`, `sleep`, and `git add`, `status`, `diff` or `commit` (the lists beside
+  `_not_local` in `db-write-calls.py`). Such a command counts only by its bare name, with the git
+  subcommand as its next word. A `printf -v`, which sets a variable, does not count, nor does a git
+  command with `--output` or `--ext-diff`, whole or shortened, which writes a file or runs a
+  program. A call that names a client outside the run that way, and one that runs it through `pnpx`,
+  must be plain words from end to end (`_is_plain`). That is a list of what may stand in it and not
+  of what may not, since each list of what may not missed a form: letters, digits and `_./:@=,+%-`,
+  a `~/` that opens a word, text in quotes with no `$`, backtick or (in double quotes) backslash, a
+  `*` or `?` that cannot become an option, and `&&`, `||`, `;`, a new line and `2>&1`. Once the call
+  names a client outside the run, every other command in it must be on those lists or a run on this
+  Mac, so a function or an alias made in the call cannot stand in for one, and each run must
   be sent bare, with no setting (`SUPABASE_DB_URL=...`) and no other program (`env`, `command`)
   in front of it. Anything else that names a client (another program, a script, a shell variable, a
   target flag) makes the whole call one that is not on this Mac, by day and at night.

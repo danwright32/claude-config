@@ -2137,14 +2137,17 @@ def plain_run(command, sw, cwd):
 
 
 NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, BESIDE_AN_UNKNOWN = "target", "through", "beside", "unknown"
-SET_IN_FRONT = "front"
+SET_IN_FRONT, NOT_PLAIN = "front", "plain"
 SUPABASE_REACHES_NO_DATABASE = (["start"], ["status"])
 START_AND_STATUS_VALUED = {"-x", "--exclude", "--override-name"}
 ARGUMENTS_ARE_DATA = ("cd", "echo", "printf", "pwd", "true", "ls", "mkdir", "sleep")
 GIT_ARGUMENTS_ARE_DATA = ("add", "status", "diff", "commit")
 GIT_WRITES_A_FILE_OR_RUNS_A_PROGRAM = ("--output", "--ext-diff")
-SHELL_RUNS_OR_WRITES = re.compile(r"[()\[\]{}^#$!`<>]")
 QUOTED = "\0"
+QUOTED_AS_WRITTEN = re.compile(r"'[^'$`\0]*'|\"[^\"$`\\\0]*\"")
+PLAIN_WORDS = re.compile(r"(?:[A-Za-z0-9_./:@=,+%*?\0 \t\n-]|(?<![^ \t\n])~/|(?<![^ \t\n])2>&1(?![^ \t\n;])|&&|\|\||;)*")
+SHELL_READS_ANOTHER_WAY = re.compile(r">[|!]|<\d*-\d*>")
+STARTS_WITH_EQUALS = re.compile(r"(?:^|\s)=")
 PATTERN_MAY_BECOME_AN_OPTION = re.compile(r"(?:^|\s)(?:[-" + QUOTED + r"]\S*)?[*?]")
 THE_SHELL_WRITES_THE_WORD = re.compile(r"[\[{(^]|\S#")
 
@@ -2154,8 +2157,10 @@ def _is_up(words):
     return any(list(pair) in LOCAL_BY_DEFAULT for pair in zip(words, words[1:]))
 
 
-def _redirects(text):
-    return bool(REDIRECT.search(QUOTED_SPAN.sub("", text)))
+def _is_plain(command):
+    unquoted = QUOTED_AS_WRITTEN.sub(QUOTED, command)
+    return bool("\0" not in command and PLAIN_WORDS.fullmatch(unquoted)
+                and not STARTS_WITH_EQUALS.search(unquoted) and not PATTERN_MAY_BECOME_AN_OPTION.search(unquoted))
 
 
 def _a_word_may_become_a_flag(sent):
@@ -2164,11 +2169,8 @@ def _a_word_may_become_a_flag(sent):
 
 
 def _runs_nothing_it_is_handed(text, sw):
-    unquoted = QUOTED_SPAN.sub(QUOTED, text)
-    if SHELL_RUNS_OR_WRITES.search(unquoted) or PATTERN_MAY_BECOME_AN_OPTION.search(unquoted):
-        return False
     words = sw.command_words(text)
-    if not words or any("$" in w or "`" in w for w in words):
+    if not words:
         return False
     git_run = sw.git_command(words)
     if git_run is not None:
@@ -2185,7 +2187,7 @@ def _abbreviates(word, flags):
 
 def _not_local(command, sw, cwd):
     here = cwd if isinstance(cwd, str) else ""
-    faults, local, named_outside, unknown, headed = [], False, False, None, None
+    faults, local, named_outside, through_pnpx, unknown, headed = [], False, False, False, None, None
     try:
         if sw.read_crudely(command, here):
             return [(NOT_ITS_OWN_COMMAND, "")]
@@ -2205,6 +2207,7 @@ def _not_local(command, sw, cwd):
             rest, settings = sw.command_rest(text, runners)
             sent = strip_redirects(rest)
             words = _past_fetchers(sw.command_words(sent))
+            through_pnpx = through_pnpx or words != _past_fetchers(sw.command_words(sent), FILES_ARE_READ_THROUGH)
             if words and _base(words[0]) == "supabase" and _a_word_may_become_a_flag(sent):
                 faults.append((NOT_ITS_OWN_COMMAND, shown))
                 continue
@@ -2218,10 +2221,9 @@ def _not_local(command, sw, cwd):
             if targets:
                 faults.append((NAMES_A_TARGET, targets[0]) if _is_up(path) else (BESIDE_A_CLIENT, shown))
                 continue
-            at = next((k for k, w in enumerate(path) if w in ("db", "migration", "migrations")), None)
-            if _flag_on(flags, "--local") or (at is not None and path[at:at + 2] in LOCAL_BY_DEFAULT):
+            if _flag_on(flags, "--local") or path[:2] in LOCAL_BY_DEFAULT:
                 local = True
-            elif not _redirects(text) and _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
+            elif _supabase_words(words, SUPABASE_VALUED | START_AND_STATUS_VALUED)[0] in SUPABASE_REACHES_NO_DATABASE:
                 named_outside = True
             else:
                 faults.append((BESIDE_A_CLIENT, shown))
@@ -2229,6 +2231,10 @@ def _not_local(command, sw, cwd):
         return [(NOT_ITS_OWN_COMMAND, "")]
     if not local:
         return faults or [(NOT_ITS_OWN_COMMAND, "")]
+    if SHELL_READS_ANOTHER_WAY.search(QUOTED_SPAN.sub(QUOTED, command)):
+        faults.append((NOT_ITS_OWN_COMMAND, ""))
+    if (named_outside or through_pnpx) and not _is_plain(command):
+        faults.append((NOT_PLAIN, ""))
     if named_outside and headed is not None:
         faults.append((SET_IN_FRONT, headed))
     if named_outside and unknown is not None:
@@ -2242,7 +2248,7 @@ def supabase_runs_local(command, sw, cwd):
 
 def why_up_is_not_local(command, sw, cwd):
     faults = _not_local(command, sw, cwd)
-    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, SET_IN_FRONT, BESIDE_AN_UNKNOWN):
+    for kind in (NAMES_A_TARGET, NOT_ITS_OWN_COMMAND, BESIDE_A_CLIENT, SET_IN_FRONT, BESIDE_AN_UNKNOWN, NOT_PLAIN):
         for fault in faults:
             if fault[0] == kind:
                 return fault
