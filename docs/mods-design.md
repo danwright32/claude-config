@@ -2856,16 +2856,18 @@ for one) is still asked once at bedtime and closed if unanswered.
   as having run.
   The folder named: a row's folder and branch are those its call was sent from, so they say
   nothing of a command that names the folder it acts in. `git -C /other push` held while `/other`
-  is on main would come off once the same words ran with `/other` on another branch. Such a call
-  keeps its row (`namesItsFolder`): git's `-C` as mod-kit's git reader hands it on, `--git-dir`
-  or `--work-tree` spelled before the subcommand (`gitSpellsNaming`), GIT_DIR or GIT_WORK_TREE
-  set anywhere in the call (`gitEnvNamed`), and by the program's name
-  `supabase --workdir`, `npm --prefix` and `-C`, `pnpm --dir` and `-C`, `yarn --cwd`,
-  `make --directory` and `-C`, and `wrangler --cwd`, each with its value joined by `=` too. `-C`
-  is read only for those programs and only before git's subcommand. The named folder is not
-  resolved and its branch not compared: keeping the row costs one question and loses nothing. A
-  merge names its pull request and `--repo`, which is no folder, so it still comes off, through
-  `merge-when-ready.sh` too.
+  is on main would come off once the same words ran with `/other` on another branch. So a call
+  keeps its row where any word of it could name a folder (`namesItsFolder`), whatever the
+  program or its launcher: an option whose name holds `dir`, `cwd`, `prefix`, `root`, `tree`,
+  `folder`, `path` or `config`; a short option or cluster holding `C`; a word that leads out of
+  the folder (it starts with `/`, `~` or `..`, holds one of those after `=`, or holds `/..` or
+  a `$`); and GIT_DIR or GIT_WORK_TREE set anywhere in the call (`gitEnvNamed`). It is one rule
+  and no list of programs, since a list lost `npx supabase --workdir` and `make -sC`. The
+  program's own path is not counted, nor any word of a merge named whole by its number and
+  repository, `merge-when-ready.sh` included. `project` is left out, since `--project-ref` and
+  `--project-name` name no folder. The named folder is never resolved: a word that only looks
+  like one keeps the row, which costs one question. Left open: a folder a program takes from
+  its own variable or settings file.
   The mark: a row kept as banned never comes off this way, whatever else it carries, and `banned`
   means one thing: Dan bans the action (`overnightWhy`). The reader's own refusal of a database
   change is kept with its mark and without `banned` (`keepRefused`), and every reader of a held

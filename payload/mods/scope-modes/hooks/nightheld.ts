@@ -1,5 +1,7 @@
-import { gitEnvNamed, gitSpellsNaming, type GitRead, type ReadCmd } from './gitplace.ts'
+import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
+import { gitEnvNamed, type ReadCmd } from './gitplace.ts'
 import { MODE_DEF } from './modes.ts'
+import { mergeRunOf } from './winddown.ts'
 import { PRIVATE_PAGE } from './mod-kit/deliver.ts'
 import { overnightData } from './overnightdata.ts'
 
@@ -148,22 +150,19 @@ export const oneCommandAlone = (raw: string, commands: readonly { words: string[
   return raw.trim().split(/\s+/).join(' ') === [...behind, ...only.words].join(' ')
 }
 
-const FOLDER_OPTION: ReadonlyMap<string, RegExp> = new Map([
-  ['supabase', /^--workdir(?:=|$)/],
-  ['npm', /^(?:-C|--prefix(?:=|$))/],
-  ['pnpm', /^(?:-C|--dir(?:=|$))/],
-  ['yarn', /^--cwd(?:=|$)/],
-  ['make', /^(?:-C|--directory(?:=|$))/],
-  ['wrangler', /^--cwd(?:=|$)/],
-])
+const COULD_NAME_A_FOLDER: readonly RegExp[] = [
+  /^--?[^=]*(?:dir|cwd|prefix|root|tree|folder|path|config)/i,
+  /^-[A-Za-z0-9]*C/,
+  /(?:^|=)(?:\/|~|\.\.)/,
+  /\/\.\.(?:\/|$)/,
+  /\$/,
+]
+type MayMerge = ReadCmd & { gh?: ModKitGh; mergeHelper?: ModKitGh }
+const mergeNamedWhole = (c: MayMerge): boolean => mergeRunOf(c.mergeHelper ?? (c.gh?.sub === 'pr' && c.gh.act === 'merge' ? c.gh : undefined))?.repo !== undefined
 
-export const namesItsFolder = (raw: string, commands: readonly (ReadCmd & { git?: GitRead })[]): boolean =>
+export const namesItsFolder = (raw: string, commands: readonly MayMerge[]): boolean =>
   gitEnvNamed(raw, commands) ||
-  commands.some(c => {
-    if (c.git) return c.git.dir !== undefined || gitSpellsNaming(c.words, c.git)
-    const option = FOLDER_OPTION.get(programName(c.words[0]))
-    return option !== undefined && c.words.some(word => option.test(word))
-  })
+  commands.some(c => !mergeNamedWhole(c) && [...(c.behind ?? []), ...c.words.slice(1)].some(word => COULD_NAME_A_FOLDER.some(names => names.test(word))))
 
 export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined
 

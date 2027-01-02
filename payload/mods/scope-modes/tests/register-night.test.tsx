@@ -1408,13 +1408,14 @@ test('asleep, a push that names the folder it acts in, held while that folder is
   expect(keptCalls(s)).toEqual([OTHER_PUSH])
 })
 
-const NAMES_A_FOLDER = ['supabase --workdir /repo db push', 'supabase db push --workdir=/repo']
+const NAMES_A_FOLDER = ['supabase --workdir /repo db push', 'supabase db push --workdir=/repo', 'npx supabase --workdir sub db push']
+const NAMES_NO_FOLDER = [DB_PUSH, 'npx supabase db push']
 
 test('asleep, a held database change that names the folder it acts in is still kept once it has run, while the same change naming none comes off (#6133)', withDeps, async ($, on) => {
   const s = stateWrites(on)
   const { w, clock } = world(on, { ...night(CLOSED_NIGHT), night: READERS['with no mark'] })
   await start($ as never, clock)
-  const sent = [...NAMES_A_FOLDER, DB_PUSH]
+  const sent = [...NAMES_A_FOLDER, ...NAMES_NO_FOLDER]
   for (const [k, words] of sent.entries()) expect({ words, said: await call($ as never, bash(words, `h${k}`)) }).toEqual({ words, said: expect.stringMatching(/^Blocked overnight: this would apply database changes with supabase db push/) })
   expect(keptCalls(s)).toEqual(sent)
   w.files[CURRENT] = asleepRecord({ repos: MAY_CHANGE_NIGHT })

@@ -1,7 +1,9 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
 import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, neverJudged, oneCommandAlone, outweighs, ranToItsEnd, wentToBackground, comesOffOnceRun, branchOfReading, namesItsFolder, type HeldDatabase } from '../hooks/nightheld.ts'
+import type { ModKitGh } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { pipeline } from './mod-kit/hooks/commands.ts'
+import { ghArgs } from './mod-kit/hooks/gh.ts'
 import { readCommands } from './read.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
@@ -306,63 +308,85 @@ describe('a database change held overnight keeps why it was held (#6116)', () =>
     expect(oneCommandAlone('gh pr merge 12', [])).toBe(false)
     expect(oneCommandAlone('gh pr merge 12', [{ words: ['gh', 'pr', 'merge', '12'] }, { words: ['true'] }])).toBe(false)
   })
-  test('a call that names the folder it acts in says nothing of the folder it was sent from, by an option of git, supabase, npm, pnpm, yarn, make or wrangler or by a git setting in front (#6133)', () => {
-    const names = (raw: string) => namesItsFolder(raw, readCommands(raw))
+  const names = (raw: string) => namesItsFolder(raw, readCommands(raw))
+  test('a call keeps its row where any word of it could name a folder, whatever the program, its launcher or the order of its words (#6133)', () => {
     for (const raw of [
       'git -C /other push',
-      'git -C ../other push',
-      'git -C /a -C b push',
-      'git --git-dir=/other/.git push',
-      'git --git-dir /other/.git push',
-      'git --work-tree=/other push',
-      'git --work-tree /other push',
-      'git -c --work-tree=/other push',
-      'git --git-dir push',
-      'GIT_DIR=/other/.git git push',
-      'GIT_WORK_TREE=/other git push',
-      'export GIT_DIR=/other/.git; git push',
-      'rtk git -C /other push',
-      'supabase --workdir /other db push',
-      'supabase db push --workdir=/other',
-      '/opt/homebrew/bin/supabase --workdir /other db push',
-      'npm --prefix /other run migrate',
-      'npm --prefix=/other run migrate',
-      'npm -C /other run migrate',
-      'pnpm -C /other run migrate',
-      'pnpm --dir /other run migrate',
-      'pnpm --dir=/other run migrate',
-      'yarn --cwd /other migrate',
-      'yarn --cwd=/other migrate',
-      'make -C /other deploy',
-      'make -C/other deploy',
-      'make --directory=/other deploy',
-      'make --directory /other deploy',
-      'wrangler deploy --cwd /other',
-      'wrangler --cwd=/other deploy',
+      'git -C sub push',
+      'git --git-dir=sub/.git push',
+      'git --git-dir sub/.git push',
+      'git --work-tree=sub push',
+      'git --work-tree sub push',
+      'git -c core.worktree=/other push',
+      'git -c core.worktree=~/other push',
+      'git -c core.worktree=../other push',
+      'GIT_DIR=sub/.git git push',
+      'GIT_WORK_TREE=sub git push',
+      'rtk git -C sub push',
+      'npx supabase --workdir sub db push',
+      'npx wrangler deploy --cwd sub',
+      'supabase --workdir sub db push',
+      'supabase db push --workdir=sub',
+      'yarn --cwd sub migrate',
+      'npm --prefix sub run migrate',
+      'cargo run --manifest-path sub/Cargo.toml',
+      'tool deploy --root sub',
+      'tool deploy --folder sub',
+      'wrangler deploy --config sub.toml',
+      'terraform -chdir=sub apply',
+      'docker compose --project-directory sub up -d',
+      'tool --workDir sub deploy',
+      'make -C sub deploy',
+      'make -Csub deploy',
+      'make -sC sub deploy',
+      'cargo -C sub build',
+      'git commit -C HEAD',
+      'tool deploy /other/app',
+      'bash /other/deploy.sh',
+      'bash ~/other/deploy.sh',
+      'tool deploy ../other',
+      'tool deploy --target=/other',
+      'tool deploy sub/../../other',
+      'tool deploy $TARGET',
+      'bash /opt/tools/merge-when-ready.sh 12 --squash',
+      'gh pr merge 12 --squash --body-file /other/notes.md',
+      'gh pr comment 12 --repo o/r --body-file /other/notes.md',
     ])
       expect({ raw, names: names(raw) }).toEqual({ raw, names: true })
+    expect(namesItsFolder('env -C sub supabase db push', [{ words: ['supabase', 'db', 'push'], behind: ['env', '-C', 'sub'] }])).toBe(true)
+    expect(namesItsFolder('env supabase db push', [{ words: ['supabase', 'db', 'push'], behind: ['env'] }])).toBe(false)
+    const merge = 'merge 12 --repo o/r --body-file /other/notes.md'.split(' ')
+    const readAs = (sub: string) => [{ words: ['gh', sub, ...merge], gh: { ...(ghArgs(['gh', 'pr', ...merge]) as ModKitGh), sub } }]
+    expect(namesItsFolder(`gh release ${merge.join(' ')}`, readAs('release'))).toBe(true)
+    expect(namesItsFolder(`gh pr ${merge.join(' ')}`, readAs('pr'))).toBe(false)
+  })
+  test('a call that names no folder still comes off: the program under its own path, an option that names something else, a path that stays inside, and a merge named whole by its number and repository (#6133)', () => {
     for (const raw of [
-      'git push',
-      'git push origin fix-1',
-      'git commit -C HEAD',
-      'git log -C --stat',
-      'gh pr merge 12 --repo o/r --squash',
-      'gh pr merge 12 -R o/r --squash',
-      'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/r --squash --delete-branch',
-      'bash /opt/claude/hooks/lib/merge-when-ready.sh 12 --squash',
-      'gh workflow run deploy.yml --repo o/r',
       'supabase db push',
       'supabase db push --linked',
-      'supabase db push -C /other',
-      'npm run migrate',
+      'npx supabase db push',
+      '/opt/homebrew/bin/supabase db push',
+      'supabase functions deploy hello --project-ref abcd',
+      'git push',
+      'git push origin main',
+      'rtk git push',
+      'gh workflow run deploy.yml --ref main',
+      'gh workflow run deploy.yml --repo o/r',
+      'gh workflow run deploy.yml -f note=prefix',
+      'gh workflow run deploy.yml --ref=path-fix',
+      'git -c push.default=current push',
+      'gh run rerun 12',
+      'wrangler deploy --env production',
+      'wrangler pages deploy dist --project-name site',
+      'npm run deploy',
       'yarn migrate',
-      'yarn -C /other migrate',
-      'wrangler deploy',
-      'wrangler deploy -C /other',
-      'curl -C - -O https://example.com/f',
-      'grep -C 3 push notes.txt',
-      'echo --workdir /other',
-      'cat --prefix',
+      'tool deploy sub/app',
+      'tool deploy ./app --dry-run',
+      'gh pr merge 12 --squash --repo o/r',
+      'gh pr merge 12 -R o/r --squash',
+      'gh pr merge 12 --repo o/r --squash --body-file /other/notes.md',
+      'bash ~/.claude/hooks/lib/merge-when-ready.sh 12 --repo o/r --squash --delete-branch',
+      'bash /opt/tools/merge-when-ready.sh 12 --repo o/r --squash',
     ])
       expect({ raw, names: names(raw) }).toEqual({ raw, names: false })
   })

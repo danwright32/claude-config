@@ -26509,7 +26509,7 @@ folder and branch it was held on, as one command alone, in the foreground, its r
 was not interrupted, and with the same words not held again while it ran. So the row stays for
 the morning where another guard refused the call, it failed, it went to the background or to a
 program that returns at once (`tmux`, `open`), it ran in a pipe or a chain or on another branch,
-it names the folder it acts in (`git -C`, `supabase --workdir`, `npm --prefix`), or it was still
+any word of it could name a folder (`-C`, `--workdir`, a path leading out), or it was still
 running when sleep mode ended. Two kinds never come off this way: an action you ban while you
 sleep, and a database change the reader judged, since the same words can push other migrations
 later. The morning drops a row whose pull request GitHub shows merged only where the call's
