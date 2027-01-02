@@ -59,6 +59,9 @@ The label is `changelog/visible`. The pull request carries the sentence for mana
 
 A change nobody would notice is `changelog/technical` or `changelog/none`, which need no answer.
 
+To turn a no into a yes, take the `## Agents` part out, write the post, then change the label. The
+merge refuses a no beside the announce label.
+
 ## When to ask it
 
 1. **At discovery or planning.** For a feature, whether it is announced is Dan's answer, to the

@@ -15,7 +15,8 @@ where a pull request touches a checked area with no passing verification run at 
 session runs one and merges after its record is posted (claude-config#5226).
 
 Before the same merge, settle whether agents should be told about what the pull request changes, as
-`~/.claude/skills/milestone/ANNOUNCING.md` says, and put the answer in its description.
+`~/.claude/skills/milestone/ANNOUNCING.md` says. Where the repository announces, the answer goes in
+its description; where it does not, a yes is one line to Dan.
 
 If there is an open PR for the work just finished:
 1. Wait for CI and merge in one step, through the shared watcher, run from a checkout of the

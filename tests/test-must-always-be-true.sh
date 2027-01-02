@@ -15,6 +15,8 @@
 #                rule beside it (L562)
 #   one home     the five skills that produce or consume the list point at that file and none of
 #                them spells the list's lines out again
+# The rule on telling agents about a change is held the same way, in skills/milestone/ANNOUNCING.md,
+# and its two examples are put to the merge gate's own judge (claude-config#6206).
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/../payload/hooks/lib/suite-deadline.sh" || {
