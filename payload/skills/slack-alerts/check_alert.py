@@ -181,8 +181,9 @@ def refuse_absent_names(forms, *shown):
     for name, written in forms.items():
         standing = re.compile("(?<![A-Za-z0-9])(?:" + "|".join(re.escape(form) for form in written) + ")(?![A-Za-z0-9])")
         if not any(standing.search(line) for line in lines):
-            raise NamesError(f"the listed name {json.dumps(name, ensure_ascii=False)} does not stand on any one line of the "
-                             "message outside its code block; list each name as the message shows it")
+            quoted = json.dumps(name, ensure_ascii=False).translate({code: f"\\u{code:04x}" for code in (0x85, 0x2028, 0x2029)})
+            raise NamesError(f"the listed name {quoted} does not stand on any one line of the message outside "
+                             "its code block; list each name as the message shows it")
 
 
 def is_only_a_name(line, forms):

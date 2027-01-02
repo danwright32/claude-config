@@ -692,6 +692,15 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(done.stdout, "")
         self.assertEqual(len(done.stderr.strip().split("\n")), 1, done.stderr)
 
+    def test_a_refused_name_holding_any_line_break_is_still_quoted_on_one_line(self):
+        for code in (0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029):
+            with self.subTest(code=hex(code)):
+                name = f"Reconcile each{chr(code)}signature twice"
+                done = self.with_names(json.dumps([name]).encode(), alert(LEAD, DOT + STEPS[0]))
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertEqual(len(done.stderr.splitlines()), 1, ascii(done.stderr))
+                self.assertTrue(done.stderr.startswith("check_alert.py: names: "), ascii(done.stderr))
+
     def test_a_names_file_that_is_not_a_list_of_texts_exits_2(self):
         for written in (b"", b"Maya Ortiz, Sam Whitfield", b'"Maya Ortiz"', b'{"names": ["Maya Ortiz"]}', b'[["Maya Ortiz"]]',
                         b"[4]", b"null", b'[""]', b'["Maya \xff"]', b"[" * 200000):
