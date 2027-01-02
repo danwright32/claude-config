@@ -286,6 +286,13 @@ which names the work repositories the manager update covers and the account that
 so it stays out of this public repository (#1526). The skill's scripts and the changelog merge gate
 read it through one reader, `hooks/lib/dev-update-registry.js`, and refuse, naming that path and
 what goes in it, when a Mac has none. It used to travel as `skills/pennie-dev-update/repos.json`.
+An entry may say `"managerUpdate": false`, which leaves that app out of the managers' update for
+good while it goes on using the changelog labels and announcing to agents (#6205): `gather.js`
+reads its finished milestones and nothing else of it, and nothing at all where it does not
+announce. `lint-post.js` refuses its name, as whole words, in the opener, in a launch line
+("Including the launch of ...") wherever it stands, and as a heading of its own. It does not check
+the lines of items, where the name can be an ordinary word. Left off, or `true`, the app is in the
+update as before; anything else refuses the run.
 A file that leaves the payload is deleted from every Mac by the next pull, so `claude-sync` lists
 such files in `MOVED_TO_LOCAL`: each apply first moves the old copy to its local name (setting it
 aside beside the local one if both exist and differ), and the old name is never sent or deleted
@@ -4146,44 +4153,83 @@ record and the transcripts are files on a Mac the session can write; a label put
 hook cannot read (a variable, a file, a script, an alias, a wrapped `gh api`), which still cannot
 merge; and an approval given on one Mac, which the other does not know and asks for again.
 
-#### An approved announcement is owed as a Slack draft until it is settled (#3667)
+#### An announcement is listed for agents until it is marked sent (#3667, #6205)
 
-Once an announce pull request merges, its approved wording is owed to agents as a Slack draft Dan
-sends himself. The is it live mod keeps that owed, asks for the draft, and says it until it is
-settled:
+Once an announce pull request merges, its wording is owed to agents as a Slack draft Dan sends
+himself. The is it live mod keeps that owed, asks for the draft, and lists it in every session until
+Dan marks it sent or says it is not being announced:
 
 - When a merge lands, the mod asks GitHub for the pull request's labels and description and runs
   the merge gate's own reader on them (`hooks/lib/changelog-entry.js announcement`). What the
   change owes is kept in the mod's store, which every session shares, one key per pull request and
-  per fact (`announce:`, `announce-out:` and `announce-done:`, each followed by `<owner/name>#<pr>`
-  and written whole), outside the list of cards that keeps only the newest 50. A reader answer of
+  per fact (`announce:`, `announce-out:`, `announce-draft:` and `announce-done:`, each followed by
+  `<owner/name>#<pr>` and written whole), outside the list of cards that keeps only the newest 50. A reader answer of
   `unknown` is kept as owed with its why. GitHub or the reader failing outright is said to Dan and
   asked again at the next card, never kept on a guess.
 - A card saying the change is live tells the session to save the announcement as a Slack draft in
   its channel, with no thread, word for word and without rewording it. A deploying card, or one
   that could not confirm live, asks for nothing and settles nothing.
-- A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the approved
+- A merge no session on this Mac saw is found on GitHub. After a session starts, and never on the
+  start's own path, `hooks/lib/announce-sweep.js` reads the merged `changelog/announce` pull
+  requests of every repository in this Mac's dev update registry, each as the account its entry
+  names (`hooks/lib/gh-account.js`, which the dev update skill shares) and through the GitHub
+  allowance floor. It runs at most once in six hours across every session, or half an hour after a
+  read that failed or left some behind. The mod hands it the announcements already kept or settled,
+  so its answer holds only the missing ones, oldest first, and a history that grows for years does
+  not grow the answer. Claude Code keeps the first 4,194,304 bytes a program prints, so an answer
+  stops under 4,000,000 and counts what it left, and the next read goes on from there. It never
+  writes over a settled announcement or one whose channel was read; one kept with no channel, since
+  its channel could not be read, is replaced once it can be. A read that failed is said with the
+  repository and why, at that moment, at each session start until one works, and in `/live`; so are
+  changes left for the next read, and a day in which no read finished.
+- Until a card finds its change live, an announcement is listed with how long ago the change merged,
+  as GitHub gives it, or, kept with no merge time as every one was before #6205, how long ago it was
+  first seen. From then on it is listed with how long ago it was found live.
+- A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
-  loads the same copy). A draft that differs, an answer with no `draft_id`, each error Slack names,
-  and a judgement that could not be made each have a sentence of their own and leave it owed. Once
-  drafted it is never asked for again.
+  loads the same copy), which reads the draft against every announcement of that channel in one run.
+  A draft that differs, an answer with no `draft_id`, each error Slack names, and a judgement that
+  could not be made each have a sentence of their own and leave it owed, said once for the channel
+  however many are owed there: at most the three oldest are named, then a count. With one owed and a
+  draft of other words, the wording kept for it is checked there and then: only where that check
+  finds it is the recorded wording is the draft said to differ from it, and otherwise the draft is
+  said to be one that could not be compared with the recorded wording, and why. An entry kept
+  with no reason may never have been checked, so no such sentence is decided by reading one, and
+  the function that words it takes the check's own answer. With several owed, none is checked:
+  the draft is said to hold none of the wordings kept here. With none left to draft in that channel,
+  a draft that is none of those already marked sent or drafted passes in silence, and one that could
+  not be judged against them is said once, with why, naming at most three. Once drafted it is never
+  asked for again, and it stays listed: a saved draft is where the draft is, and never that it was
+  sent. Until #6205 a saved draft settled it.
+- Marking one sent before any draft of it existed does not hide a draft saved after that: the draft
+  lists it again, saying it was marked sent first. This is how one went unsent for over three weeks
+  from 2026-12-08: its card could not check the wording, Mark sent was pressed, the draft was saved
+  by hand minutes later, and nothing looked at a draft of a settled announcement.
 - A draft that is not counted is not refused either: nothing here can stop Slack keeping it
-  (#3670). A draft whose words differ is created in Slack and then not counted, and the sentence
+  (#3670). A draft whose words differ is created in Slack and then not counted, and where one
+  announcement is owed in that channel, on wording just found to be the recorded wording, the sentence
   says where the two first differ. Slack keeps one draft per channel, so a second draft saved
   while one waits is answered "Draft created" with no `draft_id` and nothing is kept. The wrong
   draft therefore blocks the right one until Dan sends or deletes it by hand, and the announcement
   stays owed until the right one is counted or he settles it in the row.
-- Only the wording the pull request merged on is drafted, counted or copied, since a description
-  can be edited after the merge by a command no hook judges. The same library's `claimed` check
-  holds the wording's hash to the hash of that pull request's latest claim line in the record of
-  approvals, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
-  writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
-  within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
-  asks it before a card asks for a draft, before a draft is counted and before Copy hands the
-  wording over. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
-  a listing that fails says so, and names the record, which holds his approval and the name of the
-  file holding the wording he approved. A pull request that
-  went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
+- Only the wording the pull request merged on is drafted, counted or copied, since a description can
+  be edited after the merge by a command no hook judges. The same library's `claimed` check holds
+  the wording's hash to the hash of that pull request's latest line in the record the merge gate
+  keeps, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which writes
+  nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB within
+  weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod asks it
+  before a card asks for a draft, before a draft is counted, before Copy hands the wording over,
+  before a draft is said to differ from the one wording owed there, and at each card of one whose
+  draft is saved, since a warning that its wording is unchecked comes down only on a check that
+  passes. Once a draft is saved the wording kept is the draft's, and is not read from GitHub again.
+  Wording that fails it is kept as an entry that cannot be drafted, with the reason; a listing that
+  fails says so, and names the record. Nothing is drafted for it until Dan has been shown the
+  wording and decided. A pull request that went back to wording it claimed earlier reads as changed,
+  which refuses a draft: the harmless side. Where a draft of the recorded wording was saved all the
+  same, what is recorded follows what the check found. Wording edited since the merge is not
+  recorded as the draft, and the turn end does not ask for it again. Where the check could not be
+  made, the draft is recorded, since Slack keeps one per channel and a second would be refused, and
+  it is said to be kept with its wording unchecked, and why.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
   row never draws the wording, and Copy copies nothing for wording that failed the claimed check,
@@ -4194,25 +4240,29 @@ settled:
   button's label to `Confirm: not announcing #<number>` and says so; a press within 10 seconds
   settles it, and left alone the label goes back. A press of Copy or Mark sent disarms it. Armed
   is that session's own state, never the store, decided by the clock and not by a timer, and a
-  session start forgets it. A settled announcement stays final. The row comes down as soon as a
-  draft is counted. So Copy and Mark sent are of use only while none has been: in the moment
-  between the live card, which pins the row, and its draft being counted, and for as long as a
-  draft cannot be saved or counted
-  (wording that failed the claimed check, an error from Slack, a draft that differs).
-  `/live` lists it. Every session
-  started in that project says it in one line, to Dan and with the session's first prompt. And the
-  turn end of the session whose card found it live is refused once per chain of turn ends.
+  session start forgets it. The row stays up once a draft is saved, saying where the draft waits,
+  and comes down when he settles it. One merged over a day ago that no card has found live has its
+  row too, so it can be settled. `/live` lists every one, oldest first, with its age and where its
+  draft is, in any folder. Every session Dan starts, whatever folder it
+  starts in, says the same in one line, to him and with the session's first prompt; a session nobody
+  is at the prompt of says nothing and reads nothing. And the turn end of the session whose card
+  found it live is refused once per chain of turn ends until a draft is saved, and only for the very
+  wording that card checked.
 - The merge gate's allow for an announce merge (`require-changelog-tag.sh`) always carries one line
   of context: the merge owes agents a draft, and a session whose card says nothing about it is
   running an old copy of the mod and should run `/reload-plugins`. Nothing the gate decides changes.
 - The dev update skill's picker for an unsettled announcement gains a fourth answer, "Draft it now"
   (Dan, 2026-11-25, by picker), offered only where `gather.js draftable` says the announcement may
   be drafted, which asks the same claimed check. `gather.js drafted` reads Slack's answer, and the
-  state commit judges the draft again before it records the announcement drafted.
+  state commit judges the draft again before it records the announcement drafted. What the dev
+  update records, `Sent` and `Not announcing` included, settles it in the dev update's own state
+  file only: it stays in this list until Dan presses Mark sent or Not announcing on its row, and the
+  skill puts that press on the steps card.
 
-What none of this sees: whether and when Dan sends a draft; a merge made in GitHub's own page, which
-no session cards and which has no claim line, so it is never drafted from here; and an announcement
-settled or approved on one Mac, which the other does not know.
+What none of this sees: whether and when Dan sends a draft, unless he marks it; the wording a merge
+made in GitHub's own page was made on, which has no line in the record, so it is listed and never
+drafted from here; and an announcement settled or merged on one Mac, which the other lists until it
+is settled there too.
 
 #### Dan is asked whether a feature is announced, and a yes cannot be dropped (#3669)
 
@@ -21447,16 +21497,17 @@ tool, that its merges have nothing to do with the threads (#2653); since #2849 t
 merges already landed as well as later ones. It never clears a reply owed to a thread pasted mid
 session that a PR links, nor a card's message; a PR's link to a thread the session started from is
 cleared, as before.
-A merge labelled `changelog/announce` also owes agents a Slack draft of the wording Dan approved
-(#3667). The mod keeps it in its store outside the cards, the live card asks for the draft, and a
-band row with Copy, Mark sent and Not announcing, `/live`, each session start in that project and
-one refused turn end say it until it is drafted on the claimed wording or Dan settles it. Not
-announcing settles only on a second press within 10 seconds of the first (#3847). The rules
-are in "An approved announcement is owed as a Slack draft until it is settled (#3667)" above.
+A merge labeled `changelog/announce` also owes agents a Slack draft of its wording (#3667). The
+mod keeps it in its store outside the cards, the live card asks for the draft, and a band row with
+Copy, Mark sent and Not announcing, `/live` and each session start, in any folder, list it until
+Dan marks it sent or not being announced; a saved draft does not settle it (#6205). Not announcing
+settles only on a second press within 10 seconds of the first (#3847). The rules are in "An
+announcement is listed for agents until it is marked sent (#3667, #6205)" above.
 
 </td><td>
 
-#617, #663, #707, #771, #1244, #1271, #2435, #2436, #2515, #2578, #2630, #2653, #2849, #3667, #3847
+#617, #663, #707, #771, #1244, #1271, #2435, #2436, #2515, #2578, #2630, #2653, #2849,
+#3667, #3847, #6205
 
 </td></tr>
 <tr><td>

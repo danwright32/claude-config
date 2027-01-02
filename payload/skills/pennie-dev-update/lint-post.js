@@ -36,6 +36,7 @@ const HYPHENATED = /\b[A-Za-z]+(?:-[A-Za-z]+)+\b/g;
 const PING = /(^|[^\w.@])@(channel|here|everyone)\b/i;
 const OPENER = /^Updates for .+ :thread:$/;
 const THREAD = ':thread:';
+const LAUNCH_LINE = /^\s*Including the launch of\b/i;
 
 function outsideParens(s) { return s.replace(/\([^)]*\)/g, ''); }
 function isUppercaseLine(s) {
@@ -49,8 +50,9 @@ function isProductLine(text, products) {
   return parts.every(function (p) { return products.indexOf(p) !== -1; });
 }
 
-function lint(text, products) {
+function lint(text, products, leftOut) {
   products = products || [];
+  leftOut = leftOut || [];
   const lines = text.split(/\r?\n/);
   const refusals = [];
   const warnings = [];
@@ -105,6 +107,18 @@ function lint(text, products) {
   }
   opener.forEach(function (l) {
     if (/backend only/i.test(l.text)) say(refusals, l.n, 'the "backend only" line was removed on 2026-09-28; delete it');
+  });
+
+  const wordsOf = function (s) { return ' ' + s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(' ') + ' '; };
+  const openerLines = new Set(opener.map(function (l) { return l.n; }));
+  lines.forEach(function (raw, i) {
+    leftOut.forEach(function (name) {
+      const isNamed = wordsOf(name).trim() !== '' && wordsOf(raw).indexOf(wordsOf(name)) !== -1;
+      const isHeading = raw === raw.toUpperCase() && wordsOf(raw) === wordsOf(name);
+      if (isNamed && (openerLines.has(i + 1) || LAUNCH_LINE.test(raw) || isHeading)) {
+        say(refusals, i + 1, name + ' is left out of the managers\' update (managerUpdate is false in the registry); take it out of the post');
+      }
+    });
   });
 
   // Headings. A post with any bare uppercase heading is sectioned, and then every block after the
@@ -171,13 +185,17 @@ function main(argv) {
   // An unreadable config is refused, never read as a world with no products, which would pass a
   // multi product post with no product line at all (L98).
   let products;
+  let leftOut;
   const read = reader.readRegistry(configPath);
   if (read.state !== 'ok') { process.stderr.write(read.why + '\n'); return 2; }
   try {
-    const cfg = read.registry;
-    products = cfg.repos.map(function (r) { return r.name; });
+    const update = reader.managerUpdateOf(read.registry);
+    if (update.why) throw new Error(update.why);
+    const nameOf = function (r) { return r.name; };
+    products = update.inUpdate.map(nameOf);
+    leftOut = update.leftOut.map(nameOf);
     if (!products.length) throw new Error('it lists no products');
-    if (!products.every(function (n) { return typeof n === 'string' && n; })) throw new Error('a repo has no name');
+    if (!products.concat(leftOut).every(function (n) { return typeof n === 'string' && n; })) throw new Error('a repo has no name');
   } catch (e) {
     process.stderr.write('The product list in the dev update registry at ' + configPath + ' could not be read (' + (e.code || e.message) + ').\n');
     return 2;
@@ -185,7 +203,7 @@ function main(argv) {
   let text;
   try { text = fs.readFileSync(file, 'utf8'); }
   catch (e) { process.stderr.write('The draft at ' + file + ' could not be read (' + e.code + ').\n'); return 2; }
-  const r = lint(text, products);
+  const r = lint(text, products, leftOut);
   r.refusals.concat(r.warnings).sort(function (a, b) { return a.n - b.n; })
     .forEach(function (f) { process.stdout.write('line ' + f.n + ': ' + f.msg + '\n'); });
   if (r.refusals.length) {

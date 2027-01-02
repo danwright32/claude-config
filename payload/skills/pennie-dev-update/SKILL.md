@@ -1,6 +1,6 @@
 ---
 name: pennie-dev-update
-description: Draft the recurring dev update Dan posts to Pennie's sales managers, covering what shipped since the last update in every internal tool listed in this Mac's dev update registry. Also runs a user-facing issue check that promotes manager-visible issues in the backlog. Use when Dan asks for a dev update, a changelog for managers, or invokes /pennie-dev-update.
+description: Draft the recurring dev update Dan posts to Pennie's sales managers, covering what shipped since the last update in every internal tool listed in this Mac's dev update registry, except one whose entry says managerUpdate false. Also runs a user-facing issue check that promotes manager-visible issues in the backlog. Use when Dan asks for a dev update, a changelog for managers, or invokes /pennie-dev-update.
 trigger: /pennie-dev-update
 ---
 
@@ -120,10 +120,28 @@ none recorded the draft step says so and skips. It is a work name too, so it liv
 in this skill. The one reader gives it back with `node ~/.claude/hooks/lib/dev-update-registry.js
 channel`, which refuses a channel name such as `#updates` and asks for the id.
 
-**Every repo in the registry is treated identically, apart from its first appearance.** There is no
-per-repo behavior of any kind. A product's first appearance (its repo has no `lastEnd` in state)
-introduces it in general and never lists its changes one by one; every run after that is the
-recurring update, exactly as for PET. Section 2, "First appearance", says how.
+**An entry may say `"managerUpdate": false`, which leaves that app out of the post for good**
+(claude-config#6205), while its announcements for agents go on. Left off, or `true`, the app is in
+the post; anything else refuses the run. Of an app left out:
+
+- Never name it in the post, give it a section or introduce it. `lint-post.js` refuses its name, as
+  whole words, in the opener's lines, in a launch line ("Including the launch of ...") wherever it
+  stands, and as a heading of its own. It does not check the lines of items, where the name can be
+  an ordinary word, so read those yourself.
+- It is not under `repos` in the gathered file, and the state commit asks nothing about it.
+- Where it announces to agents, its finished milestones are still read, and given under `leftOut`
+  with its `name` and `repo`. Where it does not, nothing of it is read and its `milestones` is null.
+  Ask Dan about them as for any other app (section 11, "Finished milestones nobody announced").
+- Its unsent announcements are not gathered, because every session start lists them until Dan marks
+  them sent or not being announced.
+- When every app is left out there is no post: `repos` is empty, the run says so and exits 0, and
+  the milestones under `leftOut` are all there is to take to Dan. No state commit follows, so run
+  the gather again once he has answered: that is what puts his answers on this Mac's record.
+
+**Every other repo is treated alike, apart from its first appearance.** A product's first appearance
+(its repo has no `lastEnd` in state) introduces it in general and never lists its changes one by
+one; every run after that is the recurring update, exactly as for PET. Section 2, "First
+appearance", says how.
 
 - A repo with **no merges in the window** is omitted from the post silently.
 - A repo that is **unreachable** is skipped with a line in the terminal. Never fail the whole
@@ -140,12 +158,15 @@ recurring update, exactly as for PET. Section 2, "First appearance", says how.
 Add an entry to the registry. That is the entire process. Put a newly launched product at the
 top, so its launch section leads the post (section 6), and move it only when Dan asks.
 
-**Add it when you want it appearing in these updates**, which is not the same day its repo is
-created and not the same day it launches. A repo absent from this file is invisible to the
-skill, which is the correct state for a product managers cannot use yet.
+**Every work repository gets an entry**, and one that stays out of the post says
+`"managerUpdate": false` in its entry (section 1, above), which is the correct state for a product
+managers cannot use yet. A repo absent from this file is invisible to the skill, and the read that
+finds merged announcements for agents on GitHub never looks at it.
 
-Having no `lastEnd` makes its next run its first appearance, which introduces the product
-(section 2) and then behaves exactly like PET forever after.
+**Take `managerUpdate` off when you want it appearing in these updates**, which is not the same day
+its repo is created and not the same day it launches. Having no `lastEnd` then makes its next run
+its first appearance, which introduces the product (section 2), and every run after that is the
+recurring update, exactly as for PET.
 
 An entry needs `name`, `repo` and `account`, the GitHub account that can see the repo
 (`dwright-pennie` for the work organization's). Give it `changelogFrom` from the day its pull requests
@@ -689,14 +710,17 @@ A change labeled `changelog/announce` also owes agents a post, written in its pu
 `## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
 saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
 nothing, and saves a draft only when Dan picks "Draft it now". What it does is the safety net
-Dan chose on 2026-11-25: every run lists each announcement not yet settled, so an unsent one is
-seen.
+Dan chose on 2026-11-25: every run lists each announcement with no outcome, or only drafted, in the
+dev update's own state file, so an unsent one is seen. That file is the dev update's alone: the list
+at each session start and in `/live` is kept apart from it, and only Dan's press settles that one
+("Settling it in every session", in announcements.md).
 
 **Read [announcements.md](announcements.md) before you settle an announcement or a finished
-milestone, in step 7 of section 10, and before you save one as a draft.** It holds how each is looked
-for in its channel, the picker each gets, "Draft it now", and "Finished milestones nobody
-announced". A repo whose `announcements` is null was not read, whatever its `status`: say its
-announcements could not be read, never that it has none. The file is not needed only where every
-repo's `announcements` was read and is empty and no repo has a milestone owed or unread. Without it
-a post agents never got is recorded as sent, a draft Slack did not keep is counted as saved, or the
-state commit refuses the run.
+milestone, in step 7 of section 10, and before you save one as a draft.** It holds how each is
+looked for in its channel, the picker each gets, "Settling it in every session", "Draft it now", and
+"Finished milestones nobody announced". A repo whose `announcements` is null was not read, whatever
+its `status`: say its announcements could not be read, never that it has none. The file is not
+needed only where every repo's `announcements` was read and is empty and no repo, those under
+`leftOut` included, has a milestone owed or unread. Without it a post agents never got is recorded
+as sent, a draft Slack did not keep is counted as saved, one settled here stays listed in every
+session with Dan never told which button ends that, or the state commit refuses the run.
