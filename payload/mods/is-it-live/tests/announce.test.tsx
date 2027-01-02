@@ -1,6 +1,8 @@
 import { expect, mock } from 'claude-code/testing'
 import { never, test } from './mod-kit/tests/hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
+import { type Claimed, draftAgainstRecordedOf, type Judged as Draft, type Unapproved } from '../hooks/announce.ts'
+import type { IsItLiveAnnouncement } from '../types/index.d.ts'
 import type { ModKitBandRow } from '../.claude-plugin/types/mod-kit/index.d.ts'
 import { type Command } from './mod-kit/hooks/commands.ts'
 import { ghArgs, mergeHelperArgs } from './mod-kit/hooks/gh.ts'
@@ -169,7 +171,7 @@ const judges = (i: Judged): Gh => {
       : !id
         ? { state: 'not-kept', why: NOT_KEPT }
         : match < 0
-          ? { state: 'differs', draftId: id, why: i.texts.length > 1 && i.wanted === undefined ? `its words are those of none of the ${i.texts.length} wordings it was compared with` : 'the approved wording has 21 words and the draft 21, and they first differ at word 20, where the approved wording has "pick" and the draft has "choose"' }
+          ? { state: 'differs', draftId: id, why: i.texts.length > 1 && i.wanted === undefined ? `its words are those of none of the ${i.texts.length} wordings it was compared with` : 'the recorded wording has 21 words and the draft 21, and they first differ at word 20, where the recorded wording has "pick" and the draft has "choose"' }
           : { state: 'saved', draftId: id, match }
   return { exitCode: 0, stdout: JSON.stringify(out) + '\n' }
 }
@@ -593,7 +595,7 @@ test('an error from Slack, or a judgement that cannot be made, each has its own 
   expect(toasts[0]).toContain('Slack answered not_in_channel')
   toasts.length = 0
   w.slackDraft = { text: '{"result":"Draft created","draft_id":"Dr0123ABC"}' }
-  w.judge = () => ({ exitCode: 2, stdout: '', stderr: 'The draft could not be judged: the approved wording has no words. Usage: announce-compare.js draft' })
+  w.judge = () => ({ exitCode: 2, stdout: '', stderr: 'The draft could not be judged: the recorded wording has no words. Usage: announce-compare.js draft' })
   r = await draft($)
   expect(store.get(DONE_KEY)).toBeUndefined()
   expect(said(r)).toContain(`Whether the draft just made in channel ${CH} is the announcement for agents for ${NAME} could not be checked`)
@@ -1422,7 +1424,7 @@ test('with sixty owed, a draft that is none of them gives one notice, naming the
   const NAMES = `(${REPO} pull request 1, ${REPO} pull request 2, ${REPO} pull request 3 and 57 more)`
   const made = w.slackDraft
   const cases: [Partial<World>, string][] = [
-    [{}, `is not counted as the draft of any of the 60 announcements for agents owed there ${NAMES}`],
+    [{}, `holds none of the wordings kept here for the 60 announcements for agents owed there ${NAMES}, so it is not counted as the draft of any of them.`],
     [{ slackDraft: { text: '{"result":"Draft created"}' } }, `No draft was saved in Slack channel ${CH} for any of the 60 announcements for agents owed there ${NAMES}: ${NOT_KEPT}.`],
     [{ slackDraft: { text: '{"ok":false,"error":"not_in_channel"}', isError: true } }, 'Slack answered not_in_channel'],
     [{ slackDraft: made, judge: () => ({ exitCode: 2, stdout: '', stderr: 'it broke' }) }, `is one of the 60 announcements for agents owed there ${NAMES} could not be checked (it broke)`],
@@ -1533,13 +1535,19 @@ test('a draft beside kept wording that is not known to be the recorded wording i
   }
 })
 
-test('a draft that is none of several owed says which of them it was held against wording not known to be the recorded one', withKit, async ($, on) => {
+test('a draft that is none of several owed is said to hold none of the wordings kept here, checked or not, and nothing of the recorded wording', withKit, async ($, on) => {
   const stored: Record<string, unknown> = manyOwed()
   for (const n of [2, 4, 6, 8, 10]) stored[`announce:${REPO}#${n}`] = { ...(stored[`announce:${REPO}#${n}`] as object), why: WAS_CHANGED }
-  world(on, { stored })
+  const { runs, toasts } = world(on, { stored })
   await start($)
+  runs.length = 0
+  toasts.length = 0
   const told = said(await draft($, { message: 'Lunch is at noon.' }))
-  expect(told).toContain(`For 5 of them (${REPO} pull request 2, ${REPO} pull request 4, ${REPO} pull request 6 and 2 more) the wording kept here is not known to be the wording recorded at its merge, so the draft could not be compared with that.`)
+  expect(compareRuns(runs)).toEqual(['draft'])
+  for (const words of [toasts[0], told]) {
+    expect(words).toContain(`The draft in Slack channel ${CH} holds none of the wordings kept here for the 60 announcements for agents owed there (${REPO} pull request 1, ${REPO} pull request 2, ${REPO} pull request 3 and 57 more), so it is not counted as the draft of any of them.`)
+    expect(words).not.toContain('recorded')
+  }
 })
 
 test('a draft holding the wording of two announcements is kept for the one with no draft yet', withKit, async ($, on) => {
@@ -1654,6 +1662,76 @@ test('a merge no session here saw is found on GitHub after a session starts, kep
   expect(sweepRuns(runs).length).toBe(2)
   expect(toasts).toEqual([])
   expect(await live($)).not.toContain('nnouncement')
+})
+
+const foundUnchecked = async ($: unknown, on: On, claim: Gh) => {
+  const w = world(on, { sweep: () => swept([{ repo: REPO, why: '', pulls: [merged(7, T0 - 3 * DAY)] }]) })
+  w.w.claim = () => claim
+  await start($)
+  await reading(w.clock)
+  expect(w.store.get(`announce:${REPO}#7`)).toEqual({ ...ENTRY, at: T0, mergedAt: T0 - 3 * DAY })
+  w.runs.length = 0
+  w.toasts.length = 0
+  return w
+}
+const notCompared = (why: string) => `the wording recorded at its merge could not be compared with (${why})`
+const NEVER_CHECKED: [string, Gh, string][] = [
+  ['whose description was edited after the merge', CHANGED, WAS_CHANGED],
+  ['with no recorded line', { exitCode: 0, stdout: JSON.stringify({ state: 'unread', why: NO_CLAIM }) }, notCompared(NO_CLAIM)],
+  ['whose check fails', { exitCode: 1, stdout: '', stderr: 'spawnSync python3 ENOBUFS' }, notCompared('spawnSync python3 ENOBUFS')],
+]
+for (const [which, claim, why] of NEVER_CHECKED)
+  test(`a draft beside a merge the read found, never checked, ${which}, is said to be one that could not be compared with the recorded wording (R8)`, withKit, async ($, on) => {
+    const { runs, toasts } = await foundUnchecked($, on, claim)
+    const told = said(await draft($, { message: 'Lunch is at noon.' }))
+    expect(toasts).toEqual([`A Slack draft in channel ${CH} could not be compared with the recorded wording of the announcement for agents for ${NAME}: ${why}. It is still owed.`])
+    expect(told).toContain(`could not be compared with the recorded wording of the announcement for agents for ${NAME}: ${why}.`)
+    expect(told).not.toContain('differs from the recorded wording')
+    expect(told).not.toContain('Copy')
+    expect(compareRuns(runs)).toEqual(['draft', 'claimed'])
+  })
+
+test('a draft beside a merge the read found, whose wording the check made then approves, is said to differ from the recorded wording and where the two part (R8)', withKit, async ($, on) => {
+  const { runs } = await foundUnchecked($, on, { exitCode: 0, stdout: '{"state":"approved"}\n' })
+  const told = said(await draft($, { message: POST.replace('Pick', 'Choose') }))
+  expect(told).toContain(`The draft in Slack differs from the recorded wording of the announcement for agents for ${NAME}`)
+  expect(told).toContain('they first differ at word 20, where the recorded wording has "pick"')
+  expect(compareRuns(runs)).toEqual(['draft', 'claimed'])
+})
+
+export const wordsItOnlyOnAnApprovedCheck = (a: IsItLiveAnnouncement, unapproved: Unapproved, any: Claimed, differs: Extract<Draft, { state: 'differs' }>): unknown[] => [
+  // @ts-expect-error the check's verdict is required
+  draftAgainstRecordedOf(a, differs, 'never', true),
+  // @ts-expect-error a verdict that is not approved is refused
+  draftAgainstRecordedOf(a, unapproved, differs, 'never', true),
+  // @ts-expect-error a verdict nobody has looked at is refused
+  draftAgainstRecordedOf(a, any, differs, 'never', true),
+  // @ts-expect-error a verdict written by hand, which no check gave, is refused
+  draftAgainstRecordedOf(a, { state: 'approved' }, differs, 'never', true),
+]
+
+test('a saved draft whose wording could not be checked keeps its warning, and its words, until a check approves them, whatever a later card reads', withKit, async ($, on) => {
+  const why = 'the wording recorded at its merge could not be compared with (spawnSync python3 ENOBUFS)'
+  const { w, store } = world(on, { prs: { [`${REPO}#7`]: { ...ANNOUNCED, body: ANNOUNCED.body + ' Edited.' } }, stored: { ...OWED_AND_OUT, [`announce:${REPO}#7`]: { ...ENTRY, why }, [DRAFT_KEY]: { at: T0, draftId: 'Dr1' } } })
+  w.claim = () => ({ exitCode: 1, stdout: '', stderr: 'spawnSync python3 ENOBUFS' })
+  await start($)
+  for (const deploy of ['deploying', 'live']) {
+    expect(said(await card($, { deploy }))).toContain(`(its wording is to be checked before it is sent: ${why})`)
+    expect(await live($)).toContain(`check its wording before sending: ${why}`)
+    expect(store.get(`announce:${REPO}#7`)).toEqual({ ...ENTRY, why })
+  }
+  w.claim = () => ({ exitCode: 0, stdout: '{"state":"approved"}\n' })
+  expect(said(await card($, { deploy: 'deploying' }))).not.toContain('to be checked before it is sent')
+  expect(store.get(`announce:${REPO}#7`)).toEqual(ENTRY)
+})
+
+test('the turn end asks again only for the wording this session checked, never for wording read since', withKit, async ($, on) => {
+  const { store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
+  await start($)
+  await bash($, 'gh pr merge 7 --squash')
+  expect(said(await card($))).toContain('call slack_send_message_draft')
+  store.set(`announce:${REPO}#7`, { ...ENTRY, text: postOf(7), hash: hashOf(postOf(7)) })
+  expect((await turnEnd($)).block ?? '').not.toContain('nnouncement')
 })
 
 test('the read never writes over one whose channel was read, one whose wording was edited after the merge, or one settled, and mends one kept with no channel', withKit, async ($, on) => {

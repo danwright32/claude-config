@@ -66,6 +66,16 @@ if (typeof judge === 'function') {
   j = judge({ text: POST, message: 'Before that. ' + POST, answer: KEPT });
   check(j.state === 'differs', 'a draft with words put before the approved wording is not judged as differing', JSON.stringify(j));
 
+  [POST.replace('pick a reason', 'choose a reason'), POST.split('\n').slice(0, -1).join('\n'), POST + '\nThanks all'].forEach(function (message) {
+    const k = judge({ text: POST, message: message, answer: KEPT });
+    check((k.why.match(/the recorded wording/g) || []).length === 2 && !/approved/.test(k.why), 'a draft that differs is not said to differ from the recorded wording, or is said to differ from an approved one', JSON.stringify(k));
+  });
+  [{ message: POST, answer: KEPT }, { text: POST, answer: KEPT }, { text: '**', message: POST, answer: KEPT }].forEach(function (input) {
+    let said = '';
+    try { judge(input); } catch (e) { said = e.message; }
+    check(/the recorded wording/.test(said) && !/approved/.test(said), 'a draft that cannot be judged is not said in terms of the recorded wording', JSON.stringify(said));
+  });
+
   // No draft_id: Slack kept nothing, whatever its words say, and the wording is not even compared.
   j = judge({ text: POST, message: POST, answer: NOT_KEPT });
   check(j.state === 'not-kept' && /draft_id/.test(j.why) && /already waiting/.test(j.why), 'an answer holding no draft_id is not judged as nothing kept', JSON.stringify(j));
@@ -167,7 +177,7 @@ check(c.status === 2 && c.json === null && /wording/.test(c.stderr), 'the draft 
   check(m.json && m.json.state === 'saved' && m.json.match === 1, 'one wording with no words stops the others being compared', JSON.stringify(m));
   [[], ['**', ' '], [POST, 7], 'x'].forEach(function (texts) {
     const r = among(texts, POST);
-    check(r.status === 2 && r.json === null && /wording/.test(r.stderr), 'a list of wordings that cannot be compared with was judged', JSON.stringify([texts, r]));
+    check(r.status === 2 && r.json === null && /wording/.test(r.stderr) && !/recorded wordings|approved/.test(r.stderr), 'a list of wordings that cannot be compared with was judged', JSON.stringify([texts, r]));
   });
 }
 c = cli([], '');

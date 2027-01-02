@@ -183,12 +183,9 @@ export const claimArgv = (home: string, repo: string, pr: number, withinMs?: num
   ...(withinMs === undefined ? [] : ['--within-ms', String(withinMs)]),
 ]
 
-/**
- * The check's answer: `approved`, `changed` (the pull request claimed other wording at the merge),
- * `unread` (no claim of that pull request's could be read, `why`), or `unchecked`: the check gave
- * no whole answer, which is never taken for approved.
- */
-export type Claimed = { state: 'approved' } | { state: 'changed' } | { state: 'unread'; why: string } | { state: 'unchecked'; why: string }
+declare const byTheCheck: unique symbol
+export type Approved = { state: 'approved'; readonly [byTheCheck]: true }
+export type Claimed = Approved | { state: 'changed' } | { state: 'unread'; why: string } | { state: 'unchecked'; why: string }
 export type Unapproved = Exclude<Claimed, { state: 'approved' }>
 
 /** The check's answer, from what running it printed. */
@@ -201,7 +198,7 @@ export const claimedOf = (r: Ran): Claimed => {
   } catch {
     return { state: 'unchecked', why: 'its answer was not JSON' }
   }
-  if (o?.state === 'approved') return { state: 'approved' }
+  if (o?.state === 'approved') return { state: 'approved' } as Approved
   if (o?.state === 'changed' && text(o.why) && o.why.trim()) return { state: 'changed' }
   if (o?.state === 'unread' && text(o.why) && o.why.trim()) return { state: 'unread', why: o.why.trim() }
   return { state: 'unchecked', why: SHAPE }
@@ -216,7 +213,7 @@ export const cardUnapprovedOf = (a: { repo: string; pr: number }, c: Unapproved,
     row ? 'It stays listed in the band and in /live until he marks it sent or says it is not being announced.' : 'It stays listed in /live until it is settled.'
   }`
 
-type Told = { context: string; toast: string }
+export type Told = { context: string; toast: string }
 
 export const draftChangedOf = (a: IsItLiveAnnouncement, isSettled: boolean): Told => {
   const stands = isSettled ? 'stays marked sent' : 'is still owed'
@@ -260,12 +257,7 @@ export const judgedOf = (r: Ran, compared: number): Judged => {
   return { state: 'unjudged', why: SHAPE }
 }
 
-/**
- * What the draft call's answer carries for the session, and what Dan is toasted, for one judgement
- * of one announcement. `row` is whether its row is pinned in this session's band, so a button is
- * named only where it is there to press.
- */
-export const draftOutcomeOf = (a: IsItLiveAnnouncement, j: Judged, never: string, row: boolean): { context: string; toast: string } => {
+export const draftAgainstRecordedOf = (a: IsItLiveAnnouncement, _checked: Approved, j: Extract<Judged, { state: 'saved' | 'differs' }>, never: string, row: boolean): Told => {
   const name = nameOf(a)
   const where = `channel ${a.channel}`
   if (j.state === 'saved')
@@ -273,11 +265,15 @@ export const draftOutcomeOf = (a: IsItLiveAnnouncement, j: Judged, never: string
       context: `The announcement for agents for ${name} is saved as a Slack draft in ${where}, word for word the wording recorded at its merge (Slack's id for the draft is ${j.draftId}). Tell Dan it is a draft waiting in that channel for him to send, that nothing was sent, and that it stays listed until he marks it sent${row ? ` on ${THE_ROW}` : ''}.`,
       toast: `Announcement for agents drafted in Slack: ${name}. It waits in your Drafts for you to send, and stays listed until you mark it sent.`,
     }
-  if (j.state === 'differs')
-    return {
-      context: `The draft in Slack differs from the recorded wording of the announcement for agents for ${name}: ${j.why}. It is not counted as its draft, and the announcement is still owed. Tell Dan exactly that: the draft Slack now holds for ${where} is not the wording recorded at its merge, and he can put the recorded wording in its place${row && a.text.trim() ? ` (Copy on ${THE_ROW} copies it)` : ''} or delete it so the recorded wording can be drafted. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
-      toast: `The draft in Slack differs from the recorded wording of the announcement for agents for ${name}: ${j.why}. It is still owed.`,
-    }
+  return {
+    context: `The draft in Slack differs from the recorded wording of the announcement for agents for ${name}: ${j.why}. It is not counted as its draft, and the announcement is still owed. Tell Dan exactly that: the draft Slack now holds for ${where} is not the wording recorded at its merge, and he can put the recorded wording in its place${row && a.text.trim() ? ` (Copy on ${THE_ROW} copies it)` : ''} or delete it so the recorded wording can be drafted. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
+    toast: `The draft in Slack differs from the recorded wording of the announcement for agents for ${name}: ${j.why}. It is still owed.`,
+  }
+}
+
+export const draftNotSavedOf = (a: IsItLiveAnnouncement, j: Exclude<Judged, { state: 'saved' | 'differs' }>, never: string, row: boolean): Told => {
+  const name = nameOf(a)
+  const where = `channel ${a.channel}`
   if (j.state === 'not-kept')
     return {
       context: `No draft of the announcement for agents for ${name} was saved: ${j.why}. It is still owed. Tell Dan a draft is already waiting in ${where}, which Slack did not show, so whether it is this announcement is not known: if it is, he can send it${row ? ` and press Mark sent on ${THE_ROW}` : ''}, and if it is something else, this one can be drafted once that one is sent. Do not tell him to delete it, and never save the announcement to another channel instead. ${never}`,
@@ -322,13 +318,13 @@ export const draftUncheckedAgainstOf = (compared: IsItLiveAnnouncement[], channe
 export const draftUnmatchedOf = (owed: IsItLiveAnnouncement[], channel: string, j: Exclude<Judged, { state: 'saved' }>, never: string): Told => {
   const them = `the ${owed.length} announcements for agents owed there (${namedOf(owed)})`
   const still = 'Each is still owed, and /live lists them.'
-  const unknown = owed.filter(a => a.why !== undefined)
-  const uncompared = unknown.length ? ` For ${unknown.length} of them (${namedOf(unknown)}) the wording kept here is not known to be the wording recorded at its merge, so the draft could not be compared with that.` : ''
-  if (j.state === 'differs')
+  if (j.state === 'differs') {
+    const draft = `The draft in Slack channel ${channel} holds none of the wordings kept here for ${them}, so it is not counted as the draft of any of them. ${still}`
     return {
-      context: `The draft just made in Slack channel ${channel} is not counted as the draft of any of ${them}: ${j.why}.${uncompared} ${still} Tell Dan that. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
-      toast: `The draft in Slack channel ${channel} is not counted as the draft of any of ${them}. ${still}`,
+      context: `${draft} Tell Dan that. Save no other draft there now: Slack keeps one per channel and would keep nothing. ${never}`,
+      toast: draft,
     }
+  }
   if (j.state === 'not-kept')
     return {
       context: `No draft was saved in Slack channel ${channel} for any of ${them}: ${j.why}. ${still} Tell Dan a draft is already waiting in that channel, which Slack did not show, so whether it is one of them is not known. Do not tell him to delete it, and never save an announcement to another channel instead. ${never}`,

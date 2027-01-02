@@ -1164,8 +1164,8 @@ function draftedVerdict(repo, ann, dir) {
       + '). Its outcome is drafted: tell Dan it waits in his Drafts for him to send and that nothing was sent, and pass ' + ann.number + '=' + DRAFTED_NOW + ' to the state commit. The next run lists it again until it is sent.' };
   }
   if (j.state === 'differs') {
-    return { state: 'differs', outcome: null, draftId: j.draftId || '', said: 'The draft Slack kept for ' + tag + ' differs from the wording Dan approved: ' + j.why
-      + '. Tell Dan the draft now in ' + where + ' is not the approved wording.' + again };
+    return { state: 'differs', outcome: null, draftId: j.draftId || '', said: 'The draft Slack kept for ' + tag + ' differs from the recorded wording: ' + j.why
+      + '. Tell Dan the draft now in ' + where + ' is not the recorded wording.' + again };
   }
   if (j.state === 'not-kept') {
     return { state: 'not-kept', outcome: null, draftId: '', said: 'No draft was saved for ' + tag + ': ' + j.why + '. Tell Dan a draft is already waiting in ' + where

@@ -1866,8 +1866,8 @@ function draftCase(claims) {
   fs.writeFileSync(c.files(70).answer, KEPT_ANSWER);
   fs.writeFileSync(c.files(70).message, ANNOUNCE_POST.replace('Pick a reason', 'Choose a reason'));
   const differs = c.ask('drafted', 70);
-  check(differs.code === 0 && differs.json && differs.json.state === 'differs' && differs.json.outcome === null && /differs from the wording Dan approved/.test(differs.json.said),
-    'a message file that no longer holds the approved wording is not recorded as drafted', differs.all);
+  check(differs.code === 0 && differs.json && differs.json.state === 'differs' && differs.json.outcome === null && /differs from the recorded wording: the recorded wording has .* is not the recorded wording\./.test(differs.json.said) && !/approved/.test(differs.json.said),
+    'a message file that no longer holds the recorded wording is not recorded as drafted', differs.all);
 
   // The record step judges it again, so a run is never recorded as drafted on the session's word.
   const before = fs.readFileSync(c.ws.state, 'utf8');

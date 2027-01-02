@@ -272,6 +272,9 @@ else
   case "$announcing" in
     *'not listed again'*) check "section 11 never says an outcome stops an announcement being listed" "it says: not listed again" ;;
     *) check "section 11 never says an outcome stops an announcement being listed" ok ;; esac
+  for answer in 'differs from the recorded wording' 'could not be compared with the recorded wording' 'could not be checked' 'is not counted' 'was not saved'; do
+    said_in "section 11 tells Dan what the mod says of a draft that $answer" "$announcing" "$answer"
+  done
   posted_line="$(awk '/^## 11\./ { f = 1; next } f && /^## / { exit } f && index($0, "gather.js posted ") { print; exit }' "$SKILL")"
   case "${posted_line#"${posted_line%%[![:space:]]*}"}" in
     "${WRAP_RUN}node __CLAUDE_HOME__/skills/pennie-dev-update/gather.js posted "*) check "section 11 compares under the no network wrapper" ok ;;

@@ -4186,45 +4186,49 @@ Dan marks it sent or says it is not being announced:
   first seen. From then on it is listed with how long ago it was found live.
 - A draft counts only when Slack's answer holds a `draft_id` and the draft's words are the recorded
   wording's, judged by the one comparison in `hooks/lib/announce-compare.js` (the dev update skill
-  loads the same copy), which reads the draft against every announcement of that channel in one
-  run. A draft that differs, an answer with no `draft_id`, each error Slack names, and a judgement
-  that could not be made each have a sentence of their own and leave it owed, said once for the
-  channel however many are owed there: at most the three oldest are named, then a count. Where the
-  wording kept for one owed is itself not known to be the recorded wording, a draft of other words is
-  said to be one that could not be compared with the recorded wording, and why, never one that
-  differs from it. With none left to draft in that channel, a draft that is none of those already
-  marked sent or drafted passes in silence, and one that could not be judged against them is said
-  once, with why, naming at most three. Once drafted it is never asked for again, and it stays
-  listed: a saved draft is where the draft is, and never that it was sent. Until #6205 a saved draft
-  settled it.
+  loads the same copy), which reads the draft against every announcement of that channel in one run.
+  A draft that differs, an answer with no `draft_id`, each error Slack names, and a judgement that
+  could not be made each have a sentence of their own and leave it owed, said once for the channel
+  however many are owed there: at most the three oldest are named, then a count. With one owed and a
+  draft of other words, the wording kept for it is checked there and then: only where that check
+  finds it is the recorded wording is the draft said to differ from it, and otherwise the draft is
+  said to be one that could not be compared with the recorded wording, and why. An entry kept
+  with no reason may never have been checked, so no such sentence is decided by reading one, and
+  the function that words it takes the check's own answer. With several owed, none is checked:
+  the draft is said to hold none of the wordings kept here. With none left to draft in that channel,
+  a draft that is none of those already marked sent or drafted passes in silence, and one that could
+  not be judged against them is said once, with why, naming at most three. Once drafted it is never
+  asked for again, and it stays listed: a saved draft is where the draft is, and never that it was
+  sent. Until #6205 a saved draft settled it.
 - Marking one sent before any draft of it existed does not hide a draft saved after that: the draft
   lists it again, saying it was marked sent first. This is how one went unsent for over three weeks
   from 2026-12-08: its card could not check the wording, Mark sent was pressed, the draft was saved
   by hand minutes later, and nothing looked at a draft of a settled announcement.
 - A draft that is not counted is not refused either: nothing here can stop Slack keeping it
   (#3670). A draft whose words differ is created in Slack and then not counted, and where one
-  announcement is owed in that channel, on wording known to be the recorded wording, the sentence
+  announcement is owed in that channel, on wording just found to be the recorded wording, the sentence
   says where the two first differ. Slack keeps one draft per channel, so a second draft saved
   while one waits is answered "Draft created" with no `draft_id` and nothing is kept. The wrong
   draft therefore blocks the right one until Dan sends or deletes it by hand, and the announcement
   stays owed until the right one is counted or he settles it in the row.
-- Only the wording the pull request merged on is drafted, counted or copied, since a description
-  can be edited after the merge by a command no hook judges. The same library's `claimed` check
-  holds the wording's hash to the hash of that pull request's latest line in the record the merge
-  gate keeps, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which
-  writes nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB
-  within weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod
-  asks it before a card asks for a draft, before a draft is counted, before Copy hands the wording
-  over, and before a draft is said to differ from the one wording owed there, where that wording had
-  failed the check. Wording that fails it is kept as an entry that cannot be drafted, with the reason;
-  a listing that fails says so, and names the record. Nothing is drafted for it until Dan has been
-  shown the wording and decided. A pull request that
-  went back to wording it claimed earlier reads as changed, which refuses a draft: the harmless side.
-  Where a draft of the recorded wording was saved all the same, what is recorded follows what the
-  check found. Wording edited since the merge is not recorded as the draft, and the turn end does
-  not ask for it again. Where the check could not be made, the draft is recorded, since Slack keeps
-  one per channel and a second would be refused, and it is said to be kept with its wording
-  unchecked, and why.
+- Only the wording the pull request merged on is drafted, counted or copied, since a description can
+  be edited after the merge by a command no hook judges. The same library's `claimed` check holds
+  the wording's hash to the hash of that pull request's latest line in the record the merge gate
+  keeps, read through `announce-approval.py list --repo <owner/name> --pr <number>`, which writes
+  nothing and prints only that pull request's lines (#4723: the whole record passed 3 MB within
+  weeks, past the 1 MB a child's output gets by default, and every listing failed). The mod asks it
+  before a card asks for a draft, before a draft is counted, before Copy hands the wording over,
+  before a draft is said to differ from the one wording owed there, and at each card of one whose
+  draft is saved, since a warning that its wording is unchecked comes down only on a check that
+  passes. Once a draft is saved the wording kept is the draft's, and is not read from GitHub again.
+  Wording that fails it is kept as an entry that cannot be drafted, with the reason; a listing that
+  fails says so, and names the record. Nothing is drafted for it until Dan has been shown the
+  wording and decided. A pull request that went back to wording it claimed earlier reads as changed,
+  which refuses a draft: the harmless side. Where a draft of the recorded wording was saved all the
+  same, what is recorded follows what the check found. Wording edited since the merge is not
+  recorded as the draft, and the turn end does not ask for it again. Where the check could not be
+  made, the draft is recorded, since Slack keeps one per channel and a second would be refused, and
+  it is said to be kept with its wording unchecked, and why.
 - While one is owed it is said in four places. A row pinned in the band, "Announcement for agents"
   in violet, one line saying where the draft stands, then Copy, Mark sent and Not announcing; the
   row never draws the wording, and Copy copies nothing for wording that failed the claimed check,
@@ -4241,7 +4245,8 @@ Dan marks it sent or says it is not being announced:
   draft is, in any folder. Every session Dan starts, whatever folder it
   starts in, says the same in one line, to him and with the session's first prompt; a session nobody
   is at the prompt of says nothing and reads nothing. And the turn end of the session whose card
-  found it live is refused once per chain of turn ends until a draft is saved.
+  found it live is refused once per chain of turn ends until a draft is saved, and only for the very
+  wording that card checked.
 - The merge gate's allow for an announce merge (`require-changelog-tag.sh`) always carries one line
   of context: the merge owes agents a draft, and a session whose card says nothing about it is
   running an old copy of the mod and should run `/reload-plugins`. Nothing the gate decides changes.

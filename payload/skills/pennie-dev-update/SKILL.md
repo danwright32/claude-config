@@ -1001,8 +1001,10 @@ When Dan picks "Draft it now":
    judged `saved`.
 
 With the is it live mod loaded, its own hook judges the same draft call and says so in the tool's
-answer. If that answer says the draft differs from the approved wording or was not kept, tell Dan
-that too.
+answer. Tell Dan what it says, with its reason, whenever it is anything but that the announcement is
+saved word for word: the draft differs from the recorded wording, could not be compared with the
+recorded wording, is not counted, could not be checked, is kept with its wording unchecked, or was
+not saved at all.
 
 The announcement never goes through `lint-post.js`, which refuses @here for the managers' post:
 the post for agents opens with @here on purpose and its wording is already Dan's. It is never

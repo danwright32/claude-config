@@ -226,11 +226,6 @@ const textsOf = async ($: EngineInterface, repo: string, pr: number): Promise<{ 
   return Number.isNaN(opened) ? { texts } : { texts, opened }
 }
 
-// #3667: what a merged pull request owes agents, kept in the store under a key of its own
-// (announce.ts says why). GitHub is asked for its labels and description as each account, and only
-// while nothing that reads is kept for it; announcing.ts runs the merge gate's reader on the answer.
-// Asked when the merge lands and again when its card is made, so a merge this session did not see
-// land (another session's, or one made before this mod knew of announcements) is still kept.
 const announcementOf = async ($: EngineInterface, repo: string, pr: number): Promise<Asked | undefined> => {
   try {
     if (!(await announcementUnread($, repo, pr))) return undefined

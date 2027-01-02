@@ -15,6 +15,7 @@ import {
   type Pressed,
   type Said,
   type Standing,
+  type Told,
   type Unapproved,
   alreadySettledOf,
   announceLetGoOf,
@@ -25,8 +26,10 @@ import {
   cardUnapprovedOf,
   claimArgv,
   claimedOf,
+  draftAgainstRecordedOf,
   draftChangedOf,
   draftNotCheckedOf,
+  draftNotSavedOf,
   draftUncheckedAgainstOf,
   draftUncheckedOf,
   draftUncomparableOf,
@@ -45,7 +48,6 @@ import {
   cardWaitsOf,
   doneKey,
   draftKey,
-  draftOutcomeOf,
   draftable,
   entryFrom,
   hasRow,
@@ -90,8 +92,9 @@ const lineRef = { plugin: 'is-it-live', key: 'announceLine' } as const
 const readSaidRef = { plugin: 'is-it-live', key: 'announceReadSaid' } as const
 const pinnedRef = { plugin: 'is-it-live', key: 'announcePinned' } as const
 
-// Every change to what this session asked for goes through here, so two at once both land.
-async function changeAsked($: EngineInterface, change: (ids: string[]) => string[]): Promise<void> {
+const askedKeyOf = (a: IsItLiveAnnouncement): string => `${idOf(a.repo, a.pr)}@${a.hash}`
+
+async function changeAsked($: EngineInterface, change: (keys: string[]) => string[]): Promise<void> {
   for (let i = 0; i < 10; i++) {
     const held = await $.state.get(askedRef)
     if ((await $.state.set(askedRef, change(held.value ?? []), { ifVersion: held.version })).isSet) return
@@ -255,26 +258,11 @@ async function standingNow($: EngineInterface, kept: KeptEntry): Promise<Standin
   }
 }
 
-/**
- * Whether GitHub should be asked about a merged pull request's announcement: not once it is settled,
- * and not while an entry that reads is kept. One kept with a why is asked for again, since what could
- * not be told then (a registry that would not read) may be told now.
- */
 export async function announcementUnread($: EngineInterface, repo: string, pr: number): Promise<boolean> {
-  const { entry, done } = await announcementKept($, repo, pr)
-  return done === undefined && (entry === undefined || entry.why !== undefined)
+  const { entry, done, draft } = await announcementKept($, repo, pr)
+  return done === undefined && draft === undefined && (entry === undefined || entry.why !== undefined)
 }
 
-/**
- * Keeps what a merged pull request owes, from GitHub's answer about its labels and description
- * (`read`, which register.ts asks as each account): the merge gate's reader is run on it, and an
- * answer of owed or unknown is written whole under the pull request's own key. Safe to run twice and
- * from two sessions at once: the same answer writes the same entry, first kept time aside, an entry
- * that reads is not replaced by one that does not (but for the instant said below, which the next
- * card mends), and that it was settled is another key, which
- * this never writes. What could not be told at all is said to Dan and handed back, never kept as
- * owed on a guess: the card asks again.
- */
 export async function noteAnnouncement($: EngineInterface, repo: string, pr: number, read: { out: string } | { error: string }): Promise<Asked> {
   const labels = labelsOf(read)
   let asked: Asked
@@ -290,15 +278,10 @@ export async function noteAnnouncement($: EngineInterface, repo: string, pr: num
   }
   if (asked.kind === 'unread') $.ui.toast(unreadOf({ repo, pr }, asked.why))
   if (asked.kind !== 'owed' && asked.kind !== 'unknown') return asked
-  // Read once the reader has answered, as near the write as the store allows (it has no way to
-  // refuse a write made on a stale read): a whole entry another session kept while the reader ran is
-  // kept. One written in the instant between this read and the write below can still be replaced by
-  // an entry with a why, which the next card asks about again and mends.
   const at = await $.clock.now()
   const before = await announcementKept($, repo, pr)
   if (before.entry && before.entry.why === undefined) return asked
-  // Nor is one written once it is settled: settled is never taken back, here or by any reader.
-  if (before.done) return asked
+  if (before.done || before.draft) return asked
   await $.store.set(owedKey(idOf(repo, pr)), entryFrom(repo, pr, asked, before.entry?.at ?? at, mergedAtOf(read) ?? before.entry?.mergedAt))
   return asked
 }
@@ -309,9 +292,6 @@ export async function announcementsOwed($: EngineInterface): Promise<Standing[]>
   return out
 }
 
-// Whether the wording kept for an announcement is the wording its pull request merged on, by the
-// hooks' one check (announce.ts says why it is asked). A check that could not be run is unchecked,
-// never approved.
 async function claimed($: EngineInterface, a: IsItLiveAnnouncement): Promise<Claimed> {
   try {
     return claimedOf(await $.process.run(claimArgv((await $.env.get('HOME')) ?? '', a.repo, a.pr), { stdin: a.text, timeoutMs: 30_000 }))
@@ -341,6 +321,11 @@ async function keepUnapproved($: EngineInterface, a: IsItLiveAnnouncement, c: Un
   return kept
 }
 
+async function keptAsChecked($: EngineInterface, a: IsItLiveAnnouncement): Promise<IsItLiveAnnouncement> {
+  const c = await claimed($, a)
+  return c.state === 'approved' ? keepChecked($, a) : keepUnapproved($, a, c)
+}
+
 async function settle($: EngineInterface, a: { repo: string; pr: number }, how: 'sent' | 'not-announcing'): Promise<void> {
   await $.store.set(doneKey(idOf(a.repo, a.pr)), { how, at: await $.clock.now() } satisfies IsItLiveAnnounceDone)
 }
@@ -351,11 +336,11 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
     const { entry, done } = before
     if (done) return []
     if (!entry) return asked?.kind === 'unread' ? [cardUnreadOf({ repo, pr }, asked.why)] : []
-    if (!isOut(state)) return [before.draft ? cardDraftedOf(entry) : cardWaitsOf(entry)]
+    if (!isOut(state)) return [before.draft ? cardDraftedOf(await keptAsChecked($, entry)) : cardWaitsOf(entry)]
     if (!(await standingNow($, { ...before, entry })).isOut) await $.store.set(outKey(idOf(repo, pr)), { at: await $.clock.now() })
-    let kept = entry
+    let kept = before.draft ? await keptAsChecked($, entry) : entry
     let refused: Unapproved | undefined
-    if (draftable(entry)) {
+    if (!before.draft && draftable(entry)) {
       const c = await claimed($, entry)
       if (c.state !== 'approved') {
         refused = c
@@ -367,7 +352,8 @@ export async function announcementAtCard($: EngineInterface, repo: string, pr: n
     if (before.draft) return [cardDraftedOf(kept), ...notes]
     if (refused) return [cardUnapprovedOf(kept, refused, unpinned === undefined), ...notes]
     if (!draftable(kept)) return [cardUndraftableOf(kept, unpinned === undefined), ...notes]
-    await changeAsked($, ids => (ids.includes(idOf(repo, pr)) ? ids : [...ids, idOf(repo, pr)]))
+    const key = askedKeyOf(kept)
+    await changeAsked($, keys => (keys.includes(key) ? keys : [...keys, key]))
     return [cardDraftOf(kept, SAID), ...notes]
   } catch (err) {
     return [cardUnreadOf({ repo, pr }, `what is kept for it could not be read or written: ${msg(err)}`)]
@@ -408,6 +394,16 @@ const comparedWith = (kept: KeptEntry[], channel: string): { undrafted: KeptEntr
   return { undrafted, all: [...undrafted, ...there.filter(k => !k.done && k.draft), ...there.filter(k => k.done?.how === 'sent' && !k.draft)] }
 }
 
+async function differsSaid($: EngineInterface, a: IsItLiveAnnouncement, j: Extract<Judged, { state: 'differs' }>): Promise<Told> {
+  const c = await claimed($, a)
+  if (c.state !== 'approved') {
+    await pinIfDue($, await keepUnapproved($, a, c))
+    return draftUncomparableOf(a, c, NEVER)
+  }
+  const checked = await keepChecked($, a)
+  return draftAgainstRecordedOf(checked, c, j, NEVER, await pinIfDue($, checked))
+}
+
 export async function announcementDrafted<T extends Called>($: EngineInterface, call: { channel: string; message: unknown }, done: T): Promise<T> {
   if (done.deny !== undefined) return done
   const tell = (toast: string, context: string): T => {
@@ -427,17 +423,11 @@ export async function announcementDrafted<T extends Called>($: EngineInterface, 
         const unchecked = draftUncheckedAgainstOf(all.map(k => k.entry), call.channel, j.why)
         return tell(unchecked.toast, unchecked.context)
       }
-      let owed = one.entry
-      if (!others.length && j.state === 'differs' && owed.why !== undefined) {
-        const c = await claimed($, owed)
-        if (c.state !== 'approved') {
-          await pinIfDue($, await keepUnapproved($, owed, c))
-          const uncomparable = draftUncomparableOf(owed, c, NEVER)
-          return tell(uncomparable.toast, uncomparable.context)
-        }
-        owed = await keepChecked($, owed)
+      if (others.length) {
+        const unmatched = draftUnmatchedOf(undrafted.map(k => k.entry), call.channel, j, NEVER)
+        return tell(unmatched.toast, unmatched.context)
       }
-      const said = others.length ? draftUnmatchedOf(undrafted.map(k => k.entry), call.channel, j, NEVER) : draftOutcomeOf(owed, j, NEVER, await pinIfDue($, owed))
+      const said = j.state === 'differs' ? await differsSaid($, one.entry, j) : draftNotSavedOf(one.entry, j, NEVER, await pinIfDue($, one.entry))
       return tell(said.toast, said.context)
     }
     const k = all[j.match] as KeptEntry
@@ -451,7 +441,7 @@ export async function announcementDrafted<T extends Called>($: EngineInterface, 
     await keepDraft($, a, answeredAt, j.draftId)
     savedAs = a
     const row = await pinIfDue($, a)
-    const said = c.state === 'approved' ? draftOutcomeOf(a, j, NEVER, row) : draftUncheckedOf(a, c)
+    const said = c.state === 'approved' ? draftAgainstRecordedOf(a, c, j, NEVER, row) : draftUncheckedOf(a, c)
     return tell(said.toast, said.context)
   } catch (err) {
     const why = draftNotCheckedOf(call.channel, savedAs, msg(err))
@@ -573,8 +563,8 @@ export async function announcementHold($: EngineInterface, e: { stop_hook_active
   const asked = (await $.state.get(askedRef)).value ?? []
   if (!asked.length) return undefined
   const keyOf = (s: Standing) => idOf(s.a.repo, s.a.pr)
-  const due = (await announcementsOwed($)).filter(s => draftable(s.a) && !s.draft && asked.includes(idOf(s.a.repo, s.a.pr)))
-  if (due.length !== asked.length) await changeAsked($, ids => ids.filter(id => due.some(s => keyOf(s) === id)))
+  const due = (await announcementsOwed($)).filter(s => draftable(s.a) && !s.draft && asked.includes(askedKeyOf(s.a)))
+  if (due.length !== asked.length) await changeAsked($, keys => keys.filter(key => due.some(s => askedKeyOf(s.a) === key)))
   if (!due.length) return undefined
   const held = (await $.state.get(refusedRef)).value
   const before = e.stop_hook_active && held ? held : { keys: [], told: [] }

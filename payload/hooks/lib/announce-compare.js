@@ -138,9 +138,9 @@ function whereTheyPart(want, got) {
   let i = 0;
   while (i < want.length && i < got.length && want[i] === got[i]) i++;
   const at = 'word ' + (i + 1);
-  if (i === want.length) return 'the draft goes on past the approved wording, from ' + at + ' ("' + got[i] + '")';
-  if (i === got.length) return 'the draft ends before the approved wording does, at ' + at + ' ("' + want[i] + '")';
-  return 'they first differ at ' + at + ', where the approved wording has "' + want[i] + '" and the draft has "' + got[i] + '"';
+  if (i === want.length) return 'the draft goes on past the recorded wording, from ' + at + ' ("' + got[i] + '")';
+  if (i === got.length) return 'the draft ends before the recorded wording does, at ' + at + ' ("' + want[i] + '")';
+  return 'they first differ at ' + at + ', where the recorded wording has "' + want[i] + '" and the draft has "' + got[i] + '"';
 }
 
 // What became of one draft of an announcement. `text` is the approved wording, `message` what the
@@ -154,12 +154,12 @@ function whereTheyPart(want, got) {
 // Whatever cannot be judged throws, since a judgement nobody could make is never "saved" (L98).
 function judgeDraft(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the draft to judge was not given as an object holding the wording, the message and Slack\'s answer');
-  if (typeof input.text !== 'string') throw new Error('the approved wording was not given, so there is nothing to compare the draft with');
-  if (typeof input.message !== 'string') throw new Error('the message the draft call carried was not given, so it cannot be compared with the approved wording');
+  if (typeof input.text !== 'string') throw new Error('the recorded wording was not given, so there is nothing to compare the draft with');
+  if (typeof input.message !== 'string') throw new Error('the message the draft call carried was not given, so it cannot be compared with the recorded wording');
   const answer = input.answer;
   if (!answer || typeof answer !== 'object' || typeof answer.text !== 'string') throw new Error('Slack\'s answer to the draft call was not given as text, so whether it kept a draft cannot be told');
   const want = words(input.text);
-  if (want.length === 0) throw new Error('the approved wording has no words, so any draft would match it; nothing was compared');
+  if (want.length === 0) throw new Error('the recorded wording has no words, so any draft would match it; nothing was compared');
 
   const refused = errorIn(answer);
   if (refused) return { state: 'error', error: refused.error, why: refused.why };
@@ -172,14 +172,14 @@ function judgeDraft(input) {
   // the text it is.
   const same = got.length === want.length && wordsInOrder(input.text, input.message).found;
   if (!same) {
-    return { state: 'differs', draftId: draftId, why: 'the approved wording has ' + want.length + ' words and the draft ' + got.length + ', and ' + whereTheyPart(want, got) };
+    return { state: 'differs', draftId: draftId, why: 'the recorded wording has ' + want.length + ' words and the draft ' + got.length + ', and ' + whereTheyPart(want, got) };
   }
   return { state: 'saved', draftId: draftId };
 }
 
 function judgeDraftAmong(input) {
   const texts = input.texts;
-  if (!Array.isArray(texts) || !texts.every(function (t) { return typeof t === 'string'; })) throw new Error('the recorded wordings were not given as a list of text, so there is no wording to compare the draft with');
+  if (!Array.isArray(texts) || !texts.every(function (t) { return typeof t === 'string'; })) throw new Error('the wordings were not given as a list of text, so there is no wording to compare the draft with');
   const wanted = input.wanted;
   if (wanted !== undefined && !(Number.isInteger(wanted) && wanted >= 0 && wanted < texts.length)) throw new Error('the wording the draft was due to hold was not given as a place in the list');
   const differs = [];
@@ -190,7 +190,7 @@ function judgeDraftAmong(input) {
     if (judged.state !== 'differs') return judged;
     differs.push({ at: i, judged: judged });
   }
-  if (differs.length === 0) throw new Error('none of the recorded wordings given has any words, so there is no wording to compare the draft with');
+  if (differs.length === 0) throw new Error('none of the wordings given has any words, so there is no wording to compare the draft with');
   const due = differs.length === 1 ? differs[0] : differs.find(function (d) { return d.at === wanted; });
   if (due) return due.judged;
   return { state: 'differs', draftId: differs[0].judged.draftId, why: 'its words are those of none of the ' + differs.length + ' wordings it was compared with' };
