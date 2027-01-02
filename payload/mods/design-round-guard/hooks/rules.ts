@@ -1680,7 +1680,7 @@ const appReading = (text: string): AppReading | null => {
  *   (both one added and one taken away), since that may change a component.
  * Identifiers and logic can still decide which element renders; the issue allows those.
  */
-export const logicOnlyChange = (before: string, after: string): boolean => {
+export const logicOnlyChange = (before: string, after: string, counted?: Counted): boolean => {
   if (before === after) return false
   const was = appReading(before)
   const now = appReading(after)
@@ -1694,8 +1694,7 @@ export const logicOnlyChange = (before: string, after: string): boolean => {
     const over = ([a, b]: Span) => a < to && from < b
     if (r.spans.jsx.some(over)) return false
     if (r.spans.strings.some((s, k) => !r.module.has(k) && over(s))) return false
-    let shown = ''
-    for (let i = from; i < to; i++) if (!r.spans.comments.some(([a, b]) => a <= i && i < b)) shown += text[i]
+    const shown = outsideSpans(text, [from, to], r.spans.comments, counted)
     if (shown.includes('`') || shown.includes('${') || MOD_LOOK_LITERAL.test(shown)) return false
     for (const w of shown.match(/[A-Za-z]+/g) ?? [])
       for (const part of w.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(' ')) if (APP_LOOK_WORDS.has(part) || APP_LOOK_WORDS.has(w.toLowerCase())) return false

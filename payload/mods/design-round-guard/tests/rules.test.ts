@@ -1220,16 +1220,40 @@ test('a mod hook edit is logic only when it touches no JSX line and names no dra
 const COMMENTED_LINES = Array.from({ length: 1000 }, (_, k) => (k % 4 ? `const n${k} = ${k} + m // color ${k}` : `const n${k} = ${k} /* bold ${k} */ + m`))
 const spacedAt = (...at: number[]) => COMMENTED_LINES.map((line, k) => (at.includes(k) ? `${line} ` : line)).join('\n')
 
-test('#6237: a mod hook edit in two places asks each comment of the file where it lies at most once a text, as many lines apart as the two are', () => {
-  const steps = (apart: number): number => {
-    const counted = { steps: 0 }
-    expect(modHookLogicOnly(COMMENTED_LINES.join('\n'), spacedAt(100, 100 + apart), counted)).toBe(true)
-    return counted.steps
+test('#6237: an edit in two places, to a mod hook or an app screen file, asks each comment of the file where it lies at most once a text, as many lines apart as the two are', () => {
+  for (const [file, logicOnly] of [
+    ['mod hook', modHookLogicOnly],
+    ['app screen', logicOnlyChange],
+  ] as const) {
+    const steps = (apart: number): number => {
+      const counted = { steps: 0 }
+      expect([file, logicOnly(COMMENTED_LINES.join('\n'), spacedAt(100, 100 + apart), counted)]).toEqual([file, true])
+      return counted.steps
+    }
+    const near = steps(100)
+    const far = steps(800)
+    const most = 2 * COMMENTED_LINES.length
+    expect({ file, near, far, counted: near > 0, nearWithinOnce: near <= most, farWithinOnce: far <= most }).toEqual({ file, near, far, counted: true, nearWithinOnce: true, farWithinOnce: true })
   }
-  const near = steps(100)
-  const far = steps(800)
-  const most = 2 * COMMENTED_LINES.length
-  expect({ near, far, counted: near > 0, nearWithinOnce: near <= most, farWithinOnce: far <= most }).toEqual({ near, far, counted: true, nearWithinOnce: true, farWithinOnce: true })
+})
+
+test('#6237: the words of an app screen edit are read up to each comment, between two and after the last, and never inside one', () => {
+  const lines = (middle: string) => ['const a = b', middle, 'const y = z', ''].join('\n')
+  const reads = (from: string, to: string) => logicOnlyChange(lines(from), lines(to))
+  for (const [from, to] of [
+    ['f(p) // color', 'f(q) // color'],
+    ['f(p) /* color */ + g(p) /* style */', 'f(q) /* color */ + g(q) /* style */'],
+    ['/* color */ f(p)', '/* color */ f(q)'],
+    ['f(p) /* color\nstyle */ + g(p)', 'f(q) /* color\nstyle */ + g(q)'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: true })
+  for (const [from, to] of [
+    ['color(p) // x', 'color(q) // x'],
+    ['f(p) /* x */ + color(p) /* y */', 'f(q) /* x */ + color(p) /* y */'],
+    ['f(p) /* x */ + color(p)', 'f(q) /* x */ + color(p)'],
+    ['f(p) + co/* x */lor', 'f(q) + co/* x */lor'],
+  ] as const)
+    expect({ from, to, logic: reads(from, to) }).toEqual({ from, to, logic: false })
 })
 
 test('#6237: the words of a mod hook edit are read up to each comment, between two and after the last, and never inside one', () => {
