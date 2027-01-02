@@ -2811,11 +2811,22 @@ for one) is still asked once at bedtime and closed if unanswered.
   one that throws and one that comes back as an error keep their row. A refusal at Claude Code's
   permission prompt or by auto mode's check reaches this hook as an errored result with no deny,
   as a command that ran and failed does (#3811), so it keeps the row too. A row kept as banned
-  never comes off this way, whatever else it carries, and the reader's own refusal of a database
-  change is kept as banned. A row with the mark of a database change (#6116) that is not banned
-  comes off once its call ran in the foreground. Started in the background (`run_in_background`,
-  or a result that names a `backgroundTaskId`) it stays, since nothing shows it ran; a merge or a
-  workflow start comes off either way, as the merge helper always runs in the background. Sleep
+  never comes off this way, whatever else it carries, and `banned` means one thing: Dan bans the
+  action (`overnightWhy`). The reader's own refusal of a database change is kept with its mark
+  and without `banned` (`keepRefused`), and every reader of a held row (`isRefused`, `bannedRows`,
+  `mustAskOf`, `hereRows`, the morning's rows) counts a marked row as refused whether or not it
+  is banned, so the morning asks about it in the same words. A row an earlier version stored with
+  both fields reads as banned and stays. A row with the mark of a database change (#6116) that is
+  not banned comes off once its call ran in the foreground only where the mark says the reader
+  could not tell (`onlyUntold` in `hooks/nightheld.ts`). Where the mark says it deletes data the
+  row stays, whoever held it: asleep, a push is let through only once it is shown to delete
+  nothing, so what ran in the same words cannot be the deletion that was held, and the same
+  command text can push another set of migrations. A mark that cannot be read counts as one that
+  deletes, and `heldTwice` never replaces it, or a mark for deleting data, with one that could not
+  be told; a call Dan bans that the reader later refuses stays banned. Started in the background
+  (`run_in_background`, or a result that names a `backgroundTaskId`) a marked row stays, since
+  nothing shows it ran; a merge or a workflow start comes off either way, as the merge helper
+  always runs in the background. Sleep
   mode is read again once the call is back, and a call that ended after sleep mode did leaves its
   row, so the morning still names it. Taking a row off never changes the call's result, and a
   list that cannot be written is logged.

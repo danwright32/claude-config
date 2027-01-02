@@ -1,6 +1,6 @@
 import { describe, expect } from 'claude-code/testing'
 import { test } from './mod-kit/tests/hang-ceiling.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf } from '../hooks/nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldAtWake, heldBecause, heldDatabaseOf, heldKind, heldUntilWake, isRefused, mustAskOf, onlyUntold } from '../hooks/nightheld.ts'
 
 // #1284: while asleep nothing is handed to Dan, in any session; what a session would have delivered
 // is held and delivered when sleep mode ends, so every session reports at the same moment.
@@ -155,5 +155,20 @@ describe('a database change held overnight keeps why it was held (#6116)', () =>
     expect(heldKind({ deletes: false, why: 'x' })).toBe('it could not be told to delete nothing')
     expect(heldBecause({ deletes: true, why: DROPS })).toBe('it deletes data: supabase/migrations/003_drop.sql deletes data: it drops a column. Statement: alter table a drop column note')
     expect(heldBecause({ deletes: false, why: 'x.sql could not be read' })).toBe('it could not be told to delete nothing: x.sql could not be read')
+  })
+  test('a marked row with no banned beside it reads as the refused row it read as with one (#6133)', () => {
+    for (const database of [{ deletes: true, why: DROPS }, { deletes: false, why: 'x.sql could not be read' }]) {
+      const row = { label: 'run supabase db push', call: 'supabase db push', database }
+      expect(isRefused(row)).toBe(true)
+      expect(bannedRows([row])).toEqual(bannedRows([{ ...row, banned: true }]))
+      expect(mustAskOf(bannedRows([row]))).toEqual(mustAskOf(bannedRows([{ ...row, banned: true }])))
+    }
+  })
+  test('only a mark that reads as could not tell is one of a change that may come off once it ran (#6133)', () => {
+    expect(onlyUntold({ deletes: false, why: 'x.sql could not be read' })).toBe(true)
+    expect(onlyUntold({ deletes: true, why: DROPS })).toBe(false)
+    expect(onlyUntold(undefined)).toBe(false)
+    for (const stored of [null, true, 'deletes', {}, { deletes: 'yes', why: 7 }, { deletes: false, why: '  ' }, { deletes: false }, { why: 'x.sql could not be read' }]) expect({ stored, untold: onlyUntold(stored) }).toEqual({ stored, untold: false })
+    expect(onlyUntold(heldDatabaseOf('yes'))).toBe(false)
   })
 })

@@ -628,6 +628,7 @@ describe('morningPrompt puts what the report says needs Dan, and what sleep mode
     const here = herePrompt([{ label: 'run supabase db push', call: 'supabase db push', banned: true, database: { deletes: true, why: DROPS } }])
     expect(here).toContain('9.1 is a database change sleep mode held because it deletes data, or could not be told to delete nothing')
     expect(here).toContain(`9.1 run supabase db push. Held because it deletes data: ${DROPS}. The call refused: supabase db push`)
+    expect(herePrompt([{ label: 'run supabase db push', call: 'supabase db push', database: { deletes: true, why: DROPS } }])).toBe(here)
   })
   test("the night's lists are said to hold database changes as well as merges and deploys (#6116)", () => {
     const q = morningPrompt({ worker: true, offers: false, issues: [], lessons: [], merges: [{ label: 'apply a migration with apply_migration', call: 'mcp__s__apply_migration {}', why: 'o/r waits overnight' }] })

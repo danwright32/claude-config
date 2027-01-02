@@ -89,7 +89,9 @@ export const readerPayload = (call: { tool: string; raw: string; args: Record<st
 
 export const readerFailed = (how: string): DatabaseRefusal => ({ what: 'run a database command', why: `the reader of what it deletes could not run (${how}), so whether it deletes data cannot be told`, deletes: false, retry: false })
 
-export const heldMark = (r: DatabaseRefusal | undefined): HeldDatabase | undefined => (r ? { deletes: r.deletes === true, why: r.why } : undefined)
+export const markOf = (r: DatabaseRefusal): HeldDatabase => ({ deletes: r.deletes === true, why: r.why })
+
+export const heldMark = (r: DatabaseRefusal | undefined): HeldDatabase | undefined => (r ? markOf(r) : undefined)
 
 export const readAnswer = (r: { exitCode: number; stdout: string; stderr: string }): DatabaseRefusal | undefined => {
   if (r.exitCode !== 0) return readerFailed(r.stderr.trim().split('\n').pop()?.trim() || `it ended with exit code ${r.exitCode}`)

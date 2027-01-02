@@ -26206,23 +26206,15 @@ the session would recommend, where an unmarked one says only if it needs you. On
 (`heldTwice`) joins a row held twice, for a call held again and for a held list read late, after a
 read that failed. A newer hold with no mark changes nothing of the stored row. One that carries a
 mark gives the row its mark, and its own label and reason too where it brings a reason or the
-stored row had none; otherwise the stored label and reason stay. A mark for deleting data is never
-replaced by one that could not be told.
-A held row comes off the list once the same call has run, and only then (#6133). The one place
-that takes it off (`noLongerHeld` in `hooks/register.ts`) is asked after the call comes back, for
-every call sleep mode let through; it used to be asked as sleep mode let a merge or a workflow
-start through, before the guards beneath had answered. So a held merge that sleep mode later lets
-through and another guard then refuses is still named to you in the morning. So is one that
-throws, and one that comes back as an error, which is how a call that ran and failed, one stopped
-at a permission prompt and one auto mode's check refused all come back. A row kept as banned never
-comes off this way. The reader's own refusal of a database change is kept as banned, so that row
-is still asked of you after the same call ran. A marked row that is not banned (one the lists
-held, or one held because the call could not be read) comes off once its call ran and did not
-fail, unless the call was started in the background, where nothing shows it ran. A held merge or
-workflow start comes off either way, since the merge helper always runs in the background. A
-connector's call is found by the tool and input it was kept under. A call still running when sleep
-mode ends leaves its row, so you are still asked about it, and taking a row off never changes what
-the call came back with.
+stored row had none; otherwise the stored label and reason stay. A mark for deleting data, or one
+that cannot be read, is never replaced by one that could not be told.
+A held row comes off the list only once the same call has run (#6133). So in the morning you are
+still asked about a held call that sleep mode later let through and another guard refused, one
+that failed, and one still running when sleep mode ended. You are no longer asked about one that
+ran, but for three kinds that stay on the list: an action you ban while you sleep, a database
+change held because it deletes data (the same words can push other migrations later), and a
+database change the reader could not tell about that was started in the background, where nothing
+shows it ran. The detail is in `docs/mods-design.md`.
 What the session does with the call outside that tool is still held only by the prompt's words and
 the day's own guard (`hooks/db-write-ask.sh`). Where the lists let the change through, a push the
 reader refuses only for want of a dry run, or a command its refusal says how to write, is not kept:

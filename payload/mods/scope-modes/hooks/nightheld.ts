@@ -93,6 +93,11 @@ export const heldDatabaseOf = (stored: unknown): HeldDatabase | undefined => {
   return { deletes: mark.deletes, why }
 }
 
+export const onlyUntold = (stored: unknown): boolean => {
+  const mark = heldDatabaseOf(stored)
+  return mark !== undefined && !mark.deletes && mark.why !== MARK_UNREAD
+}
+
 export const isRefused = (h: { banned?: unknown; database?: unknown }): boolean => Boolean(h.banned) || h.database !== undefined
 
 export const bannedRows = (held: readonly StoredHeld[]): HeldRefused[] =>

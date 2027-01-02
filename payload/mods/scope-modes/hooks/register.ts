@@ -64,7 +64,7 @@ import { SEND_AGAIN_RULE } from './sendagain.ts'
 import { branchFolder, checkoutApart, checkoutFolder, gitEnvNamed, gitRead, namesPush, type GitRead } from './gitplace.ts'
 import { branchMergedBy, spareBranchBy } from './branchmerged.ts'
 import { expandCommands } from './nightbans.ts'
-import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
+import { asksReader, connectorChange, databaseCard, databaseDeny, heldMark, markOf, namesClient, otherCase, readAnswer, readerArgv, readerFailed, readerPayload, READER_MS, unreadChange, type DatabaseRefusal } from './nightdatabase.ts'
 import { nightSaid } from './nightsaid.ts'
 import { apiFailureOf, judgeNightAsks, rerunsDirOf, uncheckedAsk, type AskRefusal, type NightApi } from './nightruns.ts'
 import { commandOf, runsCommand } from './commandtools.ts'
@@ -210,7 +210,7 @@ import {
   type Run,
   type Unread,
 } from './branchasked.ts'
-import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
+import { alreadyPut, ASLEEP_DELIVERY, bannedRows, deliveryOf, heldAsleep, heldDatabaseOf, heldUntilWake, isRefused, onlyUntold, type HeldDatabase, type HeldDelivery, type HeldMerge, type PutMorning } from './nightheld.ts'
 import { reportBase, reportTitle } from './reportname.ts'
 import { awakeMark, giveBack, hereMarkDenied, hereMarkUnchecked, hereNote, herePrompt, hereRows, hereUndelivered, leaveNight, notPutHere, ownMarkFinding, placeMark, sleepWhileHere, unexplainedToast, type PutHere, type QueueLeft } from './wakehere.ts'
 import { scopesAskedOffIn, triggersIn, type Trigger } from './triggers.ts'
@@ -3257,7 +3257,7 @@ const heldTwice = (was: HeldItem | undefined, h: HeldItem): HeldItem => {
     call: h.call,
     ...(said.why !== undefined ? { why: said.why } : {}),
     ...(h.banned || was?.banned ? { banned: true as const } : {}),
-    database: kept?.deletes && !database.deletes ? kept : database,
+    database: kept && !onlyUntold(kept) && !database.deletes ? kept : database,
   }
 }
 const keepForWake = ($: EngineInterface, h: HeldItem) =>
@@ -3270,7 +3270,7 @@ const keepForWake = ($: EngineInterface, h: HeldItem) =>
 const startedInBackground = (input: Record<string, unknown>, result: unknown): boolean =>
   input.run_in_background === true || typeof (result as { backgroundTaskId?: unknown } | undefined)?.backgroundTaskId === 'string'
 const noLongerHeld = async ($: EngineInterface, call: string, inBackground: boolean): Promise<void> => {
-  const ran = (h: HeldItem) => h.call === call && !h.banned && (h.database === undefined || !inBackground)
+  const ran = (h: HeldItem) => h.call === call && !h.banned && (h.database === undefined || (!inBackground && onlyUntold(h.database)))
   try {
     if (!(await heldList($)).some(ran)) return
     if ((await sleepNow($)).state !== 'asleep') return
@@ -3281,11 +3281,12 @@ const noLongerHeld = async ($: EngineInterface, call: string, inBackground: bool
 }
 const heldCall = (tool: string, input: Record<string, unknown>, raw: string): string => raw || `${tool} ${JSON.stringify(toolArgs(input))}`
 const heldMarked = (call: string): boolean => heldNow?.some(h => h.call === call && h.database !== undefined) ?? false
-const keepBanned = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, database?: HeldDatabase): Promise<boolean> => {
+type RefusedAs = { banned: true; database?: HeldDatabase } | { database: HeldDatabase }
+const keepRefused = async ($: EngineInterface, tool: string, input: Record<string, unknown>, raw: string, what: string, how: RefusedAs): Promise<boolean> => {
   if (tool === 'Bash' && !raw.trim()) return false
   const call = heldCall(tool, input, raw)
   try {
-    await keepForWake($, { label: what, call, banned: true, ...(database ? { database } : {}) })
+    await keepForWake($, { label: what, call, ...how })
     return true
   } catch (err) {
     const kept = heldNow?.some(h => h.call === call) ?? false
@@ -6275,13 +6276,14 @@ const judge = async ($: EngineInterface, j: Judged): Promise<Verdict> => {
   if (asleep) {
     const what = await overnightWhy($, tool, input)
     if (what) {
-      const kept = await keepBanned($, tool, input, raw, what, await heldDatabase($, tool, input, input.agentId, j.expanded))
+      const marked = await heldDatabase($, tool, input, input.agentId, j.expanded)
+      const kept = await keepRefused($, tool, input, raw, what, { banned: true, ...(marked ? { database: marked } : {}) })
       await $.modkit.blocked({ toolUseId, guard: 'Sleep mode', reason: `Dan is asleep, so this would not ${what}.`, safeWay: 'Claude leaves it for the morning and carries on.' })
       return { deny: overnightDeny(what, kept && heldMarked(heldCall(tool, input, raw)) ? 'asked' : kept) }
     }
     const database = await nightDatabaseRefusal($, tool, input, input.agentId, j.expanded)
     if (database) {
-      const kept = !database.retry && (await keepBanned($, tool, input, raw, database.what, heldMark(database)))
+      const kept = !database.retry && (await keepRefused($, tool, input, raw, database.what, { database: markOf(database) }))
       await $.modkit.blocked({ toolUseId, ...databaseCard(database) })
       return { deny: databaseDeny(database, kept) }
     }
