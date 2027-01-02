@@ -1,6 +1,3 @@
-// #960, #966: which mods to load again after a mod they depend on reloads mid session. The reasons
-// are in register.tsx beside askDependents, which reads the disk and calls these.
-
 /** The mods a manifest's text names as its dependencies; throws when the text is not a manifest. */
 export const dependsOn = (text: string): string[] => {
   const manifest = JSON.parse(text) as { dependencies?: unknown }
@@ -12,6 +9,10 @@ export const dependsOn = (text: string): string[] => {
 /** The newest modification time among the files listed, 0 when there are none. */
 export const newestFile = (entries: readonly { kind: string; mtimeMs: number }[]): number =>
   entries.reduce((max, e) => (e.kind === 'file' && e.mtimeMs > max ? e.mtimeMs : max), 0)
+
+export type OwnFile = { path: string; size: number; mtimeMs: number }
+
+export const filesRecord = (files: readonly OwnFile[]): string => JSON.stringify(files.map(f => `${f.path} ${f.mtimeMs} ${f.size}`).sort())
 
 export type ManifestSeen = { text: string; at: number }
 
