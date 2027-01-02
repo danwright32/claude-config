@@ -486,6 +486,75 @@ out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: with no switch a draft base stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
 check "#5018 p3 control: saying the base is a draft" '#6, the pull request for feat/base ("Base change"), is a draft' "$out"
 
+base_checked(){
+  fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"
+  jq -nc --argjson r "$1" '[{number:6,state:"OPEN",author:{login:"active"},title:"Base change",isDraft:false,mergeable:"MERGEABLE",statusCheckRollup:$r}]' > "$ST/base-prs"
+}
+deal(){
+  jq -nc --arg c "$1" --arg at "$2" --arg w "${3:-tests}" \
+    '{__typename:"CheckRun",name:"deal",workflowName:$w,status:(if $c == "" then "IN_PROGRESS" else "COMPLETED" end),conclusion:$c,startedAt:(if $at == "" then null else $at end)}'
+}
+BASE_STOP='#6, the pull request for feat/base ("Base change"), has a check that did not pass (deal), so it will not merge while this waits'
+ONTO_MAIN='printf main > "$ST/base-ref"'
+DEAL_FAILED_10="$(deal FAILURE 2026-12-30T10:00:00Z)"
+DEAL_PASSED_1030="$(deal SUCCESS 2026-12-30T10:30:00Z)"
+DEAL_FAILED_1030="$(deal FAILURE 2026-12-30T10:30:00Z)"
+
+base_checked "[$DEAL_FAILED_10,$DEAL_PASSED_1030]"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose failed check was run again and passed is waited for, and it merges once moved onto main" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5869 the wait names the base whose check passed on its newest run" "Waiting for #6 (feat/base) to merge" "$out"
+check_not "#5869 and no failed check is said of that base" "did not pass" "$out"
+base_checked "[$DEAL_PASSED_1030,$DEAL_FAILED_10]"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 the newest run is the one started last, wherever GitHub lists it" "0 1" "$rc $(count gh-calls 'pr merge')"
+
+base_checked "[$(deal SUCCESS 2026-12-30T10:00:00Z),$DEAL_FAILED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose newest run of a check failed stops it at once, merging nothing" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check whose newest run failed" "$BASE_STOP" "$out"
+base_checked "[$DEAL_PASSED_1030,$DEAL_FAILED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 two runs begun in the same second, one failed, stop it at once" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check that failed beside a pass of the same second" "$BASE_STOP" "$out"
+base_checked "[$DEAL_FAILED_10,$(deal SUCCESS 2026-12-30T10:30:00.500Z)]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a later pass whose date is in a form that cannot be read does not answer for a failure" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check whose runs could not be put in order" "$BASE_STOP" "$out"
+base_checked "[$(deal FAILURE ""),$DEAL_PASSED_1030]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a failed run with no date beside a dated pass stops it at once" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+base_checked "[$DEAL_FAILED_10,$(deal SUCCESS 2026-12-30T10:30:00Z other)]"
+out="$(MWR_MAX_POLLS=3 run 7 --squash)"; rc=$?
+check_eq "#5869 a pass in another workflow's job of the same name does not answer for a failure" "1 0 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 naming the check that failed in its own workflow" "$BASE_STOP" "$out"
+
+base_checked "[$DEAL_FAILED_10,$(deal "" "")]"
+printf '%s\n' "jq -nc --argjson r '[$DEAL_FAILED_10,$DEAL_FAILED_1030]' '[{number:6,state:\"OPEN\",author:{login:\"active\"},title:\"Base change\",isDraft:false,mergeable:\"MERGEABLE\",statusCheckRollup:\$r}]' > \"\$ST/base-prs\"" > "$ST/on-sleep"
+out="$(MWR_MAX_POLLS=4 run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose failed check is being run again is waited on for a look, and stops once that run fails too" "1 1 0" "$rc $(count sleeps .) $(count gh-calls 'pr merge')"
+check "#5869 the wait on a base whose check is being run again names it" "Waiting for #6 (feat/base) to merge" "$out"
+check "#5869 the stop comes when the run again has failed" "$BASE_STOP" "$out"
+
+base_checked '"oops"'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base whose checks are not a list is not a base with no failed check: it stops, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5869 saying the base pull request could not be read" "could not read the pull request for #7's base branch feat/base" "$out"
+check_not "#5869 and never waiting on a base it could not read" "Waiting for #6" "$out"
+base_checked '["oops"]'
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 a base with a check that is no record stops it, merging nothing" "1 0" "$rc $(count gh-calls 'pr merge')"
+check "#5869 saying the base pull request with such a check could not be read" "could not read the pull request for #7's base branch feat/base" "$out"
+
+fresh "$OLD" 0 "$GREEN"; printf 'feat/base' > "$ST/base-ref"
+printf '%s\n' '[{"number":6,"state":"OPEN","author":{"login":"active"}}]' > "$ST/base-prs"
+printf '%s\n' "$ONTO_MAIN" > "$ST/on-sleep"
+out="$(run 7 --squash)"; rc=$?
+check_eq "#5869 control: a base GitHub lists no checks for is waited for as before, and it merges once moved" "0 1" "$rc $(count gh-calls 'pr merge')"
+check "#5869 control: naming the base it waits for" "Waiting for #6 (feat/base) to merge" "$out"
+
 fresh "$OLD" 0 "$GREEN"; printf '%s' "$DUT_ON" > "$ST/dut"
 out="$(run 7 --squash)"; rc=$?
 check_eq "#5018 p3 control: a pull request that is not a draft merges with the switch read once and no ready" "0 1 0" "$rc $(count gh-calls 'drafts-until-turn') $(count gh-calls 'pr ready')"

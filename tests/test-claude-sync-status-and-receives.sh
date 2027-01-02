@@ -914,7 +914,7 @@ check "#2758 the sync lock was looked at during the wait, and never held while t
 out_sw1s="$(CLAUDE_HOME="$SWH" SYNC_REPO="$SWR" SYNC_NO_GIT=1 SYNC_NO_NOTIFY=1 bash "$SCRIPT" status 2>&1)"
 dbg "#2758 status after the wait: $out_sw1s"
 check "#2758 status says the landed hooks are unverified because the suite waited for the slot" \
-  "line_has \"\$out_sw1s\" 'did NOT run' 'full suite slot' 'Nothing that landed has been verified'"
+  "line_has \"\$out_sw1s\" 'did NOT run' 'full suite slot, which another large run held' 'Nothing that landed has been verified'"
 
 # ---- the change watcher does not rerun it: every tick would block behind the same queue ----
 out_sw2w="$(sw_pull SYNC_IN_WATCH=1 SW_RAN="$SWT/ran2w")"

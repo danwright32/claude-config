@@ -16,7 +16,8 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   exit 1
 }
 suite_deadline_arm || exit $?
-SKILL="$DIR/../payload/skills/pennie-dev-update/SKILL.md"
+SKILL_DIR="$DIR/../payload/skills/pennie-dev-update"
+SKILL="$SKILL_DIR/SKILL.md"
 pass=0; fail=0
 check(){   # $1 = name  $2 = "ok" or the evidence of failure
   if [ "$2" = ok ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL: $1: $2"; fi
@@ -26,6 +27,14 @@ if [ ! -f "$SKILL" ]; then
   printf 'SUITE-RESULT passed=0 failed=1\n'
   exit 1
 fi
+WHOLE="$(mktemp "${TMPDIR:-/tmp}/dev-update-whole.XXXXXX")"
+trap 'rm -f "$WHOLE"' EXIT
+if ! python3 "$DIR/../payload/hooks/lib/skill-audit.py" whole "$SKILL_DIR" > "$WHOLE"; then
+  echo "FAIL: the skill could not be put back together with the parts beside it: $(tail -1 "$WHOLE")"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+SKILL="$WHOLE"
 # The claims are held to the "### First appearance" section of the skill, never anywhere in the
 # file, and each one as the exact sentence that makes it, case and all, inside ONE paragraph of that
 # section with its whitespace collapsed (so rewrapping cannot hide it, L278). #790 found the first
@@ -122,7 +131,6 @@ else check "every BBEdit open brings its window to the front" "$no_front"; fi
 # ---- claude-config#680: the window, gathering and post rules moved into scripts. The prose now
 # tells Claude to run them, so every script it names must exist beside it (L3: built is not wired),
 # and the sequence must run each one.
-SKILL_DIR="$(dirname "$SKILL")"
 named="$(grep -o -E '(~/\.claude|__CLAUDE_HOME__)/skills/pennie-dev-update/[A-Za-z0-9_.-]*' "$SKILL" | sort -u)"
 if [ -z "$named" ]; then check "the skill runs its scripts by path" "it names no script under ~/.claude/skills/pennie-dev-update/"
 else
