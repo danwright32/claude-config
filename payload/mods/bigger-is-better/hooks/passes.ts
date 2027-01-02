@@ -10,6 +10,7 @@ import { toolArgs } from './mod-kit/toolargs.ts'
 import { OFFER_ID, isFields, type Fields, type StoredPick } from './offer-format-4.ts'
 import { KINDS_OF_WORK, OFFER_TOOL, WHAT_IT_IS_FOR, storedOffer, type Stored } from './offer.ts'
 import { pairingStands } from './pairings-file.ts'
+import { eachPassOf, type KeptPass } from './pass-memory.ts'
 import type { Until } from './programs.ts'
 import { DECISIONS, errorKept, errorsShown, event, headlessOf, logged, replacedSaid, shapeKeptSaid, type Replaced } from './records.ts'
 import { ran, step, unkept } from './step.ts'
@@ -648,44 +649,94 @@ async function unreadAt($: EngineInterface, key: string, subject: string, keep: 
   return { held: { key, version: r.version }, why: read.unread }
 }
 
-// Removes every pass kept under another key than `key` whose value still names `subject` and
-// reads under no format, once a claim under Dan's pick stands at `key`. The shape of each goes to
-// the errors file, with none of its text, and only then is it removed. One a newer guard wrote is
-// left. It answers why each one removed did not read.
-async function unreadElsewhere($: EngineInterface, key: string, subject: string): Promise<string[]> {
-  const whys: string[] = []
-  for (const k of (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX) && k !== key)) {
-    const r = await readAt($, k)
-    if (!isFields(r.value) || r.value.subject !== subject) continue
-    const read = readPass(subject, r.value)
-    if (!('unread' in read) || writtenLater(r.value, PASS_LATEST)) continue
-    await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${k}, its shape kept here before it is removed for a claim under Dan's pick`, read.unread, r.value)
-    if (!(await deleteAt($, k, r.version))) throw new Error('a pass that does not read was changed by another write as it was removed')
-    whys.push(read.unread)
-  }
-  return whys
+const SEARCHED_AFTER_MS = 1_000
+
+type Search = { key: string; subject: string }
+type Damaged = KeptPass & { subject: string; why: string }
+
+const searchesWaiting: Search[] = []
+let isSearching = false
+
+async function subjectFixedByKey({ key, value }: KeptPass): Promise<string | undefined> {
+  if (!isFields(value) || typeof value.subject !== 'string') return undefined
+  const read = readPass(value.subject, value)
+  if ('unread' in read) return undefined
+  const { subject, session } = read.pass
+  return key === (await passKey(subject, true, session)) || key === (await passKey(subject, false, session)) ? subject : undefined
 }
 
-// A pass written over what the store held when it was read, and never, when the new one is a
-// tool's, over a pass from Dan's answer that still passes (`passesNow`: live, and used within
-// `PASS_IDLE_DAYS`). It answers the pass that stands in its way, or what it wrote with what the key
-// held before: `replaced` where that was a pass that still passed, `before` live or ended.
-// `sending` is handed what the key held each time a write is about to be sent, so a caller that
-// undoes its writes knows of one the store kept and this could not read back.
-//
-// A claim under Dan's pick is the way out of a pass that reads under no format: it is written
-// over one at its own key (unreadAt), and once it stands any other of its subject is removed
-// (unreadElsewhere). `aside` says why each did not read.
-// A pass a tool writes of its own accord sets nothing aside, since what does not read may be a
-// pass from Dan's answer, which no tool's pass is written over while it still passes.
-//
-// Every pass is written here, so the jobs claimed under each offer are kept here too, each before
-// the write that needs it: a claim's own job before its pass, and the job of a claim under another
-// offer, marked written over, before a pass is written over it, whichever code wrote that claim. A
-// pass that is not kept, for a failure or for a pass standing in its way, has both undone: the
-// claim's job is taken back, so no job stands for a claim that failed, and the mark is taken off the
-// other offer's job. `job` is what the claim's subject had under its offer before, for a caller
-// that undoes the pass.
+const damagedIn = (pass: KeptPass): Damaged | undefined => {
+  const { value } = pass
+  if (!isFields(value) || typeof value.subject !== 'string') return undefined
+  const read = readPass(value.subject, value)
+  return 'unread' in read && !writtenLater(value, PASS_LATEST) ? { ...pass, subject: value.subject, why: read.unread } : undefined
+}
+
+async function claimStands($: EngineInterface, search: Search): Promise<boolean> {
+  const { pass } = await heldAt($, search.key, search.subject)
+  return live(pass) && claimOf(pass) !== undefined
+}
+
+async function replacedShown($: EngineInterface, subject: string, whys: readonly string[]): Promise<void> {
+  await step(
+    $,
+    `say that a claim under Dan's pick replaced ${passesSaid(whys.length)} it kept for ${subject} that did not read as one`,
+    `the claim stands, and the shape of ${whys.length === 1 ? 'the pass' : 'each pass'} it replaced is kept in the errors file`,
+    async () => $.ui.log(`${GUARD_SAID} replaced ${passesSaid(whys.length)} it kept that did not read as one (${whys.join('; ')}) with a claim under Dan's pick; ${shapeKeptSaid(whys.length, await errorsShown($))}.`),
+  )
+}
+
+const removing = (subject: string) => `remove the other passes it keeps for ${subject} that do not read`
+const HELD_UNTIL_CLAIMED_AGAIN = 'the claim stands, and a merge of that branch is held for such a pass until it is claimed again'
+
+async function searchedFor($: EngineInterface, searches: readonly Search[]): Promise<void> {
+  const subjects = new Set(searches.map(s => s.subject))
+  const damaged = new Map<string, Damaged>()
+  let cutShort: { err: unknown } | undefined
+  try {
+    await eachPassOf($, PASS_PREFIX, subject => subjects.has(subject), subjectFixedByKey, pass => {
+      const found = damagedIn(pass)
+      if (found !== undefined && subjects.has(found.subject)) damaged.set(found.key, found)
+    })
+  } catch (err) {
+    cutShort = { err }
+  }
+  for (const search of searches) {
+    const { key, subject } = search
+    const removed: string[] = []
+    await step($, removing(subject), HELD_UNTIL_CLAIMED_AGAIN, async () => {
+      const others = [...damaged.values()].filter(d => d.subject === subject && d.key !== key)
+      if (others.length && (await claimStands($, search)))
+        for (const d of others) {
+          await errorKept($, `read what the store held as a pass for ${subject}, in its store as ${d.key}, its shape kept here before it is removed for a claim under Dan's pick`, d.why, d.value)
+          if (!(await deleteAt($, d.key, d.version))) throw new Error('a pass that does not read was changed by another write as it was removed')
+          damaged.delete(d.key)
+          removed.push(d.why)
+        }
+      if (cutShort !== undefined) throw cutShort.err
+    })
+    if (removed.length) {
+      await event($, 'damaged-passes-removed', { subject, ...replacedSaid(replacedBy({ aside: removed })) })
+      await replacedShown($, subject, removed)
+    }
+  }
+}
+
+async function searched($: EngineInterface, search: Search): Promise<void> {
+  searchesWaiting.push(search)
+  if (isSearching) return
+  isSearching = true
+  try {
+    while (searchesWaiting.length) await searchedFor($, searchesWaiting.splice(0))
+  } finally {
+    isSearching = false
+  }
+}
+
+async function searchedAfterTheAnswer($: EngineInterface, search: Search): Promise<void> {
+  await step($, removing(search.subject), HELD_UNTIL_CLAIMED_AGAIN, async () => void $.clock.after(SEARCHED_AFTER_MS, () => searched($, search)))
+}
+
 export async function keepPass(
   $: EngineInterface,
   key: string,
@@ -752,25 +803,10 @@ export async function keepPass(
       const back = await heldAt($, key, pass.subject)
       if (back.pass === undefined || back.pass.at !== pass.at || back.pass.kind !== pass.kind) throw new Error('the store did not keep it')
       const job = put.job
-      // Only now that the claim stands is any other unreadable pass of its subject removed, so a
-      // claim that failed has taken nothing away. A branch's pass can be kept under the key of
-      // another session; an issue's is kept under one key.
       const aside = over !== undefined ? [over] : []
-      if (dans && !first.subject.startsWith('issue:')) {
-        const others = await step($, `remove the other passes it keeps for ${first.subject} that do not read`, 'the claim stands, and a merge of that branch is held for such a pass until it is claimed again', () =>
-          unreadElsewhere($, key, first.subject),
-        )
-        if (!('said' in others)) aside.push(...others.value)
-      }
-      // The claim stands by now, so a line that cannot be shown is a step of its own: thrown here it
-      // would take back the job of a claim that was kept.
-      if (aside.length)
-        await step(
-          $,
-          `say that a claim under Dan's pick replaced ${passesSaid(aside.length)} it kept for ${first.subject} that did not read as one`,
-          `the claim stands, and the shape of ${aside.length === 1 ? 'the pass' : 'each pass'} it replaced is kept in the errors file`,
-          async () => $.ui.log(`${GUARD_SAID} replaced ${passesSaid(aside.length)} it kept that did not read as one (${aside.join('; ')}) with a claim under Dan's pick; ${shapeKeptSaid(aside.length, await errorsShown($))}.`),
-        )
+      const isKeptUnderOneKeyOnly = first.subject.startsWith('issue:')
+      if (aside.length) await replacedShown($, first.subject, aside)
+      if (dans && !isKeptUnderOneKeyOnly) await searchedAfterTheAnswer($, { key, subject: first.subject })
       return {
         kept: pass,
         version: back.version,
@@ -822,17 +858,12 @@ async function unkeep($: EngineInterface, w: Written, version: number, offer: st
 export type Unpassed = 'no-pass' | 'pass-ended' | 'pass-idle'
 export type Found = { pass: Pass; key: string } | { none: Unpassed }
 
-// The issues of the repository `main` that `agent` holds a pass for, written in `session`. A
-// checkout on no branch names no issue, and an agent's claim there is kept for the issue its
-// dispatch names, so its changes are placed by who makes them. A stored value that is no pass of
-// such an issue is another subject's and is passed over.
 async function claimedOnNoBranch($: EngineInterface, main: string, agent: string, session: string): Promise<string[]> {
-  const lead = `issue:${main}#`
+  const isIssueHere = (subject: string) => subject.startsWith(`issue:${main}#`)
   const out: string[] = []
-  for (const key of (await $.store.keys()).filter(k => k.startsWith(PASS_PREFIX))) {
-    const v: unknown = await $.store.get(key)
-    if (isFields(v) && typeof v.subject === 'string' && v.subject.startsWith(lead) && v.agent === agent && v.session === session) out.push(v.subject)
-  }
+  await eachPassOf($, PASS_PREFIX, isIssueHere, subjectFixedByKey, ({ value: v }) => {
+    if (isFields(v) && typeof v.subject === 'string' && isIssueHere(v.subject) && v.agent === agent && v.session === session) out.push(v.subject)
+  })
   return out
 }
 
@@ -1103,13 +1134,8 @@ export const replacedTold = {
    */
   claim: (replaced: Pass | undefined, offer: string, shown: string): string =>
     replaced !== undefined && replaced.kind === 'claimed' && replaced.offer !== undefined && replaced.offer !== offer ? ` It replaces the claim under offer ${replaced.offer} that ${shown} was built under.` : '',
-  /**
-   * The passes the guard kept that did not read as one, which a claim under Dan's pick was written
-   * over or had removed. `whys` is why each did not read, `kept` where the shape of each is kept, `by` the write
-   * that replaced them and `of` what they were kept for. A caller with none to say leaves it out.
-   */
-  unread: (whys: readonly string[], kept: string, by = 'claim', of = 'it'): string =>
-    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this ${by} replaces ${whys.length === 1 ? 'it' : 'them'}: ${shapeKeptSaid(whys.length, kept)}.`,
+  unreadCovered: (whys: readonly string[], kept: string, of: string): string =>
+    ` The guard kept ${passesSaid(whys.length)} for ${of} that did not read as one (${whys.join('; ')}), and this cover replaces ${whys.length === 1 ? 'it' : 'them'}: ${shapeKeptSaid(whys.length, kept)}.`,
   /**
    * A bigger pick of Dan's whose job an offer is offered in place of. `pick` is that pick as Dan
    * reads it, with its offer and when he gave it.
@@ -1117,12 +1143,6 @@ export const replacedTold = {
   pick: (pick: string): string =>
     ` It is offered in place of ${pick}, which has no claim and no dispatch under it: once Dan answers this offer, that pick no longer counts as one nothing was built under, and he was shown a line saying so.`,
   settled: (pick: string, by: string): string => ` It is offered in place of ${pick}: once Dan answers this offer, claim offer ${by} and build the version he chose.`,
-}
-
-/** What a claim's answer ends with for what its pass replaced: the claim under another offer first, then the passes that did not read. */
-export async function claimReplaced($: EngineInterface, took: Took, offer: string, shown: string): Promise<string> {
-  const whys = took.aside ?? []
-  return `${replacedTold.claim(took.replaced, offer, shown)}${whys.length ? replacedTold.unread(whys, await errorsShown($)) : ''}`
 }
 
 /**
@@ -1202,7 +1222,7 @@ async function claimUnder($: EngineInterface, input: Record<string, unknown>, by
   )
   const lasts = subject.lasting ? `It lasts until the guard sees this branch's pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.` : 'It lasts for this session only, since this checkout is on its default branch or on a branch that names no issue.'
   return {
-    result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${await claimReplaced($, kept, id, subject.shown)}`,
+    result: `Changes to ${subject.shown} are now built under offer ${id}, ${versionOf(stored).name.replace('you asked', 'Dan asked')}, and Dan was shown a line saying so. ${lasts}${replacedTold.claim(kept.replaced, id, subject.shown)}`,
   }
 }
 
@@ -1308,7 +1328,7 @@ async function takeCover($: EngineInterface, input: Record<string, unknown>, age
   const theirs = [...new Set(unread.map(u => u.issue))]
   // Each is said with its issue only where more than one issue had such a pass.
   const whys = unread.map(u => (theirs.length > 1 ? `issue #${u.issue}: ${u.why}` : u.why))
-  const over = unread.length ? replacedTold.unread(whys, await errorsShown($), 'cover', listed(theirs)) : ''
+  const over = unread.length ? replacedTold.unreadCovered(whys, await errorsShown($), listed(theirs)) : ''
   return {
     result: `A branch of ${base(subject.main)} that names ${listed(issues)} is now built under offer ${id}, and Dan was shown a line saying so. Each issue's pass lasts until the guard sees its pull request merge, or until it has gone ${PASS_IDLE_DAYS} days without use.${instead}${over}`,
   }

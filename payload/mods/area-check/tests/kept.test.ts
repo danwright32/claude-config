@@ -665,6 +665,21 @@ test('the weekly review counts growth unread from the records the check itself w
   expect(week(...as(unread, 29, 'a'), ...as(read, 31, 'b'))).not.toContain('growing')
 })
 
+test('the weekly review counts edits judged with no list of files from the records the check itself writes (#6152)', KIT, async ($, on) => {
+  const w = world($, on)
+  w.ctl.listFails = 'fatal: not a tree object'
+  beside(w)
+  await editFor($ as never, w, MAIL, 'c1', 100)
+  w.ctl.listFails = undefined
+  await editFor($ as never, w, MAIL, 'c2', 100)
+  const [unlisted, listed] = w.judged()
+  expect([unlisted?.files, listed?.files]).toMatchObject([{ state: 'unlisted' }, { state: 'listed' }])
+  const as = (record: unknown, n: number, at: string) => Array.from({ length: n }, (_, i) => JSON.stringify({ ...(record as object), path: `src/${at}${i}.ts` }))
+  const week = (...lines: string[]) => weeklyLine({ state: 'read', texts: [lines.join('\n')] }, { state: 'missing' }, T0 + HOUR_MS)
+  expect(week(...as(unlisted, 31, 'a'), ...as(listed, 29, 'b'))).toContain("without the list of the repository's files, 31 of 60 ")
+  expect(week(...as(unlisted, 30, 'a'), ...as(listed, 30, 'b'))).not.toContain('without the list')
+})
+
 const RUN_DIR =`${APP}/run-area`
 test('a run given a folder of its own keeps its reading there', { ...KIT }, async ($, on) => {
   const w = world($, on, { areaDir: RUN_DIR })
