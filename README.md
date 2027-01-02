@@ -3944,8 +3944,9 @@ The library's command line (#3703):
   ~/.claude/hooks/lib/announce-approval.py list` prints it (with `--repo <owner/name> --pr
   <number>`, only the lines naming that pull request), and `... check --repo <owner/name>
   --hash <sha256> [--pr <number>]` says whether the record holds an approval of that wording, from
-  the time approvals were asked for. Neither reads standard input, a transcript or a picker, and
-  neither writes.
+  the time approvals were asked for. Where it holds none, `check` says that nobody approves the
+  wording before the merge and that Dan is not to be asked, in place of how to ask him. Neither
+  reads standard input, a transcript or a picker, and neither writes.
 - **A session's Bash command that runs the library in any other form is refused** by
   `announce-label-ask.sh`, whose first test knows the library's file name: `check --claim`,
   `used`, `answered` (the form the hook that notes a picker uses, #3742), a verb it cannot read, a

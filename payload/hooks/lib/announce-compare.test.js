@@ -1,7 +1,7 @@
 'use strict';
 // Cases for announce-compare.js's judgement of a Slack draft of an announcement (claude-config#3667),
 // and for its claimed wording check (claimedWording and the `claimed` command line): only the
-// wording whose hash the pull request claimed in the record of approvals is drafted.
+// wording whose hash is on the pull request's latest `used` line in the record of announcements is drafted.
 // The "found posted" half of that file keeps its cases in the dev update skill's suite
 // (skills/pennie-dev-update/tests/scripts.test.js), which is where its command line lives.
 //
@@ -187,8 +187,8 @@ check(c.status === 2 && /Usage/.test(c.stderr), 'a command nobody defined did no
 
 // ---- R8: only the wording the pull request merged on is drafted (claimedWording) ----
 // A pull request's description can be edited after its merge by a command no hook judges, so the
-// block read then is drafted only when its hash is the one the record of approvals holds as claimed
-// by that pull request at the merge gate. The record here is a scratch one, under the system's
+// block read then is drafted only when its hash is the one on that pull request's latest `used`
+// line, which the merge gate wrote. The record here is a scratch one, under the system's
 // temporary folder: the real record is never named, read or written by this suite.
 const fs = require('fs');
 const os = require('os');
@@ -214,12 +214,12 @@ if (typeof claimed === 'function') {
 
   v = ask(OTHER, [approvedLine(HASH), claimLine(HASH, 7)]);
   check(v.state === 'changed' && typeof v.why === 'string' && v.why !== '', 'wording changed by one word after the merge is not judged changed, with why', JSON.stringify(v));
-  // Wording Dan approved for the repository, which this pull request never merged on, is still changed wording.
+  // An approval line from before #6204 counts for nothing: wording approved for the repository then, which this pull request never merged on, is still changed wording.
   v = ask(OTHER, [approvedLine(HASH), approvedLine(entry.announcementHash(OTHER)), claimLine(HASH, 7)]);
   check(v.state === 'changed', 'wording approved for the repository but never claimed by this pull request was judged approved', JSON.stringify(v));
 
-  // No claim by this pull request reads as unread, never as approved: another pull request's claim,
-  // an approval nobody used, a line naming the issues it closes, and another repository's claim.
+  // No `used` line of this pull request reads as unread, never as the wording it merged on: another
+  // pull request's line, an approval line from before #6204 that nobody used, and another repository's line.
   [
     ['another pull request claimed that wording', [approvedLine(HASH), claimLine(HASH, 8)]],
     ['the approval was never used', [approvedLine(HASH)]],
@@ -228,7 +228,7 @@ if (typeof claimed === 'function') {
     ['the claim line holds no hash', [{ kind: 'used', repo: 'acme/widget', pr: 7, claim: true }]],
   ].forEach(function (c) {
     const r = ask(POST, c[1]);
-    check(r.state === 'unread' && /names no approval/.test(r.why || ''), 'no claim by pull request 7 (' + c[0] + ') was not judged unread, saying the record names none', JSON.stringify(r));
+    check(r.state === 'unread' && /names no wording that pull request 7 of acme\/widget merged on/.test(r.why || ''), 'no claim by pull request 7 (' + c[0] + ') was not judged unread, saying the record names none', JSON.stringify(r));
   });
 
   const usedLine = function (hash, pr) { return { kind: 'used', repo: 'acme/widget', hash: hash, pr: pr, closes: [{ issue: 11, repo: 'acme/widget', milestone: null, milestone_number: null }], unread: null, at: '2027-01-01T10:05:00Z' }; };
@@ -240,7 +240,7 @@ if (typeof claimed === 'function') {
   check(v.state === 'unread', '#6204 another pull request\'s line was read as this one\'s', JSON.stringify(v));
   v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), usedLine(HASH, 7)]);
   check(v.state === 'approved', '#6204 a record written before the approval was removed, a claim and then the issues it closes, no longer reads', JSON.stringify(v));
-  // The latest claim is the one it merged on: wording approved and claimed earlier, then replaced, is changed.
+  // The latest line is the one it merged on: wording recorded for it earlier, then replaced, is changed.
   const LATER = entry.announcementHash(OTHER);
   v = ask(POST, [approvedLine(HASH), claimLine(HASH, 7), approvedLine(LATER), claimLine(LATER, 7)]);
   check(v.state === 'changed', 'wording the pull request claimed before its latest claim was judged approved', JSON.stringify(v));
@@ -282,7 +282,7 @@ if (typeof claimed === 'function') {
   try {
     // No record at all: nothing claimed, and asking made none (the question only reads).
     let k = claimedCli(['--repo', 'acme/widget', '--pr', '7'], POST);
-    check(k.status === 0 && k.json && k.json.state === 'unread' && /names no approval/.test(k.json.why), 'with no record the command did not answer unread', JSON.stringify(k));
+    check(k.status === 0 && k.json && k.json.state === 'unread' && /names no wording that pull request 7 of acme\/widget merged on/.test(k.json.why), 'with no record the command did not answer unread', JSON.stringify(k));
     check(!fs.existsSync(path.join(T, 'approvals')), 'asking whether wording was claimed made the record\'s folder');
 
     fs.mkdirSync(path.join(T, 'approvals'));
@@ -300,7 +300,7 @@ if (typeof claimed === 'function') {
     fs.rmSync(RECORD);
     fs.mkdirSync(RECORD);
     k = claimedCli(['--repo', 'acme/widget', '--pr', '7'], POST);
-    check(k.status === 0 && k.json && k.json.state === 'unread' && /could not be read/.test(k.json.why) && !/names no approval/.test(k.json.why), 'a record that cannot be read was not answered unread with why', JSON.stringify(k));
+    check(k.status === 0 && k.json && k.json.state === 'unread' && /could not be read/.test(k.json.why) && !/names no wording that pull request 7 of acme\/widget merged on/.test(k.json.why), 'a record that cannot be read was not answered unread with why', JSON.stringify(k));
 
     k = claimedCli(['--repo', 'acme/widget'], POST);
     check(k.status === 2 && k.json === null && /Usage/.test(k.stderr), 'the command answered with no pull request named', JSON.stringify(k));
@@ -369,9 +369,9 @@ if (typeof claimed === 'function') {
     try { bigJson = JSON.parse(bigClaimed.stdout); } catch (e) { bigJson = null; }
     check(bigClaimed.status === 0 && bigJson && bigJson.state === 'approved', 'the claimed wording on a record of 3.4 MB was not judged approved', JSON.stringify({ status: bigClaimed.status, out: bigClaimed.stdout, err: bigClaimed.stderr }));
 
-    // The draft that check lets through is still counted as the approved post, by the same judgement.
+    // The draft that check lets through is still counted as the post it merged on, by the same judgement.
     const judged = childProcess.spawnSync(process.execPath, [LIB, 'draft'], { input: JSON.stringify({ text: POST, message: POST, answer: KEPT }), encoding: 'utf8', env: bigEnv });
-    check(/"state":"saved"/.test(judged.stdout), 'a draft of the approved post was not counted as saved', judged.stdout + judged.stderr);
+    check(/"state":"saved"/.test(judged.stdout), 'a draft of the post the pull request merged on was not counted as saved', judged.stdout + judged.stderr);
 
     // What the check reads: one pull request's lines, a few hundred bytes, however large the record.
     const APPROVAL = path.join(__dirname, 'announce-approval.py');
@@ -387,8 +387,8 @@ if (typeof claimed === 'function') {
     try { wholeCount = JSON.parse(whole.stdout).entries.length; } catch (e) { wholeCount = -1; }
     check(whole.status === 0 && wholeCount === 10000, 'the whole listing no longer holds every line of the record', wholeCount);
 
-    // A listing that fails says where Dan's approval, with the name of the file holding the
-    // wording he approved, is kept, so the post can be found though it was not drafted.
+    // A listing that fails says where the wording each announcement merged on is recorded, by its
+    // hash, so the record can be found though nothing was drafted.
     const broken = path.join(T, 'broken bin');
     fs.mkdirSync(broken);
     fs.writeFileSync(path.join(broken, 'python3'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });

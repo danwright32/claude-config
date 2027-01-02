@@ -106,9 +106,11 @@ UNREAD_BODY_FLAGS = {"--fill", "-f", "--fill-first", "--fill-verbose", "--templa
 BODY_FLAGS = ("--body", "-b", "--body-file", "-F")
 BODY_BYTES = 1024 * 1024
 # Each bound is this hook's own. ONE command of a call is judged (_one_judgment refuses a second),
-# so the most one run can wait is one read of the remote, one of GitHub, one hash and one judging
-# of the wording by the merge gate's rules (the library's 5 for the two together, claude-config#3846)
-# and the library's check (12): 37 seconds, inside the 45 the hook is registered with. So a slow
+# so the most one run that judges a label can wait is one read of the remote (5), one of GitHub
+# (15), and one hash and one judging of the wording by the merge gate's rules (the library's 5 for
+# the two together, claude-config#3846): 25 seconds. A call that runs a record reader by name and
+# names no label has his pickers read back instead, inside the library's own 12. Both are inside
+# the 45 the hook is registered with. So a slow
 # GitHub is refused in words and never by the harness cutting the hook short. Without the limit of
 # one, each further command in a call brought reads of its own and the sum had no ceiling.
 GITHUB_SECONDS = 15
@@ -122,7 +124,7 @@ PULL_URL = re.compile(r"https://github\.com/([^/\s]+)/([^/\s]+)/(?:pull|issues)/
 ISSUE_LABELS = re.compile(r"repos/([^/]+)/([^/]+)/issues/(\d+)/labels")
 REPO_LABELS = re.compile(r"repos/([^/]+)/([^/]+)/labels")
 # What a command that cannot be read is judged by. Making the label (gh label create, gh label
-# clone) is not among them: it needs no approval, read or unread.
+# clone) is not among them: it puts the label on no pull request.
 CRUDE_WRITE = re.compile(r"\bgh\b[^\n]*(?:--add-label|--label|\s-l\s|\bapi\b|\blabel\s+edit\b)")
 
 USE_BODY_FILE = ("Give the description with --body-file <file>, a file written in a command of its own, so the "

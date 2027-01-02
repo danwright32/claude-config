@@ -482,7 +482,7 @@ gateAllows('a visible change whose Announcement block says None', ['changelog/vi
 
 // The opener: @here typed plainly on its own first line, which is what became a real mention when
 // the draft was sent (measured 2026-11-25, claude-config#3664). Nothing is added to the wording
-// after it is approved, so a post without it would be drafted without it.
+// after it merges, so a post without it would be drafted without it.
 check(entry.ANNOUNCEMENT_OPENER === '@here', 'the opener is not the spelling that was measured: ' + JSON.stringify(entry.ANNOUNCEMENT_OPENER));
 gateRefuses('a post that does not open with @here', ['changelog/announce'], withPost('Hi team\nYou can now hand a call back.'), HERE, 'ANNOUNCEMENT_NO_OPENER');
 check((gate(['changelog/announce'], withPost('<!here>\nYou can now hand a call back.'), HERE) || {}).code === 'ANNOUNCEMENT_NO_OPENER'
@@ -581,11 +581,14 @@ agents = sameCauseRefused('#6204 R1 a bare No, then a closing reference on the n
 check(/on the same line/.test(agents.reason), '#6204 the refusal of a No with no reason on its line does not say to put the reason on the same line: ' + agents.reason);
 sameCauseRefused('#6204 R1 a bare No, then a rule and a sentence about something else', ['changelog/visible'], withAgents('No.\n\n---\nTested by hand.'), HERE, 'AGENTS_NO_REASON');
 sameCauseRefused('#6204 R1 a No whose reason is on the next line', ['changelog/visible'], withAgents('No:\nmanagers alone see the new column.'), HERE, 'AGENTS_NO_REASON');
-['No: ' + SESSION_LINK, 'No: <' + SESSION_LINK + '>', 'No: Closes #12', 'No: fixes acme/widget#12', 'No: #12', 'No: closes #12, ' + SESSION_LINK].forEach(function (line) {
+['No: ' + SESSION_LINK, 'No: <' + SESSION_LINK + '>', 'No: Closes #12', 'No: fixes acme/widget#12', 'No: #12', 'No: closes #12, ' + SESSION_LINK,
+  'No: Closes https://github.com/acme/widget/issues/12', 'No: fixes <https://github.com/acme/widget/issues/12>', 'No: Resolves: https://github.com/acme/widget/pull/12',
+  'No: Closes [#12](https://github.com/acme/widget/issues/12)'].forEach(function (line) {
   check((gate(['changelog/visible'], withAgents(line), HERE) || {}).code === 'AGENTS_NO_REASON', '#6204 R1 a reason that is only a link or a closing reference was taken as a reason (' + JSON.stringify(line) + '): ' + JSON.stringify(gate(['changelog/visible'], withAgents(line), HERE)));
 });
 gateAllows('#6204 R1 still possible: a No with its reason, then the session link', ['changelog/visible'], withAgents('No: managers alone see the new column.\n\n' + SESSION_LINK), HERE);
 gateAllows('#6204 a No whose reason names an issue among its words', ['changelog/visible'], withAgents('No: it only renames a column, see #12.'), HERE);
+gateAllows('#6204 a No whose reason holds a closing link among its words', ['changelog/visible'], withAgents('No: it fixes https://github.com/acme/widget/issues/12 for managers alone.'), HERE);
 ['**No**: managers alone see the new column.', '**No:** managers alone see the new column.', '- No: managers alone see the new column.', '* No: managers alone see the new column.', '__No__: managers alone see the new column.'].forEach(function (line) {
   gateAllows('#6204 an honest No written as ' + JSON.stringify(line.slice(0, 8)), ['changelog/visible'], withAgents(line), HERE);
 });
@@ -610,6 +613,14 @@ const HONEST_NO = '\n## Agents\nNo: managers alone see the new column.\n';
   ['a hint comment after text on the heading\'s next line', withAgents('<!-- must or can agents act differently? --> No: managers alone see the new column.')]].forEach(function (c) {
   gateAllows('#6204 an honest No under ' + c[0], ['changelog/visible'], c[1], HERE);
 });
+[['a fence opened on a list item\'s line', SENTENCE + '\n\n- ```\n  gh pr merge 7\n  ```\n' + HONEST_NO],
+  ['a fence opened on a numbered item\'s line, naming a language', SENTENCE + '\n\n1. ```sh\n   gh pr merge 7\n   ```\n' + HONEST_NO],
+  ['a tilde fence opened on a list item\'s line', SENTENCE + '\n\n* ~~~\n  gh pr merge 7\n  ~~~\n' + HONEST_NO],
+  ['a fence opened on a list item\'s line that the end of its item closes', SENTENCE + '\n\n- ```\n  gh pr merge 7\n' + HONEST_NO],
+  ['a list item that opens with inline code in three backticks', SENTENCE + '\n\n- ```gh pr merge``` is the command the gate reads.\n' + HONEST_NO]].forEach(function (c) {
+  gateAllows('#6204 an honest No under ' + c[0], ['changelog/visible'], c[1], HERE);
+});
+sameCauseRefused('#6204 R1 an Agents heading inside a fence opened on a list item\'s line', ['changelog/visible'], SENTENCE + '\n\n- ```\n  ## Agents\n  No: managers alone see the new column.\n  ```\n', HERE, 'AGENTS_MISSING');
 sameCauseRefused('#6204 R1 an Agents heading under a comment that opens a line and never closes', ['changelog/visible'], SENTENCE + '\n\n  <!-- left open\n' + HONEST_NO, HERE, 'AGENTS_MISSING');
 sameCauseRefused('#6204 R1 an Agents heading inside a backtick fence that names a language', ['changelog/visible'], SENTENCE + '\n```md\n## Agents\nNo: managers alone see the new column.\n```\n', HERE, 'AGENTS_MISSING');
 sameCauseRefused('#6204 R1 an Agents heading inside a tilde fence whose opening line holds a backtick', ['changelog/visible'], SENTENCE + '\n~~~ `md`\n## Agents\nNo: managers alone see the new column.\n~~~\n', HERE, 'AGENTS_MISSING');
@@ -751,7 +762,7 @@ if (typeof entry.carriesAnnounce === 'function') {
 }
 
 // ---- announcementHash and its command line (claude-config#3666): the one hash of an announcement.
-// The wording Dan approves is a file and the wording that merges is a block in a pull request, read
+// The wording a session judges is a file and the wording that merges is a block in a pull request, read
 // by a python library and a bash gate. Both hash through here, so no second normaliser exists.
 check(typeof entry.announcementHash === 'function', 'the library does not export announcementHash, so every reader would hash an announcement its own way');
 const announcementHash = typeof entry.announcementHash === 'function' ? entry.announcementHash : function () { return undefined; };
@@ -761,7 +772,7 @@ check(announcementHash('\r\n@here  \r\nA line.\r\n\r\n  - indented stays\r\nAnot
   'the same wording with the line endings GitHub gives, spaces at the ends of lines and other blank lines did not hash alike');
 check(announcementHash('@here\nA line!\n  - indented stays\nAnother.') !== HASH_OF_NORMAL, 'one changed character did not change the hash');
 check(announcementHash('') === '' && announcementHash(' \n\n') === '' && announcementHash(null) === '',
-  'wording that says nothing was given a hash, so an empty file could be approved');
+  'wording that says nothing was given a hash, so an empty file could be recorded');
 // announcement-hash: the wording itself on standard input (the file Dan was shown).
 c = cliIn(['announcement-hash'], POST.replace(/\n/g, '\r\n') + '\r\n\r\n');
 check(c.status === 0 && c.json && c.json.found === true && c.json.hash === announcementHash(POST) && c.json.lines === normalizeAnnouncement(POST).split('\n').length,
@@ -811,10 +822,10 @@ check(c.status === 2 && c.json === null, 'a flag nobody defined did not exit 2 f
 });
 
 // ---- wordingRefusal and its command line (claude-config#3846): the one judge of what a post may hold.
-// On 2026-11-27 Dan approved, by picker, wording whose first line was the mention followed by a
-// sentence. Only the merge gate read the rules, so the label went on and the merge was refused, and
-// he was asked a second time. The judge is now asked BEFORE he is: of a wording file, by the command
-// line, and it must be the gate's own judge, so every case here feeds the gate and the command the
+// On 2026-11-27, while the wording was approved before the merge, Dan approved, by picker, wording
+// whose first line was the mention followed by a sentence. Only the merge gate read the rules, so
+// the label went on and the merge was refused. The judge is now asked BEFORE the label goes on: of
+// a wording file, by the command line, and it must be the gate's own judge, so every case here feeds the gate and the command the
 // same wording and holds them to one code and one sentence.
 check(typeof entry.wordingRefusal === 'function', '#3846 the library exports no wordingRefusal, so nothing judges a wording file by the merge gate\'s rules');
 const wordingRefusal = typeof entry.wordingRefusal === 'function' ? entry.wordingRefusal : function () { return { code: 'ABSENT', reason: '' }; };
@@ -939,6 +950,7 @@ FILE_CASES.forEach(function (fc) {
     '#3846 ' + name + ': wordingRefusal did not refuse the file as ' + code + ' saying ' + JSON.stringify(needle) + ': ' + JSON.stringify(w));
   // A sentence about a file says nothing of a pull request or its label, which the reader has not got yet.
   check(w !== null && !/in this pull request|relabel/.test(w.reason || ''), '#3846 ' + name + ': the sentence for a file speaks of a pull request or its label: ' + JSON.stringify(w));
+  check(w !== null && !/approv/i.test(w.reason || ''), '#6204 ' + name + ': the sentence for a file speaks of an approval, which nobody gives before the merge: ' + JSON.stringify(w));
   // Nor does it quote a byte order mark, which nobody can see: a line quoted with one reads as the line without it (E).
   check(w !== null && (w.reason || '').indexOf('﻿') === -1, '#3846 ' + name + ': the sentence for a file holds a byte order mark, which shows as nothing: ' + JSON.stringify(w));
   const byFile = cliIn(['announcement-refusal', wordingFile(text)]);
@@ -948,7 +960,7 @@ FILE_CASES.forEach(function (fc) {
   check(byInput.status === 1 && JSON.stringify(saidOf(byInput)) === JSON.stringify(saidOf(byFile)),
     '#3846 ' + name + ': the command line asked on standard input (-) did not answer as it does of the file: ' + JSON.stringify(byInput).slice(0, 600));
 });
-// D: the count is the one the approval reads (blankRunBeforeWording), and the most a file may hold is
+// D: the count is blankRunBeforeWording's, and the most a file may hold is
 // exported, so the approval library's own number can be held to it (hooks/test-announce-approval.sh).
 check(entry.WORDING_BLANK_RUN === 2, '#3846 D the library does not export the most blank lines in a row a wording file may hold above wording as 2: ' + JSON.stringify(entry.WORDING_BLANK_RUN));
 // D, still possible: two blank lines in a row, and any number after the last line of wording.

@@ -1,6 +1,6 @@
 'use strict';
 //
-// announce-compare.js: is this what Slack holds the announcement for agents Dan approved?
+// announce-compare.js: is what Slack holds the announcement for agents its pull request merged on?
 // (claude-config#3668, #3667)
 //
 // Two questions, one comparison. The dev update reads the announcements channel since each announce
@@ -191,23 +191,26 @@ function judgeDraftAmong(input) {
 // ---- is the wording about to be drafted the wording the pull request merged on? (#3667) ----
 // The post is read from the pull request's description, and a description can be edited after the
 // merge by an ordinary command no hook judges. The merge gate, though, let the pull request through
-// on one hash and wrote it down: the claim line in the record of approvals, naming the repository,
-// that hash and the pull request (lib/announce-approval.py). So wording is drafted only when its
-// hash, by the one hash of an announcement (lib/changelog-entry.js, announcementHash), is the hash
-// of that pull request's claim. This is the one place that decides it, for the is it live mod's
+// on one hash and wrote it down: a `used` line in the record of announcements, naming the
+// repository, that hash and the pull request (lib/announce-approval.py). So wording is drafted only
+// when its hash, by the one hash of an announcement (lib/changelog-entry.js, announcementHash), is
+// the hash on that pull request's latest `used` line. This is the one place that decides it, for the is it live mod's
 // card and for the dev update's "Draft it now"; both ask before any draft is asked for.
 //
 // `input.listed` is what `announce-approval.py list --repo --pr` printed, which only reads: this
 // file never writes that record and names where it is only when it could not be listed. Three
 // answers, told apart (L11):
-//   approved  the wording's hash is the hash of the pull request's latest claim.
-//   changed   the pull request has a claim and the wording's hash is another: `why`.
-//   unread    no claim by that pull request could be read, because the record names none or could
-//             not be read: `why` says which. Never an empty record taken for an answer (L98).
-// A pull request can claim more than once (a merge the gate let through that GitHub then refused,
-// its wording changed and approved again): the latest claim is the one it merged on. The gate
-// writes a line whenever the latest line of that pull request holds another hash (mark_used), so
-// one that went back to an earlier wording before it merged has that wording as its latest.
+//   approved  the wording's hash is the hash on the pull request's latest `used` line. The state
+//             keeps the name it had while Dan approved the wording before the merge. Nobody does
+//             now (claude-config#6204), and it means only "the wording it merged on".
+//   changed   the pull request has a `used` line and the wording's hash is another: `why`.
+//   unread    no `used` line of that pull request could be read, because the record names none or
+//             could not be read: `why` says which. Never an empty record taken for an answer (L98).
+// A pull request can have more than one line (a merge the gate let through that GitHub then
+// refused, and its wording changed before the next try): the latest is the one it merged on. The
+// gate writes a line whenever the latest line of that pull request holds another hash (mark_used),
+// so one that went back to an earlier wording before it merged has that wording as its latest. A
+// line written before claude-config#6204 with "claim": true is a `used` line and is read the same.
 const SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 function claimedWording(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('the wording to check was not given as an object holding the repository, the pull request, the wording and the record as listed');
@@ -228,7 +231,7 @@ function claimedWording(input) {
       && typeof e.repo === 'string' && e.repo.toLowerCase() === repo && typeof e.hash === 'string' && e.hash !== '';
   });
   if (claims.length === 0) {
-    return { state: 'unread', why: 'this Mac\'s record of the announcements Dan approved names no approval that pull request ' + input.pr + ' of ' + input.repo.trim() + ' merged on' };
+    return { state: 'unread', why: 'this Mac\'s record of the announcements that merged names no wording that pull request ' + input.pr + ' of ' + input.repo.trim() + ' merged on' };
   }
   if (claims[claims.length - 1].hash !== hash) {
     return { state: 'changed', why: 'the wording its description holds now is not the wording it merged on, by the one hash both are compared by' };
@@ -241,7 +244,7 @@ function claimedWording(input) {
 // its listing can pass what a child's output is read into; only that pull request's lines are
 // asked for. A listing that could not be made is handed on as one that could
 // not be read, with why and with where the record is, so claimedWording answers unread and the
-// caller can say where Dan's approval is kept though nothing was drafted. The listing gets LIST_MS
+// caller can say where the wording each one merged on is recorded though nothing was drafted. The listing gets LIST_MS
 // to answer, or the shorter time a caller says it has: a caller that is itself cut off sooner (a
 // press of a button, at 10 seconds) passes less, so this wait ends first and the answer is this
 // one, with its reason, in place of a command that was killed part way (L842).

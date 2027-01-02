@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # announce-answer-note.sh: every picker Dan answers in a main session is noted on this Mac's record
 # by its ids alone, in silence (claude-config#3742 item 1, #3789), so a merge that names no session
-# of its own, the merge helper's, finds the approval he gave in the session, and an ordinary picker
-# costs him nothing to read.
+# of its own, the merge helper's, finds the answer he gave in the session, and an ordinary picker
+# costs him nothing to read. The cases that read an approval of wording back run the library's
+# leftover approval code, which no hook calls since claude-config#6204 and claude-config#6216 removes.
 #
 # Every case runs the REAL hook on the payload Claude Code hands a PostToolUse hook, against a
 # session transcript built in one of the two orders measured (lib/announce-approval-fixture.sh says
@@ -285,8 +286,9 @@ check "#3789 one pass over the 20 MB transcript finds the picker (${pass_took%%|
 printf '  measured on %s bytes, %s lines: the hook %s s, the read back %s s, one pass alone %s s\n' "$long_bytes" "$long_lines" "$hook_took" "$took" "${pass_took%%|*}"
 
 echo "a notice is said only when the note itself could not be written (#3789)"
-# That is the one case where an approval would be lost: the hook cannot tell what the picker asked,
-# so it says what to do if it was an announcement's, and that nothing is lost if it was not.
+# That is the one case where an answer of his would be lost: the hook cannot tell what the picker
+# asked, so it says what to do if it asked whether a feature is announced, and that nothing is lost
+# if it did not.
 NOPY="$WORK/nopy"; mkdir -p "$NOPY"
 for tool in bash cat mktemp rm tr cut; do ln -s "$(command -v "$tool")" "$NOPY/$tool"; done
 STORE="$WORK/store-untold"
@@ -304,7 +306,7 @@ check "#3789 a payload naming no picker id is said, with what the hook was not t
 HOOK_PATH="$NOPY" run "$other"
 m="$(told "$HOUT")"
 check "#3789 with python3 missing, the picker is said as one that could not be noted" "$([[ "$HRC" == 0 && "$m" == *"could not be noted"*"python3 is not on PATH"* ]] && echo ok || echo "$HRC|$m|$HERR")"
-check "#3789 the notice says what to do if it asked about an announcement, and that nothing is lost if it did not" "$([[ "$m" == *"only if"*"--add-label changelog/announce"*"does not need to be asked again"*"nothing is lost"* ]] && echo ok || echo "$m")"
+check "#3789 #6204 the notice says what to do if it asked whether a feature is announced, that nothing is lost if it did not, and nothing of an approval of wording" "$([[ "$m" == *"only if"*"whether a feature is announced to agents"*"does not need to be asked again"*"nothing is lost"* && "$m" != *"--add-label"* && "$m" != *"approve"* && "$m" != *"his approval"* ]] && echo ok || echo "$m")"
 
 STORE="$WORK/store-said"
 F="$(aaf_shown "$WORK/wording-said" "$WORK/talk-said.jsonl" "$POST")"; T="$WORK/talk-said.jsonl"
@@ -314,13 +316,13 @@ HOOK_PATH="$NOPY" run "$PAYLOAD"
 m="$(told "$HOUT")"
 check "with python3 missing an announcement's picker is said the same way, and exits 0 with its notice" "$([[ "$HRC" == 0 && "$m" == *"could not be noted"* && "$m" == *"python3 is not on PATH"* ]] && echo ok || echo "$HRC|$m|$HERR")"
 check "the same words are on standard error, for the debug log" "$([[ "$HERR" == *"could not be noted"*"python3 is not on PATH"* ]] && echo ok || echo "$HERR")"
-# The record's folder cannot be made: the one case the hook itself meets where an approval would be lost.
+# The record's folder cannot be made: the one case the hook itself meets where an answer of his would be lost.
 printf 'not a folder\n' > "$WORK/blocked"
 STORE="$WORK/blocked/inner"
 run "$PAYLOAD"
 m="$(told "$HOUT")"
 check "#3789 a record that cannot take the note is said to Dan and the session, naming it" "$([[ "$HRC" == 0 && "$m" == "ANNOUNCE ANSWER: "*"could not be noted"*"$STORE/record.jsonl"* ]] && echo ok || echo "$HRC|$m|$HERR")"
-check "#3789 with the command that reads his answer into the record, and that he is not asked again" "$([[ "$m" == *"only if"*"--add-label changelog/announce"*"does not need to be asked again"*"nothing is lost"* ]] && echo ok || echo "$m")"
+check "#3789 #6204 with what reads his answer about a feature into the record, and that he is not asked again" "$([[ "$m" == *"only if"*"create-milestone.sh"*"does not need to be asked again"*"nothing is lost"* && "$m" != *"--add-label"* ]] && echo ok || echo "$m")"
 PLAIN="$(aaf_talk "$T" put acme/widget "$F" plain)"
 run "$(aaf_talk "$T" payload "$PLAIN" acme/widget "$F" "" plain)"
 m="$(told "$HOUT")"
@@ -483,7 +485,7 @@ run "$(aaf_talk "$T" decide-payload "$id" acme/widget "Hand off" "Not announcing
 said="$(told "$HOUT")"
 check "#3669 a note of it that cannot be written is said, to Dan and the session, naming the record" "$([[ "$HRC" == 0 && "$said" == "ANNOUNCE ANSWER: "*"could not be noted"*"$STORE/record.jsonl"* ]] && echo ok || echo "rc=$HRC $said")"
 check "#3669 the notice says what reads his answer about a feature into the record: a Bash call that runs create-milestone.sh, or a merge typed in that session" "$([[ "$said" == *"whether a feature is announced to agents"*"create-milestone.sh"*"merge typed in this session"* ]] && echo ok || echo "$said")"
-check "#3669 and still what reads his approval of a wording in, that he is not asked again, and that nothing is lost for any other picker" "$([[ "$said" == *"only if"*"--add-label changelog/announce"*"does not need to be asked again"*"nothing is lost"* ]] && echo ok || echo "$said")"
+check "#6204 and nothing of an approval of wording, which no hook reads now: that he is not asked again, and that nothing is lost for any other picker" "$([[ "$said" == *"only if"*"does not need to be asked again"*"nothing is lost"* && "$said" != *"--add-label"* && "$said" != *"approve"* && "$said" != *"his approval"* ]] && echo ok || echo "$said")"
 check "#3669 it is the hook's one notice: one JSON object on one line" "$([[ "$said" != NOT-A-NOTICE* && "$(printf '%s' "$HOUT" | grep -c .)" == 1 ]] && echo ok || echo "$HOUT")"
 run "$(aaf_talk "$T" decide-payload "$id" acme/widget "Hand off" "Not announcing" "" "" a9bba4c0ffee)"
 check "#3669 with a record that could take no note, a subagent's discovery picker still says nothing" "$([[ "$HRC|$HOUT|$HERR" == "0||" ]] && echo ok || echo "$HRC|$HOUT|$HERR")"

@@ -130,7 +130,8 @@ for words in \
   'list the message under "Decided for you"' \
   'a customer, an email, a text, a screen' \
   'A Slack message he sends himself, and one to a named person' \
-  'the approval of a changelog announcement stays his' \
+  'A changelog announcement is such a draft' \
+  'nobody approves its wording before the merge (claude-config#6204)' \
   'Everything about a message code posts that is not its wording' \
   'No guard refuses such a picker' \
   'Dan asks to see' \

@@ -36,7 +36,7 @@ HOOK="$HOOK_DIR/require-changelog-tag.sh"
 MERGE="gh pr me""rge"
 passed=0
 failed=0
-# This Mac's real record of approved announcement wording, as it stood before any case ran: every
+# This Mac's real record of announcements, as it stood before any case ran: every
 # run below keeps its own (run_hook), and the last check here holds the suite to that (#3666). The
 # check is aaf_record_untouched, in lib/announce-approval-fixture.sh, which says what it can and
 # cannot see and whose own cases are in test-announce-approval.sh (#3669): no line the record gained
@@ -864,7 +864,7 @@ rm -rf "$dir"
 # command merging several pull requests through when ALLOW_UNTAGGED_MERGE=1 was typed, with a
 # sentence that an announcement could not be ruled out, and no case here held that path either way.
 # The gate reads one pull request per command, so an announcement among the others merged with its
-# post and its approval unjudged, which is the one thing the override does not cover. The remedy is
+# post unjudged and its wording unrecorded, which is the one thing the override does not cover. The remedy is
 # always open, one pull request per command, and that is what separates this from a pull request
 # that cannot be read at all, where the override still lets the merge through and says so.
 dir=$(make_repo acme/widget "$TAGGED" "$REGISTRY")
@@ -1103,11 +1103,12 @@ out=$(run_hook "$dir" "$MERGE 7 --squash")
 if denied "$out" && says "$out" "does not open with @here"; then pass; else fail "#3665 a post that does not open with @here merged: $out"; fi
 rm -rf "$dir"
 
-# The judge a session asks BEFORE Dan is shown the wording gives this gate's own verdict
-# (claude-config#3846). On 2026-11-27 he approved, by picker, wording whose first line was the mention
-# followed by a sentence, and only this gate read the rules, so he was asked a second time. The
-# command line `changelog-entry.js announcement-refusal <file>` is what a session now runs on the
-# wording file first, and what an approval is held to. Each rule is fed to BOTH here: the same
+# The judge a session asks of a wording file gives this gate's own verdict (claude-config#3846),
+# so it learns whether the merge would refuse the wording before the label goes on. On 2026-11-27,
+# while the wording was approved before the merge, wording whose first line was the mention
+# followed by a sentence was approved and only this gate read the rules, so the merge was refused.
+# The command line `changelog-entry.js announcement-refusal <file>` is what a session runs on the
+# wording file first. Each rule is fed to BOTH here: the same
 # wording as a file to the command, and as the Announcement block of a pull request to this gate,
 # run as it runs at a merge. They must refuse the same wording, in the same words, and take the same.
 # wording_pr <wording>: the pull request carrying that wording as its post.
@@ -1160,7 +1161,7 @@ both_judge "a task box" ANNOUNCEMENT_MARKDOWN $'@here\n- [ ] do it'
 both_judge "a nested list" ANNOUNCEMENT_MARKDOWN $'@here\n- one\n  - inside'
 both_judge "a rule line" ANNOUNCEMENT_MARKDOWN $'@here\nAbove\n\n***\n\nBelow'
 # A bare carriage return is a line's end to the hash and was none to the rules, so a block quote
-# behind one merged and was approved (the review of this change, A).
+# behind one merged (the review of this change, A).
 both_judge "a block quote hidden behind a bare carriage return" ANNOUNCEMENT_CARRIAGE_RETURN $'@here\nSomething changed.\r> a quoted line'
 # The cases above the last are every markdown rule the gate holds, counted from the library's own list, so a
 # rule added there with no case here fails this line and is not passed over (L96).
@@ -1538,6 +1539,9 @@ rm -rf "$dir"
 
 # THE DEPENDENCY BOT'S PULL REQUESTS ARE ASKED ABOUT THE LABEL FIRST (claude-config#3703). The gate
 # left for a pull request the dependency bot opened before it asked whether that pull request
+# carries the announce label, so one relabeled and given an Announcement block merged unjudged and
+# left no line on the record. One that carries the label is judged like any other, under each name
+# the bot's login is read as.
 by_bot() {  # $1 = a pull request's json, $2 = the login its author carries
   printf '%s' "$1" | jq -c --arg login "$2" '.author.login = $login'
 }
@@ -2090,7 +2094,7 @@ rm -rf "$dir"
 # under GATE_WORK or a repository the fixtures use, and none it held before is gone or changed.
 real_said="$(aaf_record_untouched "$REAL_RECORD" "$REAL_RECORD_BEFORE" "path:$GATE_WORK" "repo:acme/" "repo:other/repo" 2>&1)"
 if [ "$real_said" = ok ]; then pass
-else fail "#3666 a case of this suite may have written this Mac's real record of approved wording: $real_said"; fi
+else fail "#3666 a case of this suite may have written this Mac's real record of announcements: $real_said"; fi
 rm -rf "$GATE_WORK"
 
 echo "  $passed passed, $failed failed"
