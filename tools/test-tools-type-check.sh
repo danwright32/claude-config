@@ -6,6 +6,8 @@ set -uo pipefail
   exit 1
 }
 suite_deadline_arm || exit $?
+OPENING_CHECK_WHEN_CHANGED="tools/"
+OPENING_CHECK_WHEN_CHANGED="payload/mods/"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$DIR/.." && pwd)"
 
