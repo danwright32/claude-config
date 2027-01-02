@@ -3858,6 +3858,14 @@ question for every pull request under `changelog/visible`: must or can agents ac
   one that carries more of its record would close nothing. The refusal does not print the
   override, since its remedy is one line and always open.
 
+What sessions are told to do is in one file, `skills/milestone/ANNOUNCING.md` (#6206): the question,
+the two answers with an example of each, when in the work to ask, and how to tell whether a
+repository announces. The global rules and the feature interview, `/plan-lite`, `/plan-council`,
+`/milestone`, `/next-issue` and the dev update each point at it from the step where the question
+belongs. Where people use an app whose repository names no channel, a yes is one line to Dan saying
+nobody will be told. `tests/test-must-always-be-true.sh` fails when one of them stops pointing at it,
+and puts both examples to the merge gate's own judge.
+
 What this does not see: a merge made on GitHub's own page or from a teammate's machine, a pull
 request the dependency bot opened (which leaves the gate before its record is read unless it
 carries the announce label), and whether a stated reason is right.
@@ -4101,7 +4109,9 @@ is settled there too.
 Dan, 2026-11-25: "also, it should ask me before applying the label. It can be part of the new
 feature discovery". Whether a feature is announced to agents is his decision, asked once at feature
 discovery, carried by the feature's milestone, and held to at the merge that finishes it. It applies
-only where this Mac's dev update registry names an announcements channel for the repository.
+only where this Mac's dev update registry names an announcements channel for the repository; where
+it names none, the interview says so to Dan in one line when the feature changes what the people
+who use the app must or can do (#6206).
 
 - **Feature discovery asks.** Agenda item 7 of `skills/feature-discovery/SKILL.md` puts one picker
   of one question: `Will "<feature name>" be announced to agents when it ships? The test: agents
@@ -19605,7 +19615,8 @@ files: its own prompt carries the lessons core and the builder's share of the gl
   type (`docs/mods-design.md`, the area check, #5706). The suite's budget for the rendered reader
   rose from 41,250 to 42,620 bytes to hold that paragraph, set just over the 42,607 the payload
   rendered to on 2026-12-24. The rule that each machine caller gets its own credential (#4753)
-  took it to 42,910, and the builder's from 92,600 to 92,840. It carries
+  took it to 42,910, and the builder's from 92,600 to 92,840. The rule on asking whether agents
+  should be told (#6206) took the builder's to 93,220. The reader's prompt carries
   every section of `agent-rules.md` but Building, so a review brief need not send it there. Its table
   can also leave out a file `CLAUDE.md` imports (`leave-import`, a name ending in `*` being a
   prefix that is silent when it matches nothing, since which lessons files are imported depends

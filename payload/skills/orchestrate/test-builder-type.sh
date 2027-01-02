@@ -49,7 +49,7 @@ REPO="$(bash "$DIR/../../hooks/lib/checkout-root.sh" "$DIR/../.." 2>/dev/null ||
 PAYLOAD=""
 [ -n "$REPO" ] && PAYLOAD="$REPO/payload"
 
-BUDGET="${BUILDER_TYPE_BUDGET:-92840}"
+BUDGET="${BUILDER_TYPE_BUDGET:-93220}"
 READER_BUDGET="${READER_TYPE_BUDGET:-42910}"
 
 pass=0

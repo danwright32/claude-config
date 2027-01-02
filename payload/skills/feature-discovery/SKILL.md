@@ -30,7 +30,7 @@ Treat it as a floor:
 4. **Priority**: Why now? Why is this more important than other work?
 5. **MVP**: What is the smallest version we could build to validate the idea?
 6. **Success**: How will we measure success? What metrics or KPIs tell us it worked?
-7. **Discovery**: How will users find or learn about this feature? Where the project announces to agents, also ask Dan whether this feature is announced (below).
+7. **Discovery**: How will users find or learn about this feature? Also settle whether agents are told about it (below): a picker for Dan where the project announces to agents, one line to him where it does not.
 8. **Opportunity cost**: What happens if we do not build it?
 9. **Alternatives**: Is there a simpler solution? Can we solve it without a new feature?
 10. **Edge cases**: Empty states, large datasets, permissions, errors, concurrent edits, offline, other unusual conditions.
@@ -46,12 +46,15 @@ Treat it as a floor:
 Some work apps post a change to their agents in an announcements channel, under the
 `changelog/announce` label, when agents must or can act differently because of it. Whether a
 feature is announced is Dan's decision, made here (his words, 2026-11-25: "it should ask me before
-applying the label. It can be part of the new feature discovery"). The wording of the post is a
-separate approval, asked at pull request time.
+applying the label. It can be part of the new feature discovery"). The wording of the post is not
+his to approve first: the session writes it with the pull request, and it reaches him as a Slack
+draft. The question, both answers and what each needs are in one place,
+`~/.claude/skills/milestone/ANNOUNCING.md`: read it before this item.
 
 Find out whether the project announces: `node ~/.claude/hooks/lib/dev-update-registry.js
 announce-channel <owner/name>` prints a `channel` when its entry in this Mac's dev update registry
-names one. With no channel, do not ask, and say nothing about announcing.
+names one. With no channel, do not put the picker. Where people use the app and the feature changes
+what they must or can do, tell Dan in one line that nobody will be told, as that file says.
 
 With a channel, ask Dan with ONE AskUserQuestion picker of one question, in the main session:
 
