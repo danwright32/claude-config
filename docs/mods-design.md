@@ -421,7 +421,10 @@ and settles its own surfaces in rounds of its own before it is built.
      It asks them inside the catch's own 1,000 ms, so it starts through `withinGrace`: with less
      than half of that left it asks nothing beneath and answers with no retry, awake or asleep,
      since a catch cut in its turn would leave the retry standing.
-     None of these four catches has been cut in a live session: each is read in the test engine,
+     Scope modes' `classic.Elicitation` hook (#5968) has its catch (`confirmationCut`), though the
+     check below does not ask for one: in a session that is one of the night's workers it declines
+     the connected service's confirmation, and for any other session it answers nothing.
+     None of these five catches has been cut in a live session: each is read in the test engine,
      or by asking the catch on its registration directly.
 
    `tools/check-mod-guard-catch.sh` fails a mod whose `tool.call` or `tool.check` hook ends in
@@ -2350,6 +2353,11 @@ the ban list knowing that an action it does not name is approved.
   list, which are denied with the reason. The settings hooks and every mod's `tool.call` refusal
   run before this step, and a decision beneath is never overridden. Awake, a record that cannot be
   read, or a session that is not a worker: the prompt waits for Dan as always.
+- `classic.Elicitation` (#5968): while the record reads asleep and this session is one of its
+  `workers`, a connected service's own confirmation is declined and never accepted. A `confirmation`
+  note names the service, the connector calls open to it and the session, and never what the service
+  asked, and the call that asked is told to leave it for the morning. Awake, a record that cannot be
+  read, or a session that is not a worker: the confirmation waits for Dan as always.
 - `classic.PermissionDenied`: while asleep, a `failed` line naming the classifier's reason goes in
   `notes/<generation>.jsonl`, and `retry` is taken off whatever beneath answered. Since #3158 the
   line also carries the reason as given, `noVerdict` when the check gave none, the call's
