@@ -16,7 +16,7 @@ import type { On, Register } from 'claude-code'
 const T0 = 1_791_000_000_000
 const MIN = 60_000
 
-type Mod = { deps?: string[]; mtimeMs: number; manifest?: string; touchedAt?: number; noHooks?: boolean; noManifest?: boolean; manifestUnreadable?: boolean; nestedMs?: number; hooksUnreadable?: boolean }
+type Mod = { deps?: string[]; mtimeMs: number; manifest?: string; touchedAt?: number; noHooks?: boolean; noManifest?: boolean; manifestUnreadable?: boolean; nestedMs?: number; hooksUnreadable?: boolean; rootUnreadable?: boolean; size?: number; isSplit?: boolean; testMs?: number; generatedMs?: number }
 
 // The mods folder beneath mod-kit: each mod's manifest and its files' times, wherever the folder is.
 const world = (on: On, init: { mods: Record<string, Mod>; touchFails?: string[]; homeUnreadable?: boolean; duringTouch?: (name: string, now: number) => void }) => {
@@ -40,12 +40,18 @@ const world = (on: On, init: { mods: Record<string, Mod>; touchFails?: string[];
       return { value: [...Object.keys(mods).map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })), { name: 'account-room-nicknames.json', kind: 'file' as const, size: 1, mtimeMs: T0 + 9 * MIN, isLink: false }] } as never
     }
     const mod = mods[m.name] as Mod
+    const file = (name: string, mtimeMs: number) => ({ name, kind: 'file' as const, size: 1, mtimeMs, isLink: false })
+    const dir = (name: string) => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })
+    if (m.rest === '' && mod.rootUnreadable) throw new Error(`EACCES: permission denied, scandir '${e.path}'`)
+    if (m.rest === '') return { value: [dir('.claude-plugin'), dir('hooks'), dir('tests')] } as never
+    if (m.rest === 'tests') return { value: [file('register.test.ts', mod.testMs ?? T0 - 99 * MIN)] } as never
+    if (m.rest === '.claude-plugin/types') return { value: [file('index.d.ts', mod.generatedMs ?? T0 - 99 * MIN)] } as never
     if (m.rest === '.claude-plugin') return { value: [{ name: 'plugin.json', kind: 'file', size: 1, mtimeMs: mod.touchedAt ?? mod.mtimeMs, isLink: false }, { name: 'types', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] } as never
     if (m.rest === 'hooks' && mod.hooksUnreadable) throw new Error(`EACCES: permission denied, scandir '${e.path}'`)
     if (m.rest === 'hooks' && mod.noHooks) throw new Error(`ENOENT: no such file or directory, scandir '${e.path}'`)
     // A module may keep code in a folder of its own beneath hooks (#966): lib/, with one file.
     const lib = mod.nestedMs === undefined ? [] : [{ name: 'lib', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }]
-    if (m.rest === 'hooks') return { value: [{ name: 'hooks.json', kind: 'file', size: 1, mtimeMs: T0 - 99 * MIN, isLink: false }, { name: 'register.ts', kind: 'file', size: 1, mtimeMs: mod.mtimeMs, isLink: false }, ...lib] } as never
+    if (m.rest === 'hooks') return { value: [{ name: 'hooks.json', kind: 'file', size: 1, mtimeMs: T0 - 99 * MIN, isLink: false }, { name: 'register.ts', kind: 'file', size: mod.size ?? 1, mtimeMs: mod.mtimeMs, isLink: false }, ...(mod.isSplit ? [file('parts.ts', T0 - 99 * MIN)] : []), ...lib] } as never
     if (m.rest === 'hooks/lib' && mod.nestedMs !== undefined) return { value: [{ name: 'parts.ts', kind: 'file', size: 1, mtimeMs: mod.nestedMs, isLink: false }] } as never
     throw new Error(`ENOENT: ${e.path}`)
   })
@@ -95,11 +101,15 @@ const world = (on: On, init: { mods: Record<string, Mod>; touchFails?: string[];
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
   // Which of the mods a touch reached, by name, each time one did.
   const reached = () => touched.map(p => modOf(p)?.name + ':' + modOf(p)?.rest)
-  return { touched, argv, reads, reached, logs, clock }
+  return { mods, touched, argv, reads, reached, logs, clock }
 }
 
 type Starter = { session: { start: (e: never) => Promise<unknown> } }
 const start = ($: unknown) => ($ as Starter).session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
+const reload = ($: unknown, w: { mods: Record<string, Mod>; clock: { now: () => number } }) => {
+  ;(w.mods['mod-kit'] as Mod).mtimeMs = w.clock.now()
+  return start($)
+}
 type Turner = { turn: { start: (e: { text: string; turnId: string }) => Promise<unknown> } }
 let turns = 0
 // A turn begins, and what it set going after it began is let run (the clock does not move).
@@ -123,7 +133,7 @@ test("mod-kit's reload makes a mod that depends on it and changed since its last
   const w = world(on, { mods: delivery() })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   // Exactly once, and only the steps card: is-it-live has not changed since mod-kit started, and
   // goal-tracker depends on another mod, so neither is reloaded for nothing.
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
@@ -136,7 +146,7 @@ test('the touch is a time change alone, never a rewrite of the file', async ($, 
   const w = world(on, { mods: delivery() })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.argv.length).toBe(1)
   expect(w.argv[0]?.slice(0, 2)).toEqual(['touch', '-c'])
 })
@@ -152,9 +162,9 @@ test('a second reload with nothing new since the first touches nothing more', as
   const w = world(on, { mods: delivery() })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -163,7 +173,7 @@ test('a touch that fails is said, naming the mod and that a new session brings i
   const w = world(on, { mods, touchFails: ['manual-steps'] })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['handoff:.claude-plugin/plugin.json'])
   const said = w.logs.filter(l => l.includes('manual-steps'))
   expect(said.length).toBe(1)
@@ -176,7 +186,7 @@ test("a mod whose manifest cannot be read is said and skipped, and the session's
   const w = world(on, { mods })
   await start($)
   await w.clock.advance(10 * MIN)
-  const r = (await start($)) as { cwd?: string }
+  const r = (await reload($, w)) as { cwd?: string }
   expect(r.cwd).toBe('/repo')
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   expect(w.logs.filter(l => l.includes('half-written')).length).toBe(1)
@@ -186,7 +196,7 @@ test('a mods folder that cannot be listed is said, and the start still completes
   const w = world(on, { mods: delivery(), homeUnreadable: true })
   await start($)
   await w.clock.advance(10 * MIN)
-  const r = (await start($)) as { cwd?: string }
+  const r = (await reload($, w)) as { cwd?: string }
   expect(r.cwd).toBe('/repo')
   expect(w.touched).toEqual([])
   // The kit turns a throwing answer into a missing one, so the reason it gives is its own.
@@ -200,11 +210,11 @@ test('a mod whose touch failed is tried again at the next reload', async ($, on)
   const w = world(on, init)
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual([])
   init.touchFails = []
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -213,11 +223,11 @@ test('a mods folder that could not be listed is listed again at the next reload'
   const w = world(on, init)
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual([])
   init.homeUnreadable = false
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -230,7 +240,7 @@ test('while one mod keeps failing, a mod touched at one reload is not touched ag
   await start($)
   for (let i = 0; i < 3; i++) {
     await w.clock.advance(10 * MIN)
-    await start($)
+    await reload($, w)
   }
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   // The failing one is still tried, and said, at every reload.
@@ -242,9 +252,9 @@ test('a dependent with no hooks folder is passed over without a failure, and hol
   const w = world(on, { mods })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   expect(w.logs.filter(l => l.includes('no-hooks'))).toEqual([])
 })
@@ -257,7 +267,7 @@ test('a manifest that is there but cannot be read is said and asked again; a fol
   const w = world(on, { mods })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   // The kit turns a throwing answer into a missing one, so the reason in the line is its own.
   // #977 review: the line says what was measured, that the manifest could not be read, and claims
   // no reload or ask that did not happen.
@@ -268,7 +278,7 @@ test('a manifest that is there but cannot be read is said and asked again; a fol
   expect(w.logs.filter(l => l.includes('not-a-mod'))).toEqual([])
   ;(mods.locked as Mod).manifestUnreadable = false
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json', 'locked:.claude-plugin/plugin.json'])
 })
 
@@ -279,10 +289,10 @@ test('a delivery that lands while a reload is asking is still asked about at the
   const w = world(on, { mods, duringTouch: (name, now) => { if (name === 'manual-steps') (mods['a-steps'] as Mod).mtimeMs = now } })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json', 'a-steps:.claude-plugin/plugin.json'])
 })
 
@@ -293,7 +303,7 @@ test('a change only in a folder beneath hooks counts as the mod changing', async
   const w = world(on, { mods })
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json', 'deep-mod:.claude-plugin/plugin.json'])
 })
 
@@ -367,7 +377,7 @@ test("a mod mod-kit's reload could not ask is asked again at the next turn, with
   const w = world(on, init)
   await start($)
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual([])
   init.touchFails = []
   await w.clock.advance(MIN)
@@ -467,7 +477,7 @@ test('a mod holding work it waits on is not reloaded by a reload of mod-kit, and
   expect(await run($, `hold manual-steps compact ${30 * MIN} the Compact it started`)).toBe('done')
   await w.clock.advance(10 * MIN)
   // The reload a delivery brings, in the middle of the wait: the steps card is not touched.
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual([])
   // Holding is not a failure: only the debug line naming the wait, no failure and no dropped wait.
   expect(w.logs.filter(l => l.includes('manual-steps') && !l.startsWith('These mods load again'))).toEqual(['manual-steps did not load again yet, as it is waiting on the Compact it started; it is asked again once it lets go.'])
@@ -487,13 +497,13 @@ test('a hold past its time holds nothing back, and the reload says which wait ma
   // A copy that took a hold and was cancelled before it let go: the hold is left behind.
   expect(await run($, `hold manual-steps compact ${5 * MIN} the Compact it started`)).toBe('done')
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   const said = w.logs.filter(l => l.includes('manual-steps') && l.includes('the Compact it started'))
   expect(said.length).toBe(1)
   // Said once: the expired hold is gone, so the next reload says nothing more of it.
   await w.clock.advance(10 * MIN)
-  await start($)
+  await reload($, w)
   expect(w.logs.filter(l => l.includes('the Compact it started')).length).toBe(1)
 })
 
@@ -538,6 +548,11 @@ const settledStart = async ($: unknown, clock: { settle: () => Promise<void> }) 
   await clock.settle()
   return r
 }
+const settledReload = async ($: unknown, w: ReturnType<typeof world>) => {
+  const r = await reload($, w)
+  await w.clock.settle()
+  return r
+}
 const unchanged = (): Record<string, Mod> => ({
   'mod-kit': { mtimeMs: T0 - 60 * MIN },
   'manual-steps': { deps: ['mod-kit'], mtimeMs: T0 - 60 * MIN },
@@ -557,12 +572,18 @@ const everySessionTurns = async ($: unknown, w: ReturnType<typeof world>, s: Ret
       await s.as(name, () => turn($, w.clock))
     }
 }
-const everySessionRestartsModKit = async ($: unknown, w: ReturnType<typeof world>, s: ReturnType<typeof sharingTheFolder>, rounds: number) => {
+const everySessionStartsModKitAgain = async ($: unknown, w: ReturnType<typeof world>, s: ReturnType<typeof sharingTheFolder>, rounds: number) => {
   for (let i = 0; i < rounds; i++)
     for (const name of SESSIONS) {
       await w.clock.advance(MIN)
       await s.as(name, () => settledStart($, w.clock))
     }
+}
+const everySessionReloadsModKit = async ($: unknown, w: ReturnType<typeof world>, s: ReturnType<typeof sharingTheFolder>, rounds: number) => {
+  for (let i = 0; i < rounds; i++) {
+    ;(w.mods['mod-kit'] as Mod).mtimeMs = w.clock.now()
+    await everySessionStartsModKitAgain($, w, s, 1)
+  }
 }
 const perMod = (w: ReturnType<typeof world>) => {
   const counts: Record<string, number> = {}
@@ -581,17 +602,17 @@ test("sessions sharing one mods folder: a provider changed once has its dependen
   expect(perMod(w)).toEqual({ 'goal-tracker': 3 })
 })
 
-test("sessions sharing one mods folder: mod-kit starting again in each, over and over, touches a mod that changed once at most once a session (#6147)", async ($, on) => {
+test("sessions sharing one mods folder: mod-kit reloading in each, over and over, touches a mod that changed once at most once a session (#6147)", async ($, on) => {
   const mods = unchanged()
   const w = world(on, { mods })
   const s = sharingTheFolder(on, SESSIONS)
   await openAll($, w, s)
   ;(mods['manual-steps'] as Mod).mtimeMs = w.clock.now()
-  await everySessionRestartsModKit($, w, s, 5)
+  await everySessionReloadsModKit($, w, s, 5)
   expect(perMod(w)).toEqual({ 'manual-steps': 3 })
 })
 
-test("a session opened after every change touches nothing when its hooks worker is replaced, whatever another session has touched since (#6147)", async ($, on) => {
+test("a session opened after every change touches nothing when its hooks worker is replaced or mod-kit reloads, whatever another session has touched since (#6147)", async ($, on) => {
   const mods = unchanged()
   const w = world(on, { mods })
   const s = sharingTheFolder(on, SESSIONS)
@@ -601,11 +622,13 @@ test("a session opened after every change touches nothing when its hooks worker 
   await w.clock.advance(MIN)
   await s.as('second', () => settledStart($, w.clock))
   await w.clock.advance(MIN)
-  await s.as('first', () => settledStart($, w.clock))
+  await s.as('first', () => settledReload($, w))
   const byFirst = w.touched.length
   expect(byFirst).toBe(3)
   await w.clock.advance(MIN)
   await s.as('second', () => settledStart($, w.clock))
+  await w.clock.advance(MIN)
+  await s.as('second', () => settledReload($, w))
   await w.clock.advance(MIN)
   await s.as('second', () => turn($, w.clock))
   expect(w.reached().slice(byFirst)).toEqual([])
@@ -618,7 +641,7 @@ test("a provider another session only touched is not taken for one that reloaded
   await openAll($, w, s)
   for (const name of ['is-it-live', 'goal-box']) (mods[name] as Mod).touchedAt = w.clock.now()
   await everySessionTurns($, w, s, 3)
-  await everySessionRestartsModKit($, w, s, 2)
+  await everySessionReloadsModKit($, w, s, 2)
   expect(w.reached()).toEqual([])
 })
 
@@ -628,11 +651,11 @@ test('a delivery that changes mod-kit, a provider and what depends on them is bo
   const s = sharingTheFolder(on, SESSIONS)
   await openAll($, w, s)
   for (const mod of Object.values(mods)) mod.mtimeMs = w.clock.now()
-  await everySessionRestartsModKit($, w, s, 1)
+  await everySessionReloadsModKit($, w, s, 1)
   await everySessionTurns($, w, s, 2)
   const settled = perMod(w)
   expect(settled).toEqual({ 'manual-steps': 3, 'is-it-live': 3, 'goal-box': 6, 'goal-tracker': 3 })
-  await everySessionRestartsModKit($, w, s, 4)
+  await everySessionReloadsModKit($, w, s, 4)
   await everySessionTurns($, w, s, 4)
   expect(perMod(w)).toEqual(settled)
 })
@@ -645,12 +668,12 @@ test('a session idle while a delivery landed and other sessions touched it still
   for (const name of ['session-registry', 'goal-tracker', 'manual-steps']) (mods[name] as Mod).mtimeMs = w.clock.now()
   for (const name of ['first', 'second']) {
     await w.clock.advance(MIN)
-    await s.as(name, () => settledStart($, w.clock))
+    await s.as(name, () => settledReload($, w))
     await s.as(name, () => turn($, w.clock))
   }
   const before = w.touched.length
   await w.clock.advance(300 * MIN)
-  await s.as('third', () => settledStart($, w.clock))
+  await s.as('third', () => settledReload($, w))
   await s.as('third', () => turn($, w.clock))
   expect(w.reached().slice(before)).toEqual(['manual-steps:.claude-plugin/plugin.json', 'goal-tracker:.claude-plugin/plugin.json'])
 })
@@ -663,7 +686,7 @@ test("a change to a manifest's own text is a change, once, even with another ses
   const steps = mods['manual-steps'] as Mod
   steps.manifest = JSON.stringify({ name: 'manual-steps', version: '0.2.0', dependencies: ['mod-kit'] })
   steps.touchedAt = w.clock.now()
-  await everySessionRestartsModKit($, w, s, 4)
+  await everySessionReloadsModKit($, w, s, 4)
   expect(perMod(w)).toEqual({ 'manual-steps': 3 })
 })
 
@@ -674,7 +697,7 @@ test('a manifest written again with the same bytes is no change (#6147)', async 
   await w.clock.advance(MIN)
   ;(mods['manual-steps'] as Mod).touchedAt = w.clock.now()
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual([])
 })
 
@@ -685,7 +708,7 @@ test("a module file written again, whatever its bytes, still counts as its mod c
   await w.clock.advance(MIN)
   ;(mods['manual-steps'] as Mod).mtimeMs = w.clock.now()
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -696,7 +719,7 @@ test("a session with no record of the manifests, as one opened on an older mod-k
   await openAll($, w, s)
   for (const name of SESSIONS) s.forget(name, 'manifests')
   ;(mods['manual-steps'] as Mod).touchedAt = w.clock.now()
-  await everySessionRestartsModKit($, w, s, 5)
+  await everySessionReloadsModKit($, w, s, 5)
   expect(perMod(w)).toEqual({ 'manual-steps': 3 })
 })
 
@@ -713,7 +736,7 @@ test("the start of a session is not held for the reading of the manifests, and a
   await w.clock.advance(MIN)
   ;(mods['manual-steps'] as Mod).touchedAt = w.clock.now()
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -729,12 +752,12 @@ test("another session touching every mod while this one is asking adds nothing t
   await w.clock.advance(MIN)
   ;(mods['manual-steps'] as Mod).mtimeMs = w.clock.now()
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
   await w.clock.advance(MIN)
   await turn($, w.clock)
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
 })
 
@@ -748,11 +771,212 @@ test('a record of the manifests that cannot be read is said, and the mod that ch
   ;(mods['manual-steps'] as Mod).mtimeMs = w.clock.now()
   await w.clock.advance(MIN)
   isRefused = true
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual([])
   expect(w.logs.filter(l => l.includes('could not check which mods to load again') && l.includes('new session')).length).toBe(1)
   isRefused = false
   await w.clock.advance(MIN)
-  await settledStart($, w.clock)
+  await settledReload($, w)
   expect(w.reached()).toEqual(['manual-steps:.claude-plugin/plugin.json'])
+})
+
+const kitOf = (w: { mods: Record<string, Mod> }) => w.mods['mod-kit'] as Mod
+const stepsOf = (w: { mods: Record<string, Mod> }) => w.mods['manual-steps'] as Mod
+const STEPS = 'manual-steps:.claude-plugin/plugin.json'
+const openedBeforeADependentChanged = async ($: unknown, w: ReturnType<typeof world>) => {
+  await settledStart($, w.clock)
+  await w.clock.advance(MIN)
+  stepsOf(w).mtimeMs = w.clock.now()
+  await w.clock.advance(MIN)
+}
+
+test('mod-kit started again on the same files asks for no mod, whatever changed beside it, and says so in the debug log (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  await openedBeforeADependentChanged($, w)
+  for (let i = 0; i < 3; i++) {
+    await settledStart($, w.clock)
+    await w.clock.advance(MIN)
+  }
+  expect(w.argv).toEqual([])
+  expect(w.logs).toEqual(Array(3).fill('mod-kit started again on the files it last started on, so it asked no mod to load again.'))
+})
+
+test('a mod that changed before mod-kit was started again on the same files is still asked once mod-kit really changes (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  await openedBeforeADependentChanged($, w)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([])
+  await w.clock.advance(MIN)
+  await settledReload($, w)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+test('a mod the last reload could not ask is left alone when mod-kit is started again on the same files, and asked at the next turn (#6147)', async ($, on) => {
+  const init = { mods: unchanged(), touchFails: ['manual-steps'] }
+  const w = world(on, init)
+  await openedBeforeADependentChanged($, w)
+  await settledReload($, w)
+  init.touchFails = []
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([])
+  await turn($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+const waysToChange: Record<string, (kit: Mod, now: number) => void> = {
+  'a newer time': (kit, now) => void (kit.mtimeMs = now),
+  'an older time': kit => void (kit.mtimeMs -= 30 * MIN),
+  'another size at the same time': kit => void (kit.size = 2),
+  'a file added with an old time': kit => void (kit.isSplit = true),
+  'a file in a folder beneath hooks': kit => void (kit.nestedMs = T0 - 99 * MIN),
+  'its manifest': (kit, now) => void (kit.touchedAt = now),
+  'a file outside hooks': kit => void (kit.testMs = T0 - 98 * MIN),
+}
+for (const [way, change] of Object.entries(waysToChange))
+  test(`mod-kit changed by ${way} has the mods that changed with it load again (#6147)`, async ($, on) => {
+    const w = world(on, { mods: unchanged() })
+    await openedBeforeADependentChanged($, w)
+    change(kitOf(w), w.clock.now())
+    await settledStart($, w.clock)
+    expect(w.reached()).toEqual([STEPS])
+  })
+
+test('mod-kit changed by a file removed has the mods that changed with it load again (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  kitOf(w).isSplit = true
+  await openedBeforeADependentChanged($, w)
+  kitOf(w).isSplit = false
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+test("the types Claude Code writes beside mod-kit's manifest by itself are no change to mod-kit (#6147)", async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  await openedBeforeADependentChanged($, w)
+  kitOf(w).generatedMs = w.clock.now()
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([])
+})
+
+test('a session with no record of the files mod-kit last started on, as one opened on an older mod-kit has none, asks once and then never again (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  const s = sharingTheFolder(on, ['only'])
+  await openedBeforeADependentChanged($, w)
+  s.forget('only', 'startedOn')
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+  expect(w.logs.filter(l => l.includes('last started on'))).toEqual([])
+  await w.clock.advance(MIN)
+  stepsOf(w).mtimeMs = w.clock.now()
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+const unreadable: Record<string, unknown> = { 'that is refused': { deny: 'state store unavailable' }, 'that is no list of files': { value: { value: 7, version: 1 } } }
+for (const [how, answer] of Object.entries(unreadable))
+  test(`a record of mod-kit's files ${how} is said, and mod-kit counts as changed (#6147)`, async ($, on) => {
+    let isBroken = false
+    on('state.get', async ($, e, next) => (isBroken && (e as { key?: string }).key === 'startedOn' ? (answer as never) : next(e)))
+    const w = world(on, { mods: unchanged() })
+    await openedBeforeADependentChanged($, w)
+    isBroken = true
+    await settledStart($, w.clock)
+    expect(w.reached()).toEqual([STEPS])
+    expect(w.logs.filter(l => l.includes('could not read which files it last started on')).length).toBe(1)
+  })
+
+test('mod-kit whose own files cannot be listed counts as changed, says so, and counts as changed at the next start too (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  await openedBeforeADependentChanged($, w)
+  kitOf(w).rootUnreadable = true
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+  expect(w.logs.filter(l => l.includes('could not list its own files')).length).toBe(1)
+  kitOf(w).rootUnreadable = false
+  await w.clock.advance(MIN)
+  stepsOf(w).mtimeMs = w.clock.now()
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS, STEPS])
+})
+
+test('a reload cut off before it finished asking leaves no record of its files, so the next start on them asks again (#6147)', async ($, on) => {
+  let isCut = false
+  on('state.set', async ($, e, next) => (isCut && (e as { key?: string }).key === 'askAgain' ? ({ deny: 'the worker went away' } as never) : next(e)))
+  const w = world(on, { mods: unchanged() })
+  await openedBeforeADependentChanged($, w)
+  isCut = true
+  await settledReload($, w)
+  isCut = false
+  const before = w.touched.length
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached().slice(before)).toEqual([STEPS])
+})
+
+test('mod-kit changed again while it was still asking counts as changed at its next start (#6147)', async ($, on) => {
+  const mods = unchanged()
+  const w = world(on, {
+    mods,
+    duringTouch: (_name, now) => {
+      ;(mods['mod-kit'] as Mod).mtimeMs = now
+      ;(mods['manual-steps'] as Mod).mtimeMs = now
+    },
+  })
+  await openedBeforeADependentChanged($, w)
+  await settledReload($, w)
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS, STEPS])
+})
+
+test('mod-kit changed while its start was under way counts as changed at its next start (#6147)', async ($, on) => {
+  let land: (() => void) | undefined
+  on('state.get', async ($, e, next) => {
+    land?.()
+    land = undefined
+    return next(e)
+  })
+  const w = world(on, { mods: unchanged() })
+  land = () => void (kitOf(w).mtimeMs = T0 + 1)
+  await openedBeforeADependentChanged($, w)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+test('sessions sharing one mods folder: mod-kit started again in each on the same files touches nothing, and one real change is asked for once by each (#6147)', async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  const s = sharingTheFolder(on, SESSIONS)
+  await openAll($, w, s)
+  stepsOf(w).mtimeMs = w.clock.now()
+  await everySessionStartsModKitAgain($, w, s, 4)
+  expect(w.reached()).toEqual([])
+  kitOf(w).mtimeMs = w.clock.now()
+  await everySessionStartsModKitAgain($, w, s, 4)
+  expect(perMod(w)).toEqual({ 'manual-steps': 3 })
+})
+
+test("mod-kit whose own files could not be listed at the session's own start counts as changed at its next (#6147)", async ($, on) => {
+  const w = world(on, { mods: unchanged() })
+  kitOf(w).rootUnreadable = true
+  await openedBeforeADependentChanged($, w)
+  kitOf(w).rootUnreadable = false
+  expect(w.logs.filter(l => l.includes('could not list its own files')).length).toBe(1)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
+})
+
+test('a reload that could not list the mods folder leaves no record of its files, so the next start on them asks (#6147)', async ($, on) => {
+  const init = { mods: unchanged(), homeUnreadable: false }
+  const w = world(on, init)
+  await openedBeforeADependentChanged($, w)
+  init.homeUnreadable = true
+  await settledReload($, w)
+  expect(w.reached()).toEqual([])
+  init.homeUnreadable = false
+  await w.clock.advance(MIN)
+  await settledStart($, w.clock)
+  expect(w.reached()).toEqual([STEPS])
 })

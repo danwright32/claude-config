@@ -19971,10 +19971,16 @@ real change. mod-kit also starts again when Claude Code replaces the hooks worke
 such start touched about 15 mods and every other session's next start touched them again. Now each
 session keeps the text of every manifest it has read, and a manifest whose time moved while its text
 stayed the same has not changed, whoever touched it. A module's own files still count by their time.
-So with nothing really changed, no start and no turn touches anything. After a real change each open
-session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
-it depends on changed too, since each session has to load the mod again after its own copy of the
-other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+So with nothing really changed, no start and no turn touches anything. A start touches mods only when
+mod-kit's own files differ from those it last started on in that session (any file added, removed,
+or with another time or size, except the types Claude Code writes there by itself). A replaced hooks
+worker starts mod-kit again on the same files, so since 2027-01-01 it touches nothing, where before it
+touched every mod that had changed since that session's last start, once for each open session, hours
+after the change. A session with no record of those files yet, or that cannot read them, counts
+mod-kit as changed. After a real change to mod-kit each open session still touches, once, each mod
+that changed with it, and a mod is touched once more at a turn if another mod it depends on changed
+too, since each session has to load the mod again after its own copy of the other mod; later turns
+and starts add none. A session whose mod-kit is from before #6147 can go on
 making needless touches until it loads the new one, and those still load the mods again in every
 session, but a session on the new one never answers them with touches of its own. The first start on
 the new copy has no texts to compare, so it goes by the times once more.

@@ -13,6 +13,10 @@ export const dependsOn = (text: string): string[] => {
 export const newestFile = (entries: readonly { kind: string; mtimeMs: number }[]): number =>
   entries.reduce((max, e) => (e.kind === 'file' && e.mtimeMs > max ? e.mtimeMs : max), 0)
 
+export type OwnFile = { path: string; size: number; mtimeMs: number }
+
+export const filesRecord = (files: readonly OwnFile[]): string => JSON.stringify(files.map(f => `${f.path} ${f.mtimeMs} ${f.size}`).sort())
+
 export type ManifestSeen = { text: string; at: number }
 
 export const isSameManifest = (seen: ManifestSeen | undefined, text: string): seen is ManifestSeen => seen?.text === text && Number.isFinite(seen.at)

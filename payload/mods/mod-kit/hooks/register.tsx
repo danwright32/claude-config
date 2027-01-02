@@ -1,10 +1,10 @@
 import { read } from 'claude-code'
-import type { EngineInterface, On, Register, ResolveInput } from 'claude-code'
+import type { EngineInterface, FsEntry, On, Register, ResolveInput } from 'claude-code'
 import type { ModKit, ModKitBandButton, ModKitBandLine, ModKitBandPart, ModKitBandRow, ModKitBandText, ModKitCall, ModKitCard, ModKitClickSite, ModKitPane, ModKitPress, ModKitRun } from '../types/index.d.ts'
 import { appleTerminalTrusted, BUTTONS_OFF_NOTICE, clicksReach, compose, drop, fallbackOf, holdsButton, isDivider, isSlot, mostRows, paneRefusal, put, refusal, settingWouldHelp, wraps } from './band.ts'
 import { blockedCard, cardRefusal } from './card.ts'
 import { commands, git, pipeline } from './commands.ts'
-import { dependsOn, holdRefusal, holdsOf, isSameManifest, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
+import { dependsOn, filesRecord, holdRefusal, holdsOf, isSameManifest, judgeProviders, newestFile, reloadedUnder, withHold, withoutHold } from './dependents.ts'
 import type { Hold, ManifestSeen } from './dependents.ts'
 import { ghArgs, mergeHelperArgs } from './gh.ts'
 import { GOAL_TIMEOUT_MS, goalCached } from './goal.ts'
@@ -57,8 +57,8 @@ const band = { plugin: 'mod-kit', key: 'band' } as const
 type BandList = { props: { rows: readonly { plugin: string }[] } }
 // What each mod's side pane shows (#690), there for the same reason.
 const panes = { plugin: 'mod-kit', key: 'panes' } as const
-// When this mod last started in this session (#960), there for the same reason: a reload reads it.
 const started = { plugin: 'mod-kit', key: 'started' } as const
+const startedOn = { plugin: 'mod-kit', key: 'startedOn' } as const
 // The mods a pass could not ask to load again, asked again at the next one whatever their times.
 const askAgain = { plugin: 'mod-kit', key: 'askAgain' } as const
 const manifests = { plugin: 'mod-kit', key: 'manifests' } as const
@@ -110,13 +110,43 @@ const lost = 'If its tools or commands are missing in this session, a new sessio
 const reason = (err: unknown) => String((err as Error)?.message ?? err)
 const modsFolder = ($: EngineInterface) => $.plugin.root.replace(/\/+[^/]+\/*$/, '')
 
-// The newest file in a module's folder and the folders beneath it, to a depth no module here comes
-// near, links not followed, so a loop cannot hold a pass.
-const newestBeneath = async ($: EngineInterface, dir: string, depth = 0): Promise<number> => {
-  const entries = await $.fs.list(dir)
-  let newest = newestFile(entries)
-  for (const f of entries) if (f.kind === 'dir' && !f.isLink && depth < 4) newest = Math.max(newest, await newestBeneath($, `${dir}/${f.name}`, depth + 1))
-  return newest
+const DEEPEST_FOLDER = 4
+const filesBeneath = async ($: EngineInterface, dir: string, except?: string, within = '', depth = 0): Promise<(FsEntry & { path: string })[]> => {
+  const found: (FsEntry & { path: string })[] = []
+  for (const f of await $.fs.list(`${dir}${within}`)) {
+    const path = `${within}/${f.name}`
+    if (path === except) continue
+    if (f.kind === 'dir' && !f.isLink && depth < DEEPEST_FOLDER) found.push(...(await filesBeneath($, dir, except, path, depth + 1)))
+    else found.push({ ...f, path })
+  }
+  return found
+}
+const newestBeneath = async ($: EngineInterface, dir: string): Promise<number> => newestFile(await filesBeneath($, dir))
+
+const TYPES_CLAUDE_CODE_WRITES = '/.claude-plugin/types'
+type OwnFiles = { record: string } | { failure: string }
+const ownFiles = async ($: EngineInterface): Promise<OwnFiles> => {
+  try {
+    return { record: filesRecord(await filesBeneath($, $.plugin.root.replace(/\/+$/, ''), TYPES_CLAUDE_CODE_WRITES)) }
+  } catch (err) {
+    return { failure: reason(err) }
+  }
+}
+
+const countsAsChanged = 'so it counts as changed, and each mod that depends on it and changed since its last start is asked to load again.'
+const isOnSameFiles = async ($: EngineInterface, own: OwnFiles): Promise<boolean> => {
+  if ('failure' in own) {
+    $.ui.log(`mod-kit could not list its own files as it started (${own.failure}), ${countsAsChanged}`)
+    return false
+  }
+  try {
+    const last: unknown = (await $.state.get(startedOn)).value ?? undefined
+    if (last !== undefined && typeof last !== 'string') throw new Error('the record is not a list of files')
+    return last === own.record
+  } catch (err) {
+    $.ui.log(`mod-kit could not read which files it last started on (${reason(err)}), ${countsAsChanged}`)
+    return false
+  }
 }
 
 type ModLook = { name: string; manifestPath: string; deps: string[]; newest: () => Promise<number> }
@@ -212,15 +242,22 @@ const recordManifests = async ($: EngineInterface) => {
   await beginPass($, home, await $.fs.list(home))
 }
 
-// mod-kit's own reload (#960): its dependents that changed since it last started.
-const afterOwnStart = async ($: EngineInterface) => {
+const afterOwnStart = async ($: EngineInterface, own: OwnFiles) => {
   const before = (await $.state.get(started)).value
   const passStart = await $.clock.now()
-  // The look at turns begins with the session, or with the first start of a mod-kit that makes it.
+  const recordStart = async () => {
+    await $.state.set(started, passStart)
+    await $.state.set(startedOn, 'record' in own ? own.record : null)
+  }
   if ((await $.state.get(swept)).value === undefined) await $.state.set(swept, { from: passStart, at: {} })
   if (before === undefined) {
-    await $.state.set(started, passStart)
+    await recordStart()
+    if ('failure' in own) $.ui.log(`mod-kit could not list its own files as this session started (${own.failure}), so its next start counts as a change to it.`, { to: 'debug' })
     $.clock.after(0, () => void onePass(() => recordManifests($).catch(err => $.ui.log(`mod-kit could not note the manifests this session started on (${reason(err)}), so a mod touched before the next look loads again once more.`, { to: 'debug' }))))
+    return
+  }
+  if (await isOnSameFiles($, own)) {
+    $.ui.log('mod-kit started again on the files it last started on, so it asked no mod to load again.', { to: 'debug' })
     return
   }
   const home = modsFolder($)
@@ -233,7 +270,7 @@ const afterOwnStart = async ($: EngineInterface) => {
   }
   const pass = await beginPass($, home, entries)
   await askDependents($, pass, new Map([['mod-kit', before]]), { sayAgain: true, who: () => 'mod-kit' })
-  await $.state.set(started, passStart)
+  await recordStart()
 }
 
 // What a look at a turn's start has said and not yet seen put right, so each is said once.
@@ -729,18 +766,16 @@ const registerBand = (on: On, isAppleTerminalTrusted: boolean) => {
   // #939: where a click cannot land, a button is drawn as "type: /press <mod> <button>", and this is
   // that command. Only a button showing now is pressed, so an old line typed again presses nothing.
   on('session.start', async ($, e, next) => {
-    // A session started again in this process follows its /login afresh (#1205), and the login it
-    // starts on is noted, so a later prompt can tell another session's login from it (#1235).
+    const own = await ownFiles($)
     try {
       await loginStarted($)
     } catch (err) {
       $.ui.log(`mod-kit could not note the login this session starts on: ${reason(err)}`, { to: 'debug' })
     }
     if (e.isInteractive) await $.command.register({ name: 'press', description: 'Press a button in the band or a pane: /press <mod> <button>, as the band shows it', argumentHint: '<mod> <button>' })
-    // #960: at a reload, the mods that changed with mod-kit are asked to load again.
     await onePass(async () => {
       try {
-        await afterOwnStart($)
+        await afterOwnStart($, own)
       } catch (err) {
         $.ui.log(`mod-kit could not check which mods to load again after it started (${reason(err)}). ${lost}`)
       }
