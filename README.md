@@ -16803,7 +16803,7 @@ repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for wha
 in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
 starts of itself (`_SC_SUPERVISED` or `PS_READING` set), whose first process is already timed. To
-see which checks come near their limit:
+see which checks ran slow by that rule:
 
 ```bash
 perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude

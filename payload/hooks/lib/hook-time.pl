@@ -236,7 +236,7 @@ sub report {
       $slow{$line} = 1 if is_slow($ms, $limit);
     });
   }
-  print "hook\truns\tmedian_ms\tmax_ms\tlimit_s\tnear_limit\n";
+  print "hook\truns\tmedian_ms\tmax_ms\tlimit_s\tslow\n";
   my @rows;
   for my $name (keys %ms) {
     my @s = sort { $a <=> $b } @{ $ms{$name} };
