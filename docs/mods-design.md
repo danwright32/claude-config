@@ -102,7 +102,7 @@ and settles its own surfaces in rounds of its own before it is built.
    session, and nothing retries it. A reload delivers `isInteractive` as the session's start did, so
    a mod gating its setup on it was not the cause, though it was the first suspect. mod-kit's
    `session.start`, at a reload that changed mod-kit's own files, touches (`touch -c`, a time change alone) the manifest of every mod
-   that depends on it and changed since mod-kit last started in that session, which Claude Code
+   that depends on it and changed since mod-kit last started on changed files in that session, which Claude Code
    takes as a save and loads the mod again, now against the new mod-kit. Proven end to end on the
    real mod-kit the same day: the dependent was unloaded, mod-kit reloaded and touched it, and it
    loaded again with its tool.
@@ -158,7 +158,8 @@ and settles its own surfaces in rounds of its own before it is built.
    nothing, says so in the debug log, and leaves the time of its last start where it was, so a mod
    that changed before a replaced worker is still asked for when mod-kit does change. (That time moved
    at every start before, which could lose such a mod.) No list yet, one that does not read as one, or
-   files that cannot be listed count as a change, and the last two are said in the session. The list
+   files that cannot be listed count as a change, and the last two are said in the session (files that
+   cannot be listed at the session's own start only in the debug log, since that start asks nothing). The list
    is kept only once the asking is done, so a start cut off in the middle asks again at the next, and
    after a start that could not list its files the next one counts as a change too. It is the
    session's, in `$.state`, and not this start's: the question is what this session's mods were last

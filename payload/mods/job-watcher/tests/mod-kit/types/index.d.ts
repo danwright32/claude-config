@@ -855,8 +855,9 @@ declare module 'claude-code' {
   interface PluginState {
     /**
      * The band's rows, in the order they were first published; kept in $.state so a reload keeps
-     * them. `started`: when mod-kit last started in this session, so its reload can tell which mods
-     * that depend on it changed since (#960). `startedOn`: the files it last started on, each with its
+     * them. `started`: when mod-kit last recorded the files it started on in this session (the
+     * session's own start, or one that finished asking), so its reload can tell which mods that depend
+     * on it changed since (#960). `startedOn`: the files it last started on, each with its
      * time and size, so a start on the same files asks no mod to load again (#6147), and null after a
      * start that could not list them. `askAgain`: the mods a pass could not ask to load
      * again, asked again at the next one. `manifests`: each mod's manifest as this session last read it,

@@ -19953,9 +19953,9 @@ the end of its turn when busy. When one delivery changes mod-kit and
 a mod that starts using something mod-kit only now provides, a session can reload that mod first,
 against the old mod-kit. Claude Code then unloads it, and its tools and commands are gone from that
 session, although its notice says "the previous version stays loaded" (#960, measured 2026-10-08;
-this is how the steps card lost `steps` and `steps_done` after #946). So mod-kit, at its own reload,
-touches the manifest of every mod that depends on it and changed since mod-kit last started in that
-session, and Claude Code loads each one again against the new mod-kit. The touch changes only the
+this is how the steps card lost `steps` and `steps_done` after #946). So mod-kit, when it starts on
+changed files, touches the manifest of every mod that depends on it and changed since the last such
+start in that session, and Claude Code loads each one again against the new mod-kit. The touch changes only the
 file's time, so the sync carries nothing. The same can happen to a mod that depends on one of the
 other mods that provide something (session-registry, status-bar, is-it-live, addon-notes), whose
 reload mod-kit cannot see (#966). So mod-kit also looks at the start of each turn: a provider that

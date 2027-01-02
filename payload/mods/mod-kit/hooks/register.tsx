@@ -80,32 +80,6 @@ const changeHolds = async (read: HoldsRead, write: HoldsWrite, fn: (held: Hold[]
   throw new Error('the holds changed under every one of 10 attempts to update them')
 }
 
-// #960, measured 2026-10-08 with throwaway mods in a session of its own. When one delivery changes
-// mod-kit and a mod that starts using something mod-kit only now provides (the steps card hooking
-// modkit.press, #946), an open session reloads the dependent first, in a busy session at its turn's
-// end whatever order the files were written in. Built against the mod-kit still loaded, which lacks
-// the new member, it is unloaded: its tools go ("MCP server removed from the configuration") although
-// Claude Code's notice says the previous version stays loaded, and nothing retries it once mod-kit
-// has reloaded. A save to its folder does, so at its own reload mod-kit touches the manifest of every
-// mod that depends on it and changed since mod-kit last started in this session. A touch changes the
-// time alone: the sync compares content, so it carries nothing, and nothing a delivery is writing
-// can be overwritten with an older copy. A mod that had loaded is loaded once more, which is harmless.
-// The session's own start loads every mod as it is on disk, so it touches nothing.
-//
-// #966, measured the same day (2.1.295): the same happens to a mod that depends on another provider
-// (session-registry, status-bar, is-it-live, addon-notes), and nothing of mod-kit runs when that
-// provider reloads: session.start is raised for the reloaded mod alone. So mod-kit also looks at each
-// turn's start, by when a provider changed since the last look has reloaded (a busy session reloads
-// at its turn's end, an idle one at once), and asks again for its dependents that changed since
-// then. One place for every provider, present and future, none of which has to opt in. The cost: a
-// look at the mods folder each turn, made once the turn has begun so it holds nothing back, and such
-// a mod's tools come back at the end of the turn that looked rather than at once.
-//
-// From the #967 review: the next pass compares against the time this pass BEGAN, so a delivery that
-// lands while it is still asking is seen then; a mod that could not be asked is kept by
-// name and asked again at the next pass of either kind, so one that keeps failing holds no other
-// back; a folder that could not be listed moves nothing, so every mod is looked at again; and a
-// change in a folder beneath a module's hooks folder counts.
 const lost = 'If its tools or commands are missing in this session, a new session brings them back.'
 const reason = (err: unknown) => String((err as Error)?.message ?? err)
 const modsFolder = ($: EngineInterface) => $.plugin.root.replace(/\/+[^/]+\/*$/, '')
@@ -133,7 +107,7 @@ const ownFiles = async ($: EngineInterface): Promise<OwnFiles> => {
   }
 }
 
-const countsAsChanged = 'so it counts as changed, and each mod that depends on it and changed since its last start is asked to load again.'
+const countsAsChanged = 'so it counts as changed, and each mod that depends on it and changed since it last started on changed files is asked to load again.'
 const isOnSameFiles = async ($: EngineInterface, own: OwnFiles): Promise<boolean> => {
   if ('failure' in own) {
     $.ui.log(`mod-kit could not list its own files as it started (${own.failure}), ${countsAsChanged}`)

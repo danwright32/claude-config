@@ -2,17 +2,6 @@ import { expect, mock } from 'claude-code/testing'
 import { test } from './hang-ceiling.ts'
 import type { On, Register } from 'claude-code'
 
-// #960, measured 2026-10-08 with throwaway mods in a session this suite never touches: when one
-// delivery changes mod-kit AND a mod that starts using something mod-kit only now provides (the
-// steps card hooking modkit.press, #946), an open session reloads the changed mods dependents first.
-// That mod is then built against the mod-kit still loaded, which lacks the new member, so Claude Code
-// unloads it (its tools go, "MCP server removed from the configuration") while its notice says "the
-// previous version stays loaded". Nothing retries it once mod-kit has reloaded. A busy session
-// reloads the whole delivery at its turn's end in that same order, so writing mod-kit first does not
-// help. A save to the mod's folder after mod-kit has reloaded loads it again, and that is what
-// mod-kit does here, from its own reload: it touches every mod that depends on it and changed since
-// mod-kit last started in this session.
-
 const T0 = 1_791_000_000_000
 const MIN = 60_000
 
