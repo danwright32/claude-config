@@ -53,6 +53,10 @@ const NOT_ASLEEP: { at: string; words: string; refusal: string }[] = [
   { at: 'wakehere.ts', words: 'Try it again; if it fails the same way, tell Dan', refusal: hereMarkUnchecked('the state store broke') },
 ]
 
+const SAYS_NEVER: { at: string; words: string; refusal: (tools: string[]) => string }[] = [
+  { at: 'confirmations.ts', words: 'Do not send it again tonight, and do not do the same thing another way', refusal: tools => declinedLine('claude.ai Supabase', tools, null) },
+]
+
 const OTHERS = [
   'Blocked by the pre push test gate: no test changed with this code. To push anyway, send it again with SKIP_TEST_GATE=1 in front.',
   'Blocked: the collision guard could not check this call against the other sessions (the reader could not read this command), so it did not run. Try it again; if it fails the same way, tell Dan.',
@@ -78,9 +82,9 @@ describe("which refusals a sleeping session may follow when they say to send the
     expect(overnightDeny('force push')).toContain('Do not look for another way to do it; it waits for the morning.')
   })
   test("a connected service's confirmation declined overnight tells the session not to send the call again, in words the rule does not reach (#5968)", () => {
-    for (const tools of [['execute_sql'], ['execute_sql', 'apply_migration'], []]) {
-      const line = declinedLine('claude.ai Supabase', tools, null)
-      expect({ tools, never: line.includes('Do not send it again tonight, and do not do the same thing another way'), sleeps: sleepWorded(line), again: SAYS_AGAIN.filter(r => line.includes(r.words)).map(r => r.words) }).toEqual({ tools, never: true, sleeps: false, again: [] })
+    for (const r of SAYS_NEVER) for (const tools of [['execute_sql'], ['execute_sql', 'apply_migration'], []]) {
+      const line = r.refusal(tools)
+      expect({ tools, never: line.includes(r.words), sleeps: sleepWorded(line), again: SAYS_AGAIN.filter(r => line.includes(r.words)).map(r => r.words) }).toEqual({ tools, never: true, sleeps: false, again: [] })
     }
   })
   test("the night's refusals of the Supabase connector's deploy and of its calls that can add to the bill are final: none says to send it again (#6074)", () => {
