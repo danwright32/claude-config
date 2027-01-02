@@ -712,10 +712,29 @@ def _night_bash(command, cwd, session_id, transcript_path, agent_id, calls, sw, 
                 return _refuse("run supabase migration up", "it goes to a database that is not on this Mac (it "
                                "carries " + shown + "), and which files it applies there is not something this "
                                "reader can tell; use `supabase db push`, after its dry run", False, True)
+            if kind == calls.READ_ANOTHER_WAY:
+                return _refuse("run supabase migration up", "the call holds `" + shown + "`, which the shell and this "
+                               "reader take in different ways, so which words the run is handed could not be told; "
+                               "send `supabase migration up` alone", False, True)
             if kind == calls.BESIDE_A_CLIENT:
-                return _refuse("run supabase migration up", "another command in the call names a database client ("
-                               + shown + "), and this reader takes a run to stay on this Mac only where no other "
-                               "command does; send `supabase migration up` alone", False, True)
+                return _refuse("run supabase migration up","another command in the call names a database client ("
+                               + shown + ") and is not one this reader knows to reach no database, so the run is "
+                               "not taken to stay on this Mac; send `supabase migration up` alone", False, True)
+            if kind == calls.SET_IN_FRONT:
+                return _refuse("run supabase migration up", "a run in the call has a setting or another program in "
+                               "front of it (" + shown + "), in a call that also names a database client outside the "
+                               "run: this reader lets that stand only where each run is sent bare; send `supabase "
+                               "migration up` alone", False, True)
+            if kind == calls.BESIDE_AN_UNKNOWN:
+                return _refuse("run supabase migration up", "it is beside a command this reader does not know to "
+                               "reach no database (" + shown + "), in a call that also names a database client "
+                               "outside the run: this reader lets that stand only where it knows every command in "
+                               "the call; send `supabase migration up` alone", False, True)
+            if kind == calls.NOT_PLAIN:
+                return _refuse("run supabase migration up", "the call names a database client outside the run, or runs "
+                               "it through pnpx, and holds more than plain words: a variable, a redirection, a "
+                               "bracket or another character the shell acts on, which this reader does not follow "
+                               "there; send `supabase migration up` alone", False, True)
             return _refuse("run supabase migration up", "it is not sent as its own command: another program or a "
                            "shell runs it, or its words are filled in as it runs" + (" (" + shown + ")" if shown else "")
                            + ", so which database it goes to could not be told; send `supabase migration up` alone, "

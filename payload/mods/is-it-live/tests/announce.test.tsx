@@ -430,7 +430,7 @@ const OUT_KEY = `announce-out:${REPO}#7`
 const DRAFT_KEY = `announce-draft:${REPO}#7`
 const DRAFTED_ROW = ['Announcement for agents', `${NAME}: a Slack draft of it waits in channel ${CH}, not marked sent.`]
 
-test('a card saying the change is live tells the session to save the approved wording as a draft in the channel, no thread, word for word', withKit, async ($, on) => {
+test('a card saying the change is live tells the session to save the wording its pull request merged on as a draft in the channel, no thread, word for word', withKit, async ($, on) => {
   const { store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
@@ -441,7 +441,7 @@ test('a card saying the change is live tells the session to save the approved wo
   expect(told).toContain(`call slack_send_message_draft with channel_id "${CH}", no thread_ts`)
   // The wording itself, every line and blank line of it, between two marker lines.
   expect(told).toContain(`\n-----\n${POST}\n-----`)
-  // The wording is approved already, so nothing may reword it, and it is never sent.
+  // The wording is what its pull request merged on, so nothing may reword it, and it is never sent.
   expect(told).toContain('Do not run /no-ai-tells on it')
   expect(told).toContain('Never call slack_send_message or slack_schedule_message.')
   expect(told).toContain('Never ask him with AskUserQuestion whether to save it')
@@ -835,7 +835,7 @@ test('the live card pins an Announcement for agents row with Copy, Mark sent and
   expect(heading?.props?.color).toBe('magenta')
   expect(heading?.props?.bold).toBe(true)
   expect(await buttons($)).toEqual(ALL_THREE)
-  // Copy copies the wording Dan approved, exactly, and leaves the announcement owed and its row up.
+  // Copy copies the recorded wording, exactly, and leaves the announcement owed and its row up.
   await press($, `${BUTTON}copy-${ID}`)
   expect(copies).toEqual([POST])
   expect(await shown($)).toEqual(ROW)
@@ -1262,11 +1262,11 @@ test('a press whose record cannot be written is said, and the row stays for anot
 // claimed at the merge gate (hooks/lib/announce-compare.js, `claimed`).
 
 const CHANGED: Gh = { exitCode: 0, stdout: '{"state":"changed","why":"the wording its description holds now is not the wording it merged on"}\n' }
-const NO_CLAIM = "this Mac's record of the announcements Dan approved names no approval that pull request 7 of acme/widget merged on"
+const NO_CLAIM = "this Mac's record of the announcements that merged names no wording that pull request 7 of acme/widget merged on"
 // What the check prints when its listing of the record fails (#4723), as hooks/lib/announce-compare.js
-// printed it with a python3 that exits 1: the card names where his approval is kept.
+// printed it with a python3 that exits 1: the card names where the record is kept.
 const LIST_FAILED =
-  "this Mac's record of the announcements Dan approved could not be listed (announce-approval.py list exited 1); this Mac keeps his approvals, and the name of the file holding the wording he approved, in /private/tmp/someone/.claude/state/announce-approvals/record.jsonl"
+  "this Mac's record of the announcements that merged could not be listed (announce-approval.py list exited 1); this Mac keeps the wording each one merged on, by its hash, in /private/tmp/someone/.claude/state/announce-approvals/record.jsonl"
 const WAS_CHANGED = 'the wording in its pull request is not the wording recorded at its merge'
 const claimRuns = (runs: string[][]) => runs.filter(r => r[0] === 'node' && r[2] === 'claimed')
 
@@ -1301,7 +1301,7 @@ test('wording edited after the merge is never asked for as a draft: the card say
   expect(await shown($)).toEqual(ROW)
 })
 
-test('an approval that cannot be read, or a check that cannot be run, drafts nothing and says which, never taking silence for approved (R8)', withKit, async ($, on) => {
+test('a record of the merged wording that cannot be read, or a check that cannot be run, drafts nothing and says which, never taking silence for the wording it merged on (R8)', withKit, async ($, on) => {
   const { w, store } = world(on, { prs: { [`${REPO}#7`]: ANNOUNCED } })
   await start($)
   await bash($, 'gh pr merge 7 --squash')
@@ -1339,7 +1339,7 @@ test('a draft of wording edited after the merge is not counted, whoever made it,
   expect(toasts).toEqual([`A Slack draft in channel ${CH} is not counted as the announcement for agents for ${NAME}: ${WAS_CHANGED}. It is still owed.`])
   expect(store.get(DRAFT_KEY)).toBeUndefined()
   expect(await shown($)).toEqual(['Announcement for agents', `${NAME}: cannot be drafted from this Mac (${WAS_CHANGED}).`])
-  // Copy is still on the row, and copies nothing that is not the approved wording.
+  // Copy is still on the row, and copies nothing that is not the recorded wording.
   toasts.length = 0
   await press($, `${BUTTON}copy-${ID}`)
   expect(copies).toEqual([])
@@ -1710,7 +1710,7 @@ for (const [which, claim, why] of NEVER_CHECKED)
     expect(compareRuns(runs)).toEqual(['draft', 'claimed'])
   })
 
-test('a draft beside a merge the read found, whose wording the check made then approves, is said to differ from the recorded wording and where the two part (R8)', withKit, async ($, on) => {
+test('a draft beside a merge the read found, whose wording the check made then finds to be the recorded wording, is said to differ from the recorded wording and where the two part (R8)', withKit, async ($, on) => {
   const { runs } = await foundUnchecked($, on, { exitCode: 0, stdout: '{"state":"approved"}\n' })
   const told = said(await draft($, { message: POST.replace('Pick', 'Choose') }))
   expect(told).toContain(`The draft in Slack differs from the recorded wording of the announcement for agents for ${NAME}`)
@@ -1729,7 +1729,7 @@ export const wordsItOnlyOnAnApprovedCheck = (a: IsItLiveAnnouncement, unapproved
   draftAgainstRecordedOf(a, { state: 'approved' }, differs, 'never', true),
 ]
 
-test('a saved draft whose wording could not be checked keeps its warning, and its words, until a check approves them, whatever a later card reads', withKit, async ($, on) => {
+test('a saved draft whose wording could not be checked keeps its warning, and its words, until a check finds them to be the recorded wording, whatever a later card reads', withKit, async ($, on) => {
   const why = 'the wording recorded at its merge could not be compared with (spawnSync python3 ENOBUFS)'
   const { w, store } = world(on, { prs: { [`${REPO}#7`]: { ...ANNOUNCED, body: ANNOUNCED.body + ' Edited.' } }, stored: { ...OWED_AND_OUT, [`announce:${REPO}#7`]: { ...ENTRY, why }, [DRAFT_KEY]: { at: T0, draftId: 'Dr1' } } })
   w.claim = () => ({ exitCode: 1, stdout: '', stderr: 'spawnSync python3 ENOBUFS' })

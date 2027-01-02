@@ -6549,6 +6549,9 @@ for reference; L6 was reviewed and deliberately not adopted.
   NO CHECK: each repository needs its own workflow scan, and Slate's is being built under slate#3008
 
 ## UX completeness
+- **L958. Mount a live region empty and then put its words in it, because a region added with its words already inside is often never read aloud.**
+  (slate#6993, 2027-01-01)
+  NO CHECK: a static check cannot see whether a region was on the page before its words
 - **L949. Content that appears when a field loses focus must not move the button being pressed: the press lands where the button was and the click is lost.**
   (slate#6724, 2026-12-26)
   NO CHECK: a page moving on blur shows only in a browser, one form at a time

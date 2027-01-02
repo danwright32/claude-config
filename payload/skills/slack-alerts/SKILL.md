@@ -169,7 +169,8 @@ Still Dan's, asked as any question for him is, in words that say why it is his:
 - The wording of anything that reaches a customer, an email, a text, a screen or anybody outside
   our own Slack, such as a channel shared with another company.
 - A Slack message he sends himself, and one to a named person: those are drafts, under the Slack
-  section of the global rules, and the approval of a changelog announcement stays his too.
+  section of the global rules. A changelog announcement is such a draft, which only he can send:
+  nobody approves its wording before the merge (claude-config#6204).
 - Everything about a message code posts that is not its wording: whether it posts at all, which
   channel it posts in, who it mentions or pages, how often, and a count or limit only he has.
 - An exception to a rule about alerts: one that posts on a clean day, or one that keeps its own
