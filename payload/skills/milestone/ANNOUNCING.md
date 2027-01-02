@@ -5,9 +5,9 @@ claude-config#6206: "every new thing we build should check if we should announce
 forward").
 
 This file is the one home of that rule. The global rules, the feature interview, `/plan-lite`,
-`/plan-council`, `/milestone`, `/next-issue` and the dev update point here and spell none of it out
-again. In a repository that announces, the merge gate holds the rule, and its refusals say what is
-missing.
+`/plan-council`, `/milestone`, `/next-issue` and the dev update point here, and where one of them
+differs, this file is right. In a repository that announces, the merge gate holds the rule, and its
+refusals say what is missing.
 
 ## The question
 
@@ -35,6 +35,10 @@ The label is `changelog/announce`. The pull request carries the sentence for man
     You can now pick one or more states at the top of the lead list, and only those leads show.
 
     Your choice stays on until you clear it.
+
+    ## Tests
+
+    The filter's own tests pass, and it was tried on the full list.
 
 - Write the post before the label goes on: the label is refused on a description with no post.
 - Put another heading after the post, such as `## Tests`. Until claude-config#6219 is built, a

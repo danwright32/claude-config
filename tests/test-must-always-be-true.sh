@@ -15,8 +15,6 @@
 #                rule beside it (L562)
 #   one home     the five skills that produce or consume the list point at that file and none of
 #                them spells the list's lines out again
-# The rule on telling agents about a change is held the same way, in skills/milestone/ANNOUNCING.md,
-# and its two examples are put to the merge gate's own judge (claude-config#6206).
 set -uo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR/../payload/hooks/lib/suite-deadline.sh" || {
@@ -358,15 +356,16 @@ approves="$(grep -r -n -i -E 'wording of the post is a|say nothing about announc
 if [ -z "$approves" ]; then check "no skill asks for the wording to be approved or stays silent with no channel" ok
 else check "no skill asks for the wording to be approved or stays silent with no channel" "$approves"; fi
 
-judged(){   # $1 = the example's heading in the home  $2 = the label it goes under; prints what the merge gate says of it
-  section_of "$ANNOUNCING" "$1" 2>/dev/null | sed -n 's/^    //p; /^$/p' > "$TMP/announcing.md"
+judged(){
+  local heading="$1" label="$2"
+  section_of "$ANNOUNCING" "$heading" 2>/dev/null | sed -n 's/^    //p; /^$/p' > "$TMP/announcing.md"
   node -e '
     const gate = require(process.argv[1]);
     const body = require("fs").readFileSync(process.argv[2], "utf8");
     const entry = gate.parseEntry({ labels: [process.argv[3]], body: body });
     const refused = gate.gateRefusal(entry, body, { repo: "acme/widget", announceChannel: "C0000000000" });
     process.stdout.write(refused ? refused.code : "taken");
-  ' "$GATE" "$TMP/announcing.md" "$2" 2>&1
+  ' "$GATE" "$TMP/announcing.md" "$label" 2>&1
 }
 for example in '### Yes|changelog/announce' '### No, but noticeable|changelog/visible'; do
   said="$(judged "${example%%|*}" "${example##*|}")"
@@ -376,6 +375,14 @@ done
 said="$(judged '### Yes' changelog/visible)"
 if [ "$said" = ANNOUNCEMENT_WITHOUT_LABEL ]; then check "the merge gate refuses the yes example under the other label" ok
 else check "the merge gate refuses the yes example under the other label" "it says $said"; fi
+said="$(node -e '
+  const gate = require(process.argv[1]);
+  const body = require("fs").readFileSync(process.argv[2], "utf8") + "\n\nhttps://claude.ai/code/session_example\n";
+  const post = gate.parseEntry({ labels: ["changelog/announce"], body: body }).announcement;
+  process.stdout.write(!post ? "no post was read" : post.includes("session_example") ? "the link is in the post" : "clean");
+' "$GATE" "$TMP/announcing.md" 2>&1)"
+if [ "$said" = clean ]; then check "a session link under the yes example stays out of the post" ok
+else check "a session link under the yes example stays out of the post" "$said"; fi
 if [ -f "$ANNOUNCING" ]; then
   size="$(wc -c < "$ANNOUNCING" | tr -d ' ')"
   if [ "$size" -le 6000 ]; then check "the announcing home is at most 6000 bytes" ok; else check "the announcing home is at most 6000 bytes" "it is $size"; fi
