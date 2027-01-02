@@ -20617,9 +20617,9 @@ the end of its turn when busy. When one delivery changes mod-kit and
 a mod that starts using something mod-kit only now provides, a session can reload that mod first,
 against the old mod-kit. Claude Code then unloads it, and its tools and commands are gone from that
 session, although its notice says "the previous version stays loaded" (#960, measured 2026-10-08;
-this is how the steps card lost `steps` and `steps_done` after #946). So mod-kit, at its own reload,
-touches the manifest of every mod that depends on it and changed since mod-kit last started in that
-session, and Claude Code loads each one again against the new mod-kit. The touch changes only the
+this is how the steps card lost `steps` and `steps_done` after #946). So mod-kit, when it starts on
+changed files, touches the manifest of every mod that depends on it and changed since the last such
+start in that session, and Claude Code loads each one again against the new mod-kit. The touch changes only the
 file's time, so the sync carries nothing. The same can happen to a mod that depends on one of the
 other mods that provide something (session-registry, status-bar, is-it-live, addon-notes), whose
 reload mod-kit cannot see (#966). So mod-kit also looks at the start of each turn: a provider that
@@ -20635,10 +20635,16 @@ real change. mod-kit also starts again when Claude Code replaces the hooks worke
 such start touched about 15 mods and every other session's next start touched them again. Now each
 session keeps the text of every manifest it has read, and a manifest whose time moved while its text
 stayed the same has not changed, whoever touched it. A module's own files still count by their time.
-So with nothing really changed, no start and no turn touches anything. After a real change each open
-session still touches the mod once at its next mod-kit start, and once more at a turn if another mod
-it depends on changed too, since each session has to load the mod again after its own copy of the
-other mod; later turns and starts add none. A session whose mod-kit is from before #6147 can go on
+So with nothing really changed, no start and no turn touches anything. A start touches mods only when
+mod-kit's own files differ from those it last started on in that session (any file added, removed,
+or with another time or size, except the types Claude Code writes there by itself). A replaced hooks
+worker starts mod-kit again on the same files, so since 2027-01-01 it touches nothing, where before it
+touched every mod that had changed since that session's last start, once for each open session, hours
+after the change. A session with no record of those files yet, or that cannot read them, counts
+mod-kit as changed. After a real change to mod-kit each open session still touches, once, each mod
+that changed with it, and a mod is touched once more at a turn if another mod it depends on changed
+too, since each session has to load the mod again after its own copy of the other mod; later turns
+and starts add none. A session whose mod-kit is from before #6147 can go on
 making needless touches until it loads the new one, and those still load the mods again in every
 session, but a session on the new one never answers them with touches of its own. The first start on
 the new copy has no texts to compare, so it goes by the times once more.
@@ -22499,6 +22505,71 @@ on for the main session and before "stop this change and report it" for a subage
 check as to send it, and decided by judging the respelled command, never by matching text
 (Dan, 2026-12-25, shipped only the syntax check and only for `/bin/bash`; docs/mods-design.md
 under #5709 says what was built, what was dropped and what still runs unasked),
+and since #3602 and #4697 (Dan, 2026-12-29) a plain run of a test file not read at all: a file
+named `test-*.sh` that lies in the checkout the command runs in, run by its own path or by `bash`
+with only `-e`, `-u`, `-v` or `-x` before it, its name typed as it is and nothing behind it
+but redirects in the forms the guard lists (with anything else there, an argument, a
+substitution or a quoted `'>'` among them, the file is read as before,
+so that its arguments are judged as they were: one that cannot write what it is
+handed still runs with a page's name behind it), on a line that holds the
+file's name nowhere but where a command runs it, a `bash -n` checks its syntax, or a `for` loop
+that only runs or prints its word lists it (never in an array, a print holding `$(` or a
+backtick, a print piped on or redirected, `&>` included, a `printf` whose first word does not
+open as a format (an option after any blanks, quoted or behind a backslash, is none),
+the loop's word behind a redirect sign (`>| "$t"`, `>& "$t"`), with the loop's word
+used again after `done`, with that `done` followed by a pipe, a
+redirect or anything else but `;`, `&&`, `||`, a lone `&` or the line's end, inside a group, a
+subshell, an `if`, another loop or a function, with anything in its body but simple commands
+that use no variable but the loop's word and `$?`, in brackets that open no command (zsh reads
+`for t (tools/test-a.sh) cp x $t` as a loop), or on a line that defines a function, holds `$_`
+or `::=` anywhere, holds `<<`, a comment, `$'` or anything else that pairs quotes in a way the
+guard's small reader does not follow (inside double quotes a backtick, or a `$(` holding a
+quote), holds a word that makes later text run or changes what a word means, quoted or not
+(`exec`, `eval`, `source`, a lone `.`, `trap`, `alias`, `set`, `setopt`, `autoload`, `typeset`,
+`unset` and the rest of the list docs/mods-design.md keeps, made by going through every builtin
+and reserved word of bash and zsh), hands `export`, `read` or another word that sets a variable
+a name that is not typed out, holds a `printf` with `-v` among its flags or a `print` with a
+`-v` word anywhere in its command (each sets a variable, a typed name too), holds a brace
+expansion outside quotes (`PA{TH,}`, a `{` with a
+`,` or `..` before its `}` in one word, since the shell puts the word together before reading
+it), or names a variable bash or zsh itself reads, `PATH`, `BASH_ENV`
+and zsh's `path` among them, anywhere but behind a `$`; all of it is read once each
+backslash before a new line, outside single quotes, is taken out with the new line, as the
+shell joins the two lines), starts without the design question
+whatever its text names (the run does; a plain `bash -n` of the file beside it is still judged
+as before, by reading the suite's text, and can hold the line, where `/bin/bash -n` reads
+nothing), with one exception: where the guard cannot read how the checkout stood before the run
+(git status fails or is cut short, or more than 200 screen files there already differ from the
+newest commit), the suite's text is read as before and the run can be held; and the test
+file's own text is searched once for the plugin store and the name of the guard's record, and
+one that names either is read in full as before, which refuses a write of that record (a
+script the suite calls is not searched, so a write of the record there is not seen);
+and when the call returns the guard compares the checkout's screen files with how
+they stood before the run and, where Dan has not answered for the issue, names those changed,
+made or taken away (ten at most, with a count of the rest), leaves each as it found it (it
+cannot tell whether the suite or somebody else in
+that checkout changed it, so it puts nothing back) and has the change wait on Dan as a refused
+change does, in words of its own (the change is already there, nothing is made again, and the
+file may be staged and committed only once he answers Settled, Skip them or Not a look change; the
+refusal says whether the command reported an error, was
+interrupted, ended without an error, ended in a way the guard cannot tell or was still going,
+repeats nothing the command printed, since only the tool's own result passes the secret guard's
+scrub, says once that the output is withheld and so whether the suite itself passed is not
+known, and says to run the suite again once Dan has answered, or to read the job's output where
+the run is still going and its job's id is known (from the result's own field, or from the
+first line of the result where it is one of Claude Code's sentences about a job and the id is
+6 to 12 small letters and digits; no other word of that line is repeated);
+his Not a look change covers a later run of the command
+only where it leaves the same text in the same files); it says unread, never unchanged, where
+it could not read the state before or after, the newest commit moved (the files left
+uncommitted are still compared, what the commits changed is not), the run was still going, the
+line holds a lone `&` that may have left it going, or the look itself was cut short, and where
+it fails after finding changed files it names them as not
+held (what stands beside the run on the line, a script of any other name, a test file outside
+the checkout and every other way of reaching a suite are judged as before; a suite writing a
+screen file outside its checkout is not seen, a screen file the same line changed by a write the
+guard had passed is named as the run's, and the guard holds no later commit or push of a file it
+named, on main or here),
 and since #5762, #5759 and #5755 a script run in a form no reader followed judged as that script
 run plainly: named after a lone `-` handed to a shell (`bash - x.sh`), run by a shell or an
 interpreter behind a word that only runs the next command (zsh's `-`, `noglob`, `nocorrect` and
@@ -26539,8 +26610,13 @@ a flag's value is neither a dry run nor a request for help. `supabase migrations
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
-reads `npx`. The reader finds a client behind `pnpx` and judges it, but does not take a run
-through `pnpx` to be one on this Mac, so that run is refused at night. Whatever the night judge
+reads `npx`, and since #6106 so does the reader when it asks where a run goes: `pnpx supabase
+migration up` and `pnpx supabase db push --local` are runs on this Mac. A run behind a flag
+that is not on the list `FETCHER_FLAGS_WITH_NO_VALUE` is read as one another program runs, since
+such a flag can have the fetcher fetch another package, hand its words to a shell or take the next
+word as its value (`-p`, `--package`, `-c`, `--call`, `--registry=...`). A statement file sent
+behind such a flag, or through `pnpx` at all, counts as unread when a later push is judged; the
+reader does read one sent through `npx`, `bunx` or `pnpm dlx`. Whatever the night judge
 counts as a database change must reach a verdict here. The judge counts over the commands as the
 merge judge reads them, so a push inside another command (`chronic`, `timeout`, `bash -c`, `npx`,
 a heredoc, `pnpm`, anything `expandCommands` in `nightbans.ts` opens) is counted where it sits, at
@@ -26664,24 +26740,53 @@ What the reader counts as deleting, and as a change it cannot tell:
   named by a shell variable, gone, or handed to a client another program carries, `docker exec`
   or `ssh`, counts as unread), `--db-url`, `--include-seed`,
   `--include-roles`, a different `--include-all`, a push beside another command, and a `supabase
-  migration up` that is not told to stay on this Mac. Its refusal says which of three it was: it
+  migration up` that is not told to stay on this Mac. Its refusal says which of seven it was: it
   carries a target flag (`--linked`, `--db-url`, `--project-ref`), another command in the call
-  names a database client (`supabase start && supabase migration up`), or another program or a
-  shell runs it (`bash -c`, `pnpx`). The last two say to send `supabase migration up` alone.
+  names a database client and is not one the reader knows to reach no database (`psql -c 'select
+  1' && supabase migration up`), another program or a shell runs it (`bash -c`, `doppler run --`),
+  a run has a setting or another program in front of it in a call that names a client outside the
+  run (`cd supabase && SUPABASE_DB_URL=... supabase migration up`), it is beside a command the
+  reader does not know in such a call (`make deploy && echo supabase && supabase migration up`,
+  where `make deploy` names none), such a call or a run through `pnpx` holds more than plain words
+  (`pnpx supabase migration up > out.txt`), or the call holds a redirection that zsh and the reader
+  take in different ways (`supabase migration up >| out.txt`). All but the first say to send `supabase migration up` alone.
 - Deletes nothing: the same words in a comment, a string that is stored or printed and not run, a
   `COMMENT ON` or the body of a `CREATE FUNCTION` or `PROCEDURE` (running that function later is
   another matter, below), and dropping a
   function, a policy, a trigger, an index, a view, a constraint, a default or a `NOT NULL`. An
   `UPDATE` deletes no row and goes ahead, as it did.
 - Exempt: a database on this Mac (`--local` with no other target, `supabase migration up` with no
-  target, either one through `npx`, `bunx` or `pnpm dlx` as well, a throwaway container), and a project on the
+  target, either one through `npx`, `bunx`, `pnpx` or `pnpm dlx` as well, a throwaway container), and a project on the
   checkout's approved test list (`.claude/supabase-test-projects`, #3023), for a push, for a
   `supabase db query` that is the whole of its command (a file or a statement typed into it) and
   for a connector call that names the project (the list read is the one at the project root above
   the folder the call is sent from, as for the other two); `psql` sent to a listed project is not exempt.
   `psql` aimed at a loopback address is not exempt,
   since an address is no proof of where a tunnel ends. `supabase inspect db ...` only reads and
-  goes ahead.
+  goes ahead. A run is read through `npx`, `bunx`, `pnpx` or `pnpm dlx` past one flag at most, and
+  only one on the list `FETCHER_FLAGS_WITH_NO_VALUE`: any other may take `supabase` as its value and
+  run the next word as the package (`pnpx -C supabase migration up`). A run with a brace,
+  a parenthesis, a bracket, a `^` or a `#` inside a word, outside quotes, is not taken to stay on
+  this Mac, since zsh writes `--linke{d..d}` as `--linked`; nor is one with a `*` or `?` in a word
+  that starts with it, a dash or a quote, since a file named `--linked` turns `--linke?` into a
+  target (`--workdir apps/*` cannot, and goes ahead); nor is one in a call that holds `>|`, `>&|`, `>!` or
+  `<->`, which zsh and this reader take in different ways. Since #6106 a run on this Mac stays
+  exempt beside `supabase start` or `supabase status` with no target flag, and beside a command that
+  runs nothing it is handed even where its words name a client: `cd`, `echo`, `pwd`, `true`,
+  `ls`, `mkdir`, `sleep`, and `git add`, `status`, `diff` or `commit` (the lists beside
+  `_not_local` in `db-write-calls.py`). Such a command counts only by its bare name, with the git
+  subcommand as its next word. `printf` is not on the list, since in zsh it can set a variable such
+  as `PATH` in more ways than `-v` (`printf %d PATH=0`). Nor does a git command count with
+  `--output` or `--ext-diff`, whole or shortened, which writes a file or runs a program. A call that names a client outside the run that way, and one that runs it through `pnpx`,
+  must be plain words from end to end (`_is_plain`). That is a list of what may stand in it and not
+  of what may not, since each list of what may not missed a form: letters, digits and `_./:@=,+%-`
+  (though no word may start with `=`), a `~/` that opens a word, text in quotes with no `$`, backtick or (in double quotes) backslash, a
+  `*` or `?` that cannot become an option, and `&&`, `||`, `;`, a new line and `2>&1`. Once the call
+  names a client outside the run, every other command in it must be on those lists or a run on this
+  Mac, so a function or an alias made in the call cannot stand in for one, and each run must
+  be sent bare, with no setting (`SUPABASE_DB_URL=...`) and no other program (`env`, `command`)
+  in front of it. Anything else that names a client (another program, a script, a shell variable, a
+  target flag) makes the whole call one that is not on this Mac, by day and at night.
 - What the reader cannot see: what a function, trigger or rule already in the database does when a
   statement fires it, unless the push itself defines or replaces a trigger function as above; a
   function that is no trigger function, replaced with a deleting body, that something already in
