@@ -1,21 +1,6 @@
 #!/usr/bin/env bash
 # A whole tree scan: a send touching these paths runs this suite (claude-config#809).
 # send-gate: scans skills/ hooks/lib/skill-audit.py
-# Every skill's links resolve, and every test a skill ships is run by something (claude-config#676).
-#
-# claude-sync's skill check asks only that SKILL.md exists with a name and a description. It never
-# asks whether the files a skill points its reader at are there, so openchart, svg-design and
-# opendata-api shipped fifty links into `references/` folders that were never committed, from
-# 2026-06-22 until the audit found them. And a test file nothing runs looks exactly like one that
-# passes: reel-plan's 28 render tests had no runner at all.
-#
-# So hooks/lib/skill-audit.py walks the skills folder ON DISK (never what git tracks, which cannot
-# see the file being written, L456) and answers two questions about every skill in it:
-#   links  every relative link in every markdown file reaches a file that exists
-#   unrun  every file shaped like a test is run: a test-*.sh by run-all-tests.sh, a test_*.py by
-#          hooks/lib/skill-python-tests.py, and anything else only if a suite names it
-# Nothing is exempted by name. Each question is asked of fixtures built to fail it first (L1), then
-# of the real skills.
 set -uo pipefail
 
 # Its own wall clock, and whatever it starts stopped with it however it ends (claude-config#465).
@@ -212,6 +197,92 @@ has "$out" "beta/SKILL.md" && bad "a sentence that merely mentions the word is n
 # The real skills.
 out="$(bare_word_lines "$SKILLS")"
 if [ -z "$out" ]; then ok; else bad "no skill under payload/skills holds a line that is only the effort word" "$out"; fi
+
+L="$TMP/length/skills"
+mkdir -p "$L/fits" "$L/longer" "$TMP/length/none"
+sized() { python3 -c 'import sys; open(sys.argv[1], "w", encoding="utf-8").write((sys.argv[3] + "x" * int(sys.argv[2]))[:int(sys.argv[2])])' "$@"; }
+limit="$(python3 "$AUDIT" length "$L" 2>&1 | sed -n 's/^LENGTH .* limit=\([0-9]*\) .*$/\1/p')"
+[ "${limit:-0}" -gt 50000 ] && [ "${limit:-0}" -lt 60000 ] && ok \
+  || bad "the limit leaves room under the 60,000 a compaction puts back (limit=${limit:-none})"
+limit="${limit:-59000}"
+rm -rf "$L/longer"
+sized "$L/fits/SKILL.md" "$limit" ''
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && has "$out" "LENGTH skills=1 read=1" && ok || bad "a skill exactly at the limit passes (rc=$rc)" "$out"
+mkdir -p "$L/longer"
+sized "$L/longer/SKILL.md" "$((limit + 1))" ''
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 1)) bytes" && has "$out" "LENGTH skills=2 read=2" && ok \
+  || bad "a skill one character over the limit fails, named with its length (rc=$rc)" "$out"
+has "$out" "fits/SKILL.md" && bad "the skill at the limit is not named beside it" "$out" || ok
+sized "$L/longer/SKILL.md" "$limit" 'é'
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 1)) bytes" && ok || bad "the length is counted in bytes, the larger count (rc=$rc)" "$out"
+sized "$L/longer/SKILL.md" "$((limit - 10))" "__CLAUDE""_HOME__"
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: $((limit + 15)) bytes" && ok || bad "the token the sync writes a longer path over is counted as that path (rc=$rc)" "$out"
+rm -f "$L/longer/SKILL.md"
+out="$(python3 "$AUDIT" length "$L" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "longer/SKILL.md: could not be read" && has "$out" "LENGTH skills=2 read=1" && ok \
+  || bad "a skill whose file could not be read fails, and is not counted as read (rc=$rc)" "$out"
+out="$(python3 "$AUDIT" length "$TMP/length/none" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && has "$out" "no skills" && ok || bad "a folder with no skills is refused by the length check (rc=$rc)" "$out"
+out="$(python3 "$AUDIT" length "$TMP/length/absent" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && has "$out" "absent" && ok || bad "a missing folder is refused by the length check by name (rc=$rc)" "$out"
+
+out="$(python3 "$AUDIT" length "$SKILLS" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ]; then ok; else bad "every skill in payload/skills is short enough to come back whole after a compaction (rc=$rc)" "$out"; fi
+grep '^LENGTH ' <<< "$out"
+on_disk="$(find "$SKILLS" -mindepth 2 -maxdepth 2 -name SKILL.md | wc -l | tr -d ' ')"
+has "$out" " read=$on_disk " && ok || bad "it read every SKILL.md on disk, which holds $on_disk" "$out"
+
+W="$TMP/whole/skills/omega"
+mkdir -p "$W"
+printf -- '---\nname: omega\ndescription: d\n---\n\n## One\n\n**Read [one.md](one.md) before one.** Without it, one\ngoes wrong.\n\n## Two\n\nTwo stays.\n' > "$W/SKILL.md"
+printf '# Omega: one\n\nPart of [SKILL.md](SKILL.md), moved.\n\nThe moved words.\n\n- a list\n' > "$W/one.md"
+want="$(printf -- '---\nname: omega\ndescription: d\n---\n\n## One\n\n**Read [one.md](one.md) before one.** Without it, one\ngoes wrong.\n\nThe moved words.\n\n- a list\n\n## Two\n\nTwo stays.')"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "$want" ] && ok || bad "a skill is printed whole, each moved part under the line that points at it (rc=$rc)" "$out"
+rm -f "$W/one.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md" && ok || bad "a skill pointing at a part that is not there is refused by name (rc=$rc)" "$out"
+
+part() { printf '# Omega: %s\n\nPart of [SKILL.md](SKILL.md).\n\nThe words of %s.\n' "$1" "$1" > "$W/$1.md"; }
+part one; part two
+printf '## One\n\n**Read [one.md](one.md) before one.**\n**Read [two.md](two.md) before two.**\n\nThe end.\n' > "$W/SKILL.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md and two.md: SKILL.md points at both in one paragraph" && ok \
+  || bad "two pointers in one paragraph are refused, both named, never one of them dropped (rc=$rc)" "$out"
+rm -f "$W/two.md"
+for drifted in '- **Read [one.md](one.md) before one.**' '**Read [./one.md](./one.md) before one.**' '**Read [the part](one.md) before one.**' '**Open [one.md](one.md) before one.**'; do
+  printf '## One\n\n%s\n\nThe end.\n' "$drifted" > "$W/SKILL.md"
+  out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+  [ "$rc" -eq 1 ] && has "$out" "one.md: it says it is part of SKILL.md, and no paragraph there starts" && ok \
+    || bad "a part no pointer put back is refused by name, for '$drifted' (rc=$rc)" "$out"
+done
+printf '## One\n\n**Read [one.md](one.md) before one.**\n\nThe end.\n' > "$W/SKILL.md"
+printf '# Omega: one\n\nThe words of one.\n' > "$W/one.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md: SKILL.md points at it and it could not be read: it has no line starting" && ok \
+  || bad "a part that does not say it is one is refused by name (rc=$rc)" "$out"
+printf '# Omega: one\n\nPart of [SKILL.md](SKILL.md), which says when to read this.\nThe words of one.\n' > "$W/one.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md: SKILL.md points at it and it could not be read: its paragraph starting 'Part of [SKILL.md](SKILL.md)' has no blank line after it" && ok \
+  || bad "a part whose opening paragraph runs into its words is refused for the missing blank line (rc=$rc)" "$out"
+part one
+printf '## One\n\n**Read [one.md](one.md) before one.**' > "$W/SKILL.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "one.md: SKILL.md ends in the paragraph that points at it" && ok \
+  || bad "a pointer with no blank line after it is refused by name (rc=$rc)" "$out"
+printf '## One\n\n**Read [one.md](one.md) before one.**\n\nThe \351nd.\n' > "$W/SKILL.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 2 ] && has "$out" "omega/SKILL.md could not be read" && ! has "$out" "Traceback" && ok \
+  || bad "a SKILL.md that is not UTF-8 is refused by name (rc=$rc)" "$out"
+printf '## One\n\n**Read [one.md](one.md) before one.**\n\nThe end.\n' > "$W/SKILL.md"
+printf 'A st\351ray note.\n' > "$W/stray.md"
+out="$(python3 "$AUDIT" whole "$W" 2>&1)"; rc=$?
+[ "$rc" -eq 1 ] && has "$out" "stray.md: it is beside SKILL.md and could not be read" && ok \
+  || bad "a file beside a skill that cannot be read is named, since it may be a part (rc=$rc)" "$out"
 
 echo
 echo "passed: $pass, failed: $fail"

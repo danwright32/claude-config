@@ -3,7 +3,7 @@ import type { Sessions, SessionsList, SessionsRecord } from '../types/index.d.ts
 import { remember } from './bounded.ts'
 import { transcriptPlaces } from './mod-kit/projects.ts'
 import { DEAD_MS, NOT_LOOKED, PS_MS, answeredFor, mayHaveStamped, mayRun, processesIn, whyUnrecorded } from './processes.ts'
-import type { KnownToRun, Processes } from './processes.ts'
+import type { KnownToRun, Processes, Unrecorded } from './processes.ts'
 
 // Decided with Dan (2026-10-04, #633): a record is kept 7 days after its session ended.
 const KEEP_MS = 7 * 24 * 60 * 60_000
@@ -243,6 +243,7 @@ const OWN_KEY = 'session-registry'
 const OWN_LOOK_MS = 60_000
 const OWN_LOOKS = 5
 const OWN_MISSES = 2
+type OwnMisses = Record<Unrecorded['found'], number>
 let isOwnLookedFor = false
 
 const keptOf = async (text: string | undefined, id: string, h: string, now: number): Promise<SessionsRecord | null> => {
@@ -826,22 +827,23 @@ export const register: Register = on => {
       }
       if (e.isInteractive && !isOwnLookedFor) {
         isOwnLookedFor = true
-        const lookForOwn = async (looksLeft: number, misses: number): Promise<void> => {
+        const lookForOwn = async (looksLeft: number, misses: OwnMisses): Promise<void> => {
           const id = await $.session.id()
           const processes = await lookAtProcesses?.(homeAtStart)
           if (!processes || processes.running.has(id)) return
-          const why = whyUnrecorded(processes, processRecordsOf(homeAtStart))
-          if (why === null) return lookAgain(looksLeft - 1, misses)
-          if (misses + 1 < OWN_MISSES) return lookAgain(looksLeft - 1, misses + 1)
+          const unrecorded = whyUnrecorded(processes, processRecordsOf(homeAtStart))
+          if (unrecorded === null) return lookAgain(looksLeft - 1, misses)
+          const counted = { ...misses, [unrecorded.found]: misses[unrecorded.found] + 1 }
+          if (counted[unrecorded.found] < OWN_MISSES) return lookAgain(looksLeft - 1, counted)
           if (rec?.extra[OWN_KEY] !== undefined) return
           $.ui.log(
-            `Claude Code's own records of running sessions do not show this one (${why}). An update of Claude Code may have changed them. Until they show it, a session that has gone quiet cannot be told from one that ended, so its worktrees and issue claims are kept, and sleep mode hands out no new issues. If the next new session says this too, ask it to file an issue on claude-config.`,
+            `${unrecorded.says} a session that has gone quiet cannot be told from one that ended, so its worktrees and issue claims are kept, and sleep mode hands out no new issues. If the next new session says this too, ask it to file an issue on claude-config.`,
           )
           await save({ key: OWN_KEY, value: { saidUnrecorded: true } }).catch((err: unknown) =>
             $.ui.log(`session-registry: that this session was told its process record is missing could not be saved, so it may be told again: ${errText(err)}`, { to: 'debug' }),
           )
         }
-        const lookAgain = (looksLeft: number, misses: number): void => {
+        const lookAgain = (looksLeft: number, misses: OwnMisses): void => {
           if (looksLeft <= 0) return
           $.clock.after(OWN_LOOK_MS, () => {
             lookForOwn(looksLeft, misses).catch((err: unknown) => {
@@ -850,7 +852,7 @@ export const register: Register = on => {
             })
           })
         }
-        lookAgain(OWN_LOOKS, 0)
+        lookAgain(OWN_LOOKS, { 'folder gone': 0, 'not in it': 0 })
       }
     } else {
       $.ui.log("Session registry couldn't find the home folder, so other mods can't see this session.")

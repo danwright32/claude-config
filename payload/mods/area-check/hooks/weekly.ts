@@ -17,7 +17,7 @@ export const ESCALATE_WINDOW_MS = 30 * DAY_MS
 export const ESCALATE_SESSIONS = 5
 /** One file is escalated at most once in this long. */
 export const ESCALATE_AGAIN_MS = 30 * DAY_MS
-export const GROWTH_FLOOR = 50
+export const FIRST_EDITS_FLOOR = 50
 /** Beside the log: when the weekly line was last delivered, in milliseconds. */
 export const STAMP = 'weekly-line.stamp'
 /** Beside the log: one claim file per escalated file, named by a hash of its key. */
@@ -89,18 +89,36 @@ const issueState = (r: Record<string, unknown>): unknown =>
 const growthOf = (r: Record<string, unknown>): 'read' | 'unread' | undefined =>
   r.growth && typeof r.growth === 'object' ? (typeof (r.growth as Record<string, unknown>).unread === 'string' ? 'unread' : 'read') : undefined
 
-const growthUnreadSentence = (week: readonly Rec[]): string => {
+const listOf = (r: Record<string, unknown>): 'read' | 'unread' | undefined => {
+  const state = r.files && typeof r.files === 'object' ? (r.files as Record<string, unknown>).state : undefined
+  return state === 'listed' ? 'read' : state === 'unlisted' ? 'unread' : undefined
+}
+
+const mostUnread = (week: readonly Rec[], of: (r: Record<string, unknown>) => 'read' | 'unread' | undefined): { unread: number; n: number } | null => {
   const first = new Map<string, Rec>()
   for (const x of week) {
-    if (x.r.kind !== 'judged' || growthOf(x.r) === undefined) continue
+    if (x.r.kind !== 'judged' || of(x.r) === undefined) continue
     const edit = JSON.stringify([x.r.session, x.r.agent, x.r.repo, x.r.path])
     const before = first.get(edit)
     if (!before || x.atMs < before.atMs) first.set(edit, x)
   }
   const n = first.size
-  const unread = [...first.values()].filter(x => growthOf(x.r) === 'unread').length
-  if (n < GROWTH_FLOOR || unread * 2 <= n) return ''
-  return ` Most first edits were judged without knowing how fast the file is growing, ${unread} of ${n} with each file counted once for a session or agent, so none of those ${unread} could be held for fast growth.`
+  const unread = [...first.values()].filter(x => of(x.r) === 'unread').length
+  return n < FIRST_EDITS_FLOOR || unread * 2 <= n ? null : { unread, n }
+}
+
+const growthUnreadSentence = (week: readonly Rec[]): string => {
+  const most = mostUnread(week, growthOf)
+  return most
+    ? ` Most first edits were judged without knowing how fast the file is growing, ${most.unread} of ${most.n} with each file counted once for a session or agent, so none of those ${most.unread} could be held for fast growth.`
+    : ''
+}
+
+const listUnreadSentence = (week: readonly Rec[]): string => {
+  const most = mostUnread(week, listOf)
+  return most
+    ? ` Most first edits were judged without the list of the repository's files, ${most.unread} of ${most.n} with each file counted once for a session or agent, so none of those ${most.unread} could be held because an issue names another file in the same folder.`
+    : ''
 }
 
 /** The weekly line: counts of the last seven days, or what stopped them being counted, never zeros in their place (L90). */
@@ -112,7 +130,7 @@ export const weeklyLine = (log: Read, errors: Read, nowMs: number): string => {
   const since = nowMs - LINE_EVERY_MS
   const inWeek = records.filter(x => x.atMs >= since)
   const week = inWeek.map(x => x.r)
-  const end = `.${growthUnreadSentence(inWeek)} ${TAIL}`
+  const end = `.${growthUnreadSentence(inWeek)}${listUnreadSentence(inWeek)} ${TAIL}`
   const of = (kind: string) => week.filter(r => r.kind === kind)
   const judged = of('judged')
   const unread = of('unread')

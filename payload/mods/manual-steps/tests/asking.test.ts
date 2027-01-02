@@ -126,6 +126,10 @@ test('the same question as a step and as a question row is told from another one
     ['Decide whether I may merge the Harbor import', 'Should I merge the Quarry import?'],
   ] as const)
     expect([question, asksTheSame({ title: step, location: HERE }, question)]).toEqual([question, false])
+  for (const marked of ['**Should I** merge the pull request now?', '**Should I merge the pull request now?**', '_Should I_ merge the pull request `now`?'])
+    expect([marked, asksTheSame({ title: 'Decide whether I may merge the pull request now', location: HERE }, marked)]).toEqual([marked, true])
+  for (const other of ['a_b.ts', 'a*b.ts'])
+    expect([other, asksTheSame({ title: 'Decide whether I may delete ab.ts', location: HERE }, `Should I delete ${other}?`)]).toEqual([other, false])
   expect(asksTheSame({ title: 'Delete the harbor branch', location: 'Terminal' }, 'Should I delete the harbor branch?')).toBe(false)
   expect(asksTheSame({ title: 'Tell me to apply the 4 database changes', location: HERE, value: 'Yes, apply them to the ledger database' }, 'Should I apply the 4 database changes?')).toBe(true)
   expect(asksTheSame({ ...RETRY, finished: 'per-you' }, RETRY_ASKED)).toBe(false)

@@ -13,7 +13,6 @@ input="$(cat 2>/dev/null || true)"
 
 fs_setup "$DIR" || exit 0
 fs_measure
-case "$verdict" in 0|5) fs_recovered "$input" ;; esac
 [ "$verdict" -eq 0 ] && exit 0
 session="$(fs_session "$input")"
 fs_level

@@ -29,6 +29,8 @@ const SUBJECT = `${APP}@${BRANCH}`
 const FILE = `${APP}/src/export.ts`
 const MERGE = 'gh pr merge 34 --squash'
 const RAN = { result: 'ran beneath' }
+const SEARCHED = 5_000
+const replacedOne = (why: string) => `The bigger is better guard replaced 1 pass it kept that did not read as one (${why}) with a claim under Dan's pick; its shape is kept in ~/.claude-bigger-is-better/errors.jsonl, and none of its text.`
 const DAY = 24 * 60 * 60 * 1000
 const HOUR = 60 * 60 * 1000
 const iso = (ms: number) => new Date(ms).toISOString()
@@ -112,6 +114,8 @@ const labelsOf = (call: Call) => (call.questions[0]?.options as { label: string;
 const HELD_LABELS = ['Keep building until it meets it', 'Ship it as it is', 'Ship what I asked for instead']
 const LIVE_LABELS = ['Close the gap, two versions first', 'Keep it as shipped', 'Roll it back, two versions first']
 const NEEDS = 'It is not asked yet: it needs your recommendation first.'
+const LETS_GO =
+  'The guard no longer holds the merge for this result. Where the title or description of the pull request holds it for Dan because of this result, take that out, leave any hold there for another reason, and merge it once its checks pass.'
 // What the session is told once Dan chose to roll back, which starts a job and changes nothing itself.
 const ROLL_BACK_TOLD =
   'Dan chose Roll it back, two versions first: it is a new job, and nothing is rolled back on this answer. Work out what rolling it back takes, make the offer for it with mcp__bigger-is-better__offer and ask him, before its first change.'
@@ -919,7 +923,7 @@ test('R5: a result an earlier guard could not judge asks first only whether it m
   expect(w.kept('resultAsked:')).toEqual([{ v: 1, offer: 'o1', about: { kind: 'happened', what: NAME, day: '2026-12-02' }, judge: { question: 't1' }, typed: [] }])
   expect(w.kept('owed:')[0]).toMatchObject({ v: 4, id: 't1', called: `the result for ${SHOWN} the guard cannot judge`, parts: { step: 'judge' } })
   const told = await chose($, w, call, 'Yes, it met it, let it ship (Recommended)')
-  expect(said(told)).toContain('Dan chose Yes, it met it, let it ship: it is recorded as met. The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(said(told)).toContain(`Dan chose Yes, it met it, let it ship: it is recorded as met. ${LETS_GO} Recorded on t1.`)
   expect(said(told)).not.toContain('the next step')
   expect(kept(w)[0]).toMatchObject({ verdict: 'unjudged', answer: { chose: 'met' } })
   expect(w.kept('resultAsked:')[0]).toMatchObject({ judge: { question: 't1', answer: { chose: 'met', session: 's1', wording: 1, recommended: 'met' } } })
@@ -1502,11 +1506,26 @@ test("Dan's choice on a short result is read from the dialog, kept on the questi
   const r = await result($, FORTY)
   const call = await recommended($, said(r), 'keep-going')
   const told = await chose($, w, call, 'Ship what I asked for instead')
-  expect(said(told)).toContain('Dan chose Ship what I asked for instead: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). The guard no longer holds the merge for this result. Recorded on t1.')
+  expect(said(told)).toContain(`Dan chose Ship what I asked for instead: take the bigger version out and ship the version he asked for (Cache the report query for ten minutes). ${LETS_GO} Recorded on t1.`)
   expect(w.kept('owed:')[0]).toMatchObject({ answer: { chose: 'fall-back', session: 's1', wording: 1, recommended: 'keep-going' } })
   expect(w.decisions().at(-1)).toMatchObject({ kind: 'owed-answered', owed: 't1', owedKind: 'worded', chose: 'fall-back', label: 'Ship what I asked for instead', question: SHORT_RECORD, offer: 'o1', recommended: 'keep-going' })
   const twice = await ask($, call)
   expect(twice.deny).toContain('was already answered: Dan chose Ship what I asked for instead')
+})
+
+test('#6092: shipping a short result tells the session to take its own hold off the pull request and merge', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const shipped = await chose($, w, await recommended($, said(await result($, FORTY)), 'ship'), 'Ship it as it is (Recommended)')
+  expect(said(shipped)).toContain(`it ships as it is. ${LETS_GO} Recorded on t1.`)
+})
+
+test('#6092: keeping on building a short result leaves the hold on its pull request', KIT, async ($, on) => {
+  const w = await app($, on)
+  await built($, w)
+  const going = await chose($, w, await recommended($, said(await result($, FORTY)), 'keep-going'), 'Keep building until it meets it (Recommended)')
+  expect(said(going)).toContain('The guard holds the merge until then.')
+  expect(said(going)).not.toContain('take that out')
 })
 
 test('a short result holds the turn end once, as every question the guard owes does, with what sends the session to recommend an answer first', KIT, async ($, on) => {
@@ -3520,11 +3539,11 @@ test('#4600: a merge held for a stored offer that cannot be read is judged again
 test('#4600: a pass that cannot be read holds the merge of the branch it is kept for, found by the subject it still names or by its key, and one kept for another branch holds nothing and is said as before', KIT, async ($, on) => {
   const w = await app($, on)
   await built($, w)
+  await w.clock.advance(SEARCHED)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr()
   const key = passKeyOf(w, SUBJECT)
   const good = w.store[key] as Record<string, unknown>
-  // A newer format, which still names its subject.
   w.store[key] = { ...good, v: 9 }
   w.logs.length = 0
   const newer = await merge($, w)
@@ -3554,7 +3573,11 @@ test('#4600: a pass that cannot be read holds the merge of the branch it is kept
   expect((await merge($, w)).deny).toContain(`read the pass it keeps for ${SHOWN}, in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
-  expect(said(claimed)).toContain(`The guard kept 2 passes for it that did not read as one (it names no subject; its kind is none a pass has), and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(said(claimed)).not.toContain('did not read')
+  expect(w.logs).toContain(replacedOne('it names no subject'))
+  expect((await merge($, w)).deny).toContain(`in its store as ${elsewhere} (its kind is none a pass has), so this merge is held`)
+  await w.clock.advance(SEARCHED)
+  expect(w.logs.at(-1)).toBe(replacedOne('its kind is none a pass has'))
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
@@ -3596,6 +3619,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   const pieces = ['quokka', 'ledger', 'tuesday', 'run each']
   const w = await app($, on)
   await built($, w)
+  await w.clock.advance(SEARCHED)
   await result($, ONE_TEN)
   w.tctl.prs['34'] = pr()
   const key = passKeyOf(w, SUBJECT)
@@ -3608,6 +3632,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   expect(held.deny).toContain('so this merge is held')
   const claimed = await tool($, CLAIM, { offer: 'o1', path: FILE })
   expect(claimed.deny).toBeUndefined()
+  await w.clock.advance(SEARCHED)
   expect(w.store[key]).toMatchObject({ kind: 'claimed', offer: 'o1' })
   expect(w.store[elsewhere]).toBeUndefined()
   w.store['result:o1'] = { ...mislaid, offer: 'o1' }
@@ -3624,7 +3649,7 @@ test('#5579: a question holding words Dan typed, mislaid where a pass and a resu
   expect(about[1]?.shape).toMatchObject({ v: 1, typed: `string of ${words.length}`, [`(field 17, a name of ${words.length} characters)`]: [`string of ${words.length}`] })
   expect(about[2]?.shape).toMatchObject({ offer: 'string of 2', parts: { typed: [{ words: `string of ${words.length}` }] } })
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
-  expect(said(claimed)).toContain(`and this claim replaces them: the shape of each is kept in ${ERRORS_FILE}, and none of its text.`)
+  expect(w.logs.filter(l => l === replacedOne('its kind is none a pass has'))).toHaveLength(2)
   expect(said(again)).toContain(`and was written over: its shape is kept in ${ERRORS_FILE}, and none of its text.`)
 })
 
@@ -3644,15 +3669,17 @@ test("#4600: a claim under Dan's pick whose notice of the passes it replaced can
     throw new Error('the line could not be shown')
   }
   const kept = await keepPass(w.$ as never, key, () => pass).catch((err: unknown) => ({ threw: String(err) }))
-  expect(refused).toEqual([`${NOTICE}2 passes it kept that did not read as one (it names no subject; its kind is none a pass has) with a claim under Dan's pick; the shape of each is kept in ${ERRORS_FILE}, and none of its text.`])
+  await w.later()
+  expect(refused).toEqual([replacedOne('it names no subject'), replacedOne('its kind is none a pass has')])
   expect(w.store[key]).toEqual(pass)
   expect(w.store[elsewhere]).toBeUndefined()
   expect(w.store['claimed:o1']).toMatchObject({ offer: 'o1', jobs: [{ subject: SUBJECT, at: pass.at }] })
-  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject', 'its kind is none a pass has'] })
+  expect(kept).toMatchObject({ kept: pass, aside: ['it names no subject'] })
   expect(w.errors().filter(e => 'shape' in e).map(e => e.shape)).toMatchObject(['string of 10', { v: 1, subject: `string of ${SUBJECT.length}`, kind: 'string of 7', lasting: true }])
   expect(w.errors().filter(e => 'replaced' in e)).toEqual([])
-  const doing = `say that a claim under Dan's pick replaced 2 passes it kept for ${SUBJECT} that did not read as one`
-  expect(w.logs).toEqual([`${FAILED}${doing} (the line could not be shown), so the claim stands, and the shape of each pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`])
+  const doing = `say that a claim under Dan's pick replaced 1 pass it kept for ${SUBJECT} that did not read as one`
+  const unshown = `${FAILED}${doing} (the line could not be shown), so the claim stands, and the shape of the pass it replaced is kept in the errors file; the error is kept in ${ERRORS_FILE}.`
+  expect(w.logs).toEqual([unshown, unshown])
   expect(w.errors().at(-1)).toMatchObject({ doing, error: 'the line could not be shown' })
 })
 

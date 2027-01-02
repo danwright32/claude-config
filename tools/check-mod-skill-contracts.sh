@@ -13,7 +13,8 @@
 #   - every mod holding CONTRACT is stamped by some skill (a version nothing states guards nothing).
 #
 # Exit codes, each distinct (L11): 0 every pair agrees (the count is printed, so none is visibly
-# none, L98), 1 at least one disagreement, each named, 2 the payload folder is not there.
+# none, L98), 1 at least one disagreement, or a skill that could not be read with its parts put back,
+# each named, 2 the payload folder is not there.
 set -u
 dir="${1:-}"
 if [ -z "$dir" ] || [ ! -d "$dir/skills" ] || [ ! -d "$dir/mods" ]; then
@@ -21,6 +22,7 @@ if [ -z "$dir" ] || [ ! -d "$dir/skills" ] || [ ! -d "$dir/mods" ]; then
   exit 2
 fi
 dir="${dir%/}"
+AUDIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../payload/hooks/lib/skill-audit.py"
 failed=0
 pairs=0
 stamped_mods=""
@@ -58,12 +60,16 @@ for skill in "$dir"/skills/*/SKILL.md; do
       echo "check-mod-skill-contracts: $rel states contract $n with $mod, and $mod's CONTRACT is $have: raise both together"
       failed=1
     fi
-    # Every example of the metadata in the skill carries the same number.
-    examples="$(grep -o -E '"contract": *[0-9]+' "$skill" | sed -E 's/.*: *//')"
+    if ! whole="$(python3 -I "$AUDIT" whole "${skill%/SKILL.md}" 2>&1)"; then
+      echo "check-mod-skill-contracts: $rel could not be read with its parts put back, so its examples were not checked: $(printf '%s\n' "$whole" | tail -1)"
+      failed=1
+      continue
+    fi
+    examples="$(grep -o -E '"contract": *[0-9]+' <<< "$whole" | sed -E 's/.*: *//')"
     while IFS= read -r ex; do
       [ -n "$ex" ] || continue
       if [ "$ex" != "$n" ]; then
-        echo "check-mod-skill-contracts: $rel shows \"contract\": $ex in an example, and states contract $n with $mod"
+        echo "check-mod-skill-contracts: $rel or a part beside it shows \"contract\": $ex in an example, and states contract $n with $mod"
         failed=1
       fi
     done <<EXAMPLES

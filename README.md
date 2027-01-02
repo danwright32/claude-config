@@ -888,7 +888,8 @@ the oldest copy started and its process number, the total against the limit, whe
 notification went out, and "Nothing was stopped", with the `ps` line to type to see the whole command. Once the count or the total has eased
 while the warning stands, it says what was reached and what it is now, for each of the two that was
 reached, and when some processes could not be read it says that an eased count leaves them out, and
-how many. When only the total was reached and no command line could be read, it gives the total and
+how many. A command it describes is not counted again among the others past the threshold
+(claude-config#6050). When only the total was reached and no command line could be read, it gives the total and
 names no command. At the first crossing it also posts
 one Mac notification through `terminal-notifier`, held while Dan is asleep (lib/sleep.sh). When the
 episode ends (three polls in a row below half the threshold and half the limit) the session that heard
@@ -1037,8 +1038,8 @@ about 280 MB a day, so a count of agent activity can reach back two weeks. The r
   when its registry record says it closed, or when that record has been silent for five minutes or
   is not there and no process of its own is running, AND in either case no file in its notes folder
   was written for 3 days. A process record that cannot be read keeps every session whose registry
-  record does not say it closed, and so do records that name no running process for a session stamped
-  within five minutes (#6115). Then each folder inside a task folder taking 1 MB or more goes,
+  record does not say it closed, and so do records that hold none, running or ended, for a session
+  stamped within five minutes (#6115). Then each folder inside a task folder taking 1 MB or more goes,
   unless it is a git checkout or mostly images or documents, and so do tar files. Every other file
   (handoff.md, evidence.md, tests.txt, pr-body.md, logs) stays, every folder under 1 MB stays, and
   a link is never followed or removed. A folder not named like a session id is never touched.
@@ -1071,8 +1072,8 @@ removes and `/disk-clean` offers with a tick (Dan, 2026-11-19, both recorded on 
   definition of bulky for the rule that removes and for this list. A task folder that is a git
   checkout is left out, and so is one that is, or holds, the working folder an open session's
   registry or process record names. When a record of either kind that may be an open session's
-  cannot be read, or the process records name no running process for a session stamped within five
-  minutes (#6115), the list says unmeasured.
+  cannot be read, or the process records hold none, running or ended, for a session stamped within
+  five minutes (#6115), the list says unmeasured.
 - `kept-checkouts.tsv` ("Offer when git says safe"): in each ended session, every task folder and
   every folder in one that the notes rule keeps because it is a git checkout.
 
@@ -7041,6 +7042,23 @@ title and what holds it (claude-config#5106): on 2026-12-15 a run waited 93 minu
 conflicted with main, saying only that it waited. Checks still running and a conflict GitHub has
 not worked out are still waited for. A fork's pull request is never the base, and of two open ones
 from the branch the lowest numbered is, as `old-pull-requests.py` judges.
+Each check of the base is read by its newest run (claude-config#5869), through `mt_check_verdicts`
+in `hooks/lib/merge-read.sh`, as the helper reads the pull request's own checks and as
+`old-pull-requests.py` has sorted a base since claude-config#5656. The helper used to stop on any
+run of the base that had failed, so a base whose check failed and passed when run again was listed
+by the sorter as ready to merge and then stopped the helper with "has a check that did not pass".
+Now that base is waited for. A failed check that is being run again is waited for too, as a check
+still running is, because the run may pass and a stop would need a person to start the helper
+again; the first look after that run fails stops. Where a run of a check has no date that can be
+read, every run of that check counts, and runs that share the newest start time all count, so a
+failure among them still stops it, and a pass in another workflow's job of the same name never
+answers for a failure. A list of checks that cannot be read stops it as an unread base does, never
+as a base with no failed check. The helper and the sorter still differ in two ways. They differ on
+which endings count as failed: the helper stops on the endings in `FAILED_ENDING_JQ`, and the
+sorter asks about every ending that is not a pass. And they differ on what one check is: where two
+sites post a check of one name and no workflow name, `mt_check_verdicts` reads their runs as one
+check, so a later pass from one site hides the other's failure, and the sorter (`runs_that_count`
+in `old-pull-requests.py`) keeps them apart by the site of each run's details link.
 A pull request the others in line need merged first goes to the front with `--first`
 (claude-config#2474). On 2026-11-08 #2471 made the sync suite cheaper, which the five pull requests
 ahead of it needed to pass CI, and each of them would have held the line for about 50 minutes of mostly
@@ -7051,7 +7069,10 @@ to the front before it. It says how many it went ahead of, and each run it passe
 changes only the order: the update, the checks, the review and every gate judge its merge as any
 other. It is refused, said, and the run joins at the back when the pull request's own checks are
 failing, since it is then not the fix the others need, and not honoured, said, when its checks cannot
-be read. A run at the front that is passed over joins again at the back, so a stuck one cannot take
+be read. Each check is judged by its newest run there too (claude-config#5869), through
+`mt_check_verdicts`: it used to be refused for any run that had failed, so a pull request whose
+check failed and passed when run again was kept from the front, and one whose failed check is
+being run again now goes to the front as one whose checks are still running does. A run at the front that is passed over joins again at the back, so a stuck one cannot take
 the turn again and again. A helper started before this change reads the line in number order, so a run
 at the front stays behind its place rather than pass it, and the two never both take the turn.
 While it waits in line
@@ -7069,12 +7090,48 @@ only when the line stands still for its line budget, so a run behind a very long
 outlast is-it-live's 24 hour window for a background merge. And
 each time the turn comes to a run it first reads how long the repository's recent check runs took
 (the longest of the ten most recent heads among its latest successful pull request runs, each head
-timed from its first run created to its last finished; claude-config's took 15 to 23 minutes on
-2026-10-24). A run passed over and given the turn back with less of its deadline left than that
-does not take it: it gives its place up so the next pull request goes at once, and stops, exit 3,
-which a rerun resumes. A whole deadline shorter than the check runs stops at once for a person,
-exit 1. With no runs to measure, or a list GitHub would not give, it says so and takes the turn as
-before.
+timed from its first run created, so a wait for a runner counts, to the last finished of the runs
+started with that one; claude-config's took 15 to 23 minutes on 2026-10-24). A re-run is left out,
+since it can finish hours after the run was created, and so is a failed run, which can end early.
+It is the longest and not a typical one because the two errors cost differently (L648): a figure
+too long refuses a turn the run might have finished, which costs that run a rerun, and one too
+short lets it take a turn and run out, which costs everyone behind it. A run passed over and given
+the turn back with less of its deadline left than that does not take it: it gives its place up so
+the next pull request goes at once, and stops, exit 3, which a rerun resumes. A whole deadline
+shorter than the check runs stops at once for a person, exit 1. With no runs to measure, or a list
+GitHub would not give, it says so and takes the turn as before.
+Two things made that figure read days long for checks that took minutes, and each stopped a green
+pull request until it was run again with a deadline of weeks (claude-config#5770). First, GitHub's
+list of runs has no finish time, only `updated_at`, the last time it touched the run, and it
+touches a run again about 90 days on: run 37078909535 of claude-config was created on 2026-10-02,
+its one job finished 7m 07s later, and on 2027-01-01 the list gave it as touched on 2026-12-31,
+129607 minutes after it began. Second, every run of a commit counted as one check run, so on
+2026-12-29 a description check started by an edit a day and a half after tests that took 41
+minutes made them read as 2344 minutes. Now a run counts toward its commit's check run only when
+it was created within ten minutes of the commit's first run in the list (`CHECK_GAP`). Measured on
+2027-01-01 over claude-config's 474 successful first runs on 463 commits since 2026-12-13: 467
+began in the same second as their commit's first run, 6 began 61 to 82 seconds after it, and 1
+began 2602 seconds after it, when a draft was marked ready at its turn, with none between. Ten
+minutes keeps the 6, and the most a stray run inside it can add is ten minutes and its own length.
+And where the list's own figure is longer than the time left, the helper reads the jobs of each
+run the list times past it, longest first (`actions/runs/<id>/jobs`), and times the run by the
+last `completed_at` among them. The list's figure is never shorter than the real one, so when it
+fits the time left no jobs are read: nothing is added to the one read of the list on an ordinary
+day. The first run whose jobs say it really took longer than the time left refuses the turn and
+ends the reading, so a repository whose checks really are longer than the deadline is still
+refused, for one read. Because the reading ends there, the refusal gives that run's time as what
+at least one recent check run took: a run further down the list may have taken longer. The most
+it reads is one for each of the 50 runs the list holds, and a run's jobs are read once in a
+helper's run however often it weighs its turn. A run whose jobs give no finish time is left out
+and said with the take; where that leaves none, it says the time could not be measured and takes
+the turn, as it does with no runs. One read holds 100 of a run's jobs (`JOBS_PAGE`). A run with
+more than that refuses the turn when a job among the 100 already finished past the time left,
+and is otherwise left out and said as a run with more jobs than were read, since a job that was
+not read may have finished later. A read of a run's jobs that
+GitHub fails is asked again as the list is, then said with GitHub's error, and the turn is taken.
+What this does not see: a repository whose pull requests all pass a small workflow at once and
+run their suites only when marked ready more than ten minutes later is timed by the small
+workflow, so it reads too short there.
 A GitHub read that fails on GitHub's server (an HTTP 5xx, or a request it took and did not answer
 in time) is asked again, four times over about a minute, before it stops naming the last error; an
 answer GitHub actually gave, such as a 404, is believed the first time, and nothing merges on a
@@ -8391,27 +8448,26 @@ the background, does this, in order:
    it whole. The other 16 parts were recorded at 1,554 to 2,682 seconds in the four runs of
    2026-12-25 that ran all 17, and at 2,960 by this Mac's runner that day, so a check that
    picks the suite runs 9 to 16 minutes longer at three suites at once. The whole suite was
-   recorded at 3,090 of the 5,400 seconds the ceiling below allows at the default deadline. Of
-   the 45 recorded runs that ran any part of it, 12 cost 5,400 seconds or less at the seconds
-   recorded on 2026-12-25, and with the whole suite 1 does, so a branch that picks the suite is
-   usually refused at once with the deadline that fits, and run again with it.
+   recorded at 3,090 seconds. Of the 45 recorded runs that ran any part of it, 12 cost the 5,400
+   seconds three suites at once get through in 30 minutes or less, at the seconds recorded on
+   2026-12-25, and with the whole suite 1 does. A 30 minute deadline is given up to 4,320, so a
+   branch that picks the suite is usually given a longer one (below).
    What the picks cost was measured on 2026-12-21 on the heads of 14 pull requests merged from
    2026-12-19 to 2026-12-21 (5453, 5503, 5507, 5510, 5529, 5532, 5533, 5537, 5538, 5539, 5541,
    5545, 5546 and 5549), by the seconds this Mac's runner records for each suite, one after
    another, running none. The 69 listed suites were recorded at 1,189 seconds. The picks added
    between 0 and 105 suites to them, 13 at the median where the picks before #5515 added 1, and
    between 0 and 13,858 seconds, 1,434 at the median where those added 3. On 5 of the 14 heads
-   the suites chosen cost more than the ceiling below at the default deadline (5,495 to 15,047
-   seconds against 5,400), where the picks before #5515 were past it on 1, so on those the check
-   refuses at once and names a deadline of 39 to 105 minutes that fits. The costliest was PR
-   5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for the 69 listed.
+   the suites chosen cost more than three at once get through in 30 minutes (5,495 to 15,047
+   seconds against 5,400), where the picks before #5515 did on 1, so those are given a deadline of
+   39 to 105 minutes. The
+   costliest was PR 5453's head, 174 suites: run on 2026-12-19 they took 56 minutes against 5 for
+   the 69 listed.
    A branch that changes a file many suites name (`claude-sync`, `lib/merge-target.sh`,
    `lib/merge-when-ready.sh`) waits that much longer at the opening, for suites CI would
-   otherwise be the first to run on its head. As a guard, the suites are costed first by the
-   seconds the runner's deal records each took on this Mac, one after another, and a cost past
-   three times the deadline (`PR_OPENING_CHECK_SUITE_SECONDS`) is refused at once with the cost,
-   the files that chose most of them, and the `PR_OPENING_CHECK_DEADLINE_SECONDS` that would fit,
-   never cut down to what fits. Beside them it runs each script a pull request workflow step runs on the pull
+   otherwise be the first to run on its head. How long the check may run is worked out from that
+   cost, and a large check waits its turn on this Mac, both described below.
+   Beside the suites it runs each script a pull request workflow step runs on the pull
    request's base, or its base and head: `lib/ci-direct-checks.py` reads `.github/workflows` for
    them, so a step added there is run here with no list to keep.
 4. Asks the lessons review of the head, the push gate's question, and waits for it. A review that
@@ -8424,13 +8480,12 @@ the background, does this, in order:
    of the first.
 
 It says `STARTED` once, `STILL RUNNING` every 30 seconds with how many suites have finished,
-then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline of 30 minutes, each line
-beginning with how long the run has gone. The deadline, the beat and the poll are settings
-(`PR_OPENING_CHECK_DEADLINE_SECONDS`, `PR_OPENING_CHECK_BEAT_SECONDS`,
-`PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. At the deadline it stops everything it
-started and records no pass, and a run ended by a signal does the same and says `STOPPED` as its
-last line. The still running count is read from the runner's own progress lines. So are the suites that
-have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
+then `PASSED`, or `FAILED` once a check, or `STOPPED` at its own deadline, each line
+beginning with how long the run has gone. The beat and the poll are settings
+(`PR_OPENING_CHECK_BEAT_SECONDS`, `PR_OPENING_CHECK_POLL_SECONDS`), chosen and not measured. When
+it stops it ends everything it started and records no pass, and a run ended by a signal does the
+same and says `STOPPED` as its last line. The still running count is read from the runner's own
+progress lines. So are the suites that have ended in an error so far, said on that line as soon as each ends (the first ten by name, the
 rest as a count) and worded as a first reading,
 never the verdict: a rerun, or main failing the same way, may still clear one (#5892). An empty
 listing, a runner that does not say every suite passed, and a suite that could not run or be
@@ -8438,6 +8493,57 @@ measured are each a failure, never a pass. A head already passed is not run agai
 renews its pass. A record two weeks old is removed by a later run, with the runner output kept
 for it, which is the age the lessons review's own files are removed at; its head then reads as
 never checked.
+
+**How long it may run (#5790).** Once the suites are picked, the seconds this Mac's runner last
+recorded for each are added up. The deadline is that sum over the three suites that run at once,
+and a quarter more, in whole minutes. It is never under the longest suite's own time and the same
+quarter, since no lane shortens one suite, and never under 30 minutes. The line that starts the
+suites says the deadline, the sum and the longest suite. So no check is refused in advance for the
+time its suites take. A suite with no recorded time is counted at the middle of the times recorded
+for the others, as the runner deals it, and at 60 seconds where no suite has one, never at nothing,
+and the same line says how many were counted that way. A deadline set by hand
+(`PR_OPENING_CHECK_DEADLINE_SECONDS`) is used as it is. Suites costing more than three times that
+one, or more than `PR_OPENING_CHECK_SUITE_SECONDS` where that is set, are refused before any
+starts, with the cost, the files that chose most of them and the deadline that would fit. The 30
+minutes and the 60 seconds are settings, not measured.
+
+The runner is handed the deadline too. It stops the suites still going at that moment and reports
+every suite that finished, so the check names each late suite (still running, or never started),
+counts it as failed without running it on main, and judges the finished ones as usual. The runner
+has 150 seconds to report (a setting, not measured). Only when it says nothing in that time does the check stop it and say
+`STOPPED`. A deadline under 10 minutes, which only a hand setting gives, is not handed over, since
+150 seconds would be much of it: the check stops everything then.
+
+The suites that failed and were not late are then run again on main, as on any run. That comparison
+has up to 30 minutes of its own, or as long as the deadline where that is shorter, so one begun at
+or near the deadline is not lost (a setting, not measured). The line that starts it says so. A
+comparison that could not be made, or had not finished in that time, is stopped alone: each failure
+it was for says it was not compared with main and why, and the other suites still count. A lessons
+review still going when the time is up is asked for once more before it is called late.
+
+**A large check waits its turn on this Mac (#5726).** A check that picks any suite beyond those the
+push gate lists takes the one place this Mac keeps for large runs, which whole suite runs take too
+(`lib/full-run-slot.sh`, "the full suite slot" under "Tests"), so two large checks never run their
+suites side by side. A check that picks no more than the push gate lists never waits.
+`line_wanted` in `lib/pr-opening-check.sh` is the one place that says which checks wait. The place
+is taken after the suites are picked and before any starts, and the deadline is moved on by the
+time spent waiting, for a check the line turned away too. While it waits it says `IN LINE`, with
+which run holds the place (its folder and, for an opening check, its branch) and for how long, and
+repeats that every minute. The `verdict` question answers that the check is in line and has
+started no suite. A check's ticket carries how long it may hold the place: its deadline, the
+comparison's own time and ten minutes. A ticket with no such number is held to the 45 minutes
+every ticket was before (settings, not measured). A holder that was killed, or whose process
+number another program has now, is passed over at once. The place is given back once the last
+suite has ended, the comparison with main included, so neither a workflow's script nor the lessons
+review still going holds the next check up, and it is given back on every other way out. A check
+that cannot wait any longer, since the line has stood still past its bound, runs nothing, says `FAILED: this Mac's line for large runs`, and records no pass.
+
+A merge is never in this line. The suites the merge helper runs itself (#3312) set
+`HOOK_TESTS_SLOT=0`, so a merge that meets a large check runs beside it, as it did before. A whole
+run does wait behind a large check. The nightly run waits at most 90 minutes, then runs nothing
+and is recorded as one that waited, and the run after a pull waits at most 15 minutes, runs
+nothing, and is owed to the next pull (both settings, not measured). A checkout whose copy of the line is older than #5726 does
+not read the number on a ticket, so it passes a holder over after 45 minutes.
 
 **Two runs of one head, and a run that is killed.** A run takes a lock on its head's record from
 reading the record to writing that it is running, so two runs started together cannot both read
@@ -8450,8 +8556,10 @@ repository on whatever head, stop those groups, remove the clones, and write the
 stopped with no process or group in it, so no later reader tests numbers the system has since
 handed to something else. A group is stopped only while its first process is the one recorded, by
 when it began. A group whose first process is gone is known by its number alone, so it is stopped
-only while the run that named it began no longer ago than a run's deadline and ten minutes (a
-setting, not measured). Group 0, group 1 and the group the reader itself is in are never signaled.
+only while the run that named it began no longer ago than that run's own deadline, any time it
+waited in line, its comparison's own time, which its record adds up, and ten minutes more (a
+setting, not measured).
+Group 0, group 1 and the group the reader itself is in are never signaled.
 A first process the reader could not look at (another account's) is not read as none: that group
 is left. Each group is judged again, the same way, just before it is killed, so one whose number
 came to name something else after it was asked to end is left. One thing more says a group is
@@ -9093,9 +9201,23 @@ How a process is tied to the agent that started it, measured on the personal Mac
   whose number is the dead shell's process id, and the marker says which session's shell that was.
   A process is this session's leftover when its group's leader has gone, a marker for the group is
   in this session's folder, and nothing in the group started before the marker was made. Another
-  session's shell left its marker in another folder, so a process another session started is never
-  listed, whatever second it started in.
-- The environment was ruled out: a Bash call's environment carries the session id, but `ps` cannot
+  session's shell left its marker in another folder, so what it left is not listed here, unless the
+  Mac later gave its number to a shell of this session, which is the next point.
+- A shell's number is used again, so an old marker can name a group an installed app made since
+  (claude-config#4557). On 2026-12-31 the numbers on the personal MacBook went round in minutes, and
+  five groups there that no session had started had no leader: four app helpers and an audio
+  driver's crash reporter. So a group with nothing tying it to the agent is passed over when every process in
+  it is an app's own: its program is inside a `.app`, and its environment holds a name macOS gives an
+  app (`__CFBundleIdentifier`, `XPC_SERVICE_NAME`) and no `CLAUDE_CODE_SESSION_ID`, which everything
+  a session starts inherits. The program is the path macOS gives for the process id, never the
+  command line, where a `.app` can be an argument and a path with a space in it cannot be told from
+  one; a process with no such path to read is reported. Only the names in the environment are looked
+  at, never a value, and none is printed.
+  Where macOS does not show the environment (Chrome's, on that Mac), a helper is passed over only
+  when that app's own main program was opened by the system and started no more than
+  `APP_OPENING` (60) seconds before it. An app's main program whose environment cannot be read is
+  never passed over, and neither is a process the agent's own command is shown to have started.
+- The environment was ruled out as the tie itself: a Bash call's environment carries the session id, but `ps` cannot
   read the environment of the programs macOS ships (0 of 5 readable: sleep, bash and zsh, the very
   shells of 2026-11-24; a Homebrew python was readable). So was the working folder, which is the
   project's for every session in the repository, and the command's output file, which only a child
@@ -9149,7 +9271,22 @@ What a session now sees:
   shells could not be read at all, when no command of the agent's could
   be matched to any shell, and when every process left in the group started after the agent's
   command ended. The notice says to stop one only once no agent still running turns out to have
-  started it.
+  started it. Each such process, by its id and start time together, is said once in a session,
+  whichever agent finishes first, and not once for each agent (claude-config#6050). One the agent
+  already named in a report, or was already reported as leaving, is not said this way later.
+- A notice can come with a hand back that the scratchpad check, which runs next, or another hook on
+  the same event refuses, and a refused hand back shows no notice. So its text is kept in
+  `~/.claude/state/agent-leftovers/agents/<session>.<agent>.unsaid` and comes with each attempt
+  this hook lets through, until the agent's transcript shows one was accepted or the agent stops.
+  The transcript is read by `hooks/lib/handbacks.py`, which the scratchpad check uses too. A stop
+  that follows an accepted hand back says it no more; where the answer is not written yet, the stop
+  waits for it, and then shows the notice, which may be a second time. Reading and waiting together
+  take `ANSWER_SECONDS` (3) at most, and less when the check has little of its `CHECK_SECONDS` (10) left.
+  Where the transcript cannot be read in that time, the first attempt this hook lets through is taken as shown.
+  The orchestrating session's copy is spooled once, at the first attempt. Should the agent die
+  between attempts with no stop, nothing is shown to Dan and the spooled copy is what is left;
+  should the spool have failed, the text says so and the kept copy is tried again at the next
+  attempt.
 - At a stop the hook never refuses: a refusal there would let the findings harvest, which runs at
   the same event, read an agent that then carries on (#898). An agent that ends without the hand
   back tool is asked nothing; what it left is said to Dan and spooled, once.
@@ -9178,10 +9315,15 @@ holding no command), and no more than `TIE_CALLS` times `TIE_MARKS` of them for 
 some command of the agent's matches a shell at all. Listing
 this session's own folder of 4,669 markers took 20 to 451 ms on 2026-12-05 (median 71 ms, 5
 runs, load average 546, the first run the slowest); reading the command out of one marker took
-0.5 to 0.8 ms.
+0.5 to 0.8 ms. Since #4557 a tied group that cannot be placed also has its processes' environments
+read, which starts no program: on 2026-12-31, with six groups tied, the reader took 97 ms where it
+had taken 65 ms (one run each, load average about 18). With nothing tied it reads what it did before.
 
 What it does not cover:
 
+- A number used again can still tie a process that is no session's leftover: a program outside any
+  `.app` (the audio driver's crash reporter above), or one another session started. It is said
+  once, as a process that could not be placed.
 - A process that left its shell's group (`setsid`, a job control shell) is not tied. The time
   limit runner (`hooks/lib/run-with-limit.sh`, the next section) puts what it starts in a group of
   its own and records that group the same way: an empty file named for the group's id in the folder
@@ -9322,7 +9464,9 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   a path that does not hold the session's id (eight on that Mac on 2026-12-27). A recorded path
   outside `/private/tmp/claude-<uid>` is not read. With none recorded, the folder named for the
   session's id is looked for. The transcript is `agent_transcript_path`, and where a hand back
-  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`.
+  carries none, `<the session's transcript without .jsonl>/subagents/agent-<id>.jsonl`. Where the
+  transcript could not be read to its end and no scratchpad is at the place found without it, the
+  check says it could not measure, once a session, and never that there was nothing (#6050).
 - **An agent's own folder over 100 MB** (`AGENT_SCRATCH_LIMIT_KB`, 102400) refuses its hand back
   until it removes what nothing needs (its own files: the copies and archives go first) or names
   the folder in its report with why it stays. The refusal gives the folder's size, split into copies
@@ -9356,7 +9500,10 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   again once it is sent a message or takes a step after that stop (a fix round, or a stop another
   hook refused). What it names is read from its transcript, its brief, every later message to it and
   its own tool calls, for `AGENT_SCRATCH_SCAN_SECONDS` (2) at most, and where that
-  runs out no folder is listed and the line says why. An agent that ended with no stop counts as at
+  runs out no folder is listed and the line says why. Once an agent's tool call has named the
+  scratchpad or the session's temp folder, each later Bash command of that agent is read for the
+  folder it is in as well, so a folder reached by a `cd` counts (#6050). A folder reached only
+  through a pattern (`fix-*/x`) is not seen. An agent that ended with no stop counts as at
   work, so what it named is never offered. An agent a workflow started counts too, though its
   transcript is in the workflow's own folder. A loose file is counted apart and never offered. The lock is held only while that record is read and written, after
   the walk and the free space check are done, so agents handing back together never wait on one
@@ -9364,12 +9511,15 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
 - **The whole hook ends inside its 30 second timeout**, since a hook stopped at its timeout is read as
   a refusal. This check may still be running 25 seconds after the gate started (`ALL_SECONDS`) and no
   later, whatever came before it: the gate tells it how long the process check took, and every wait
-  is cut to what is left. The process check's two process listings (5 s each) and this check's
+  is cut to what is left. The process check's own bound (`CHECK_SECONDS`, 10) and this check's
   bounds add up to that: the agent's own transcript (`AGENT_SCRATCH_READ_SECONDS`, 3), the walk (6),
-  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. All
-  are settings, not measurements, and a row of the suite adds up the code's own numbers against the
-  registration. The process check's own read of the transcript has no bound, so what it takes comes
-  out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
+  the free space check (`AGENT_SCRATCH_DISK_SECONDS`, 3), the search and the wait for the lock. The
+  process check's bound holds its two process listings (5 s each), then its read of the accepted
+  hand backs and, at a stop, its wait for one still to be written: those two share one deadline,
+  `ANSWER_SECONDS` (3) or what is left of that bound, whichever is less. All are settings,
+  not measurements, and the suite adds up the code's own numbers against the registration. The process
+  check's read of the agent's Bash calls has no bound, so what it takes comes out of those waits and
+  then out of this check's time. The free space check is run with its `top` and `ps` readings turned off:
   only its first line and exit code are used here, and those readings, which come after the first
   line and only on a warning, could use up the whole bound just when the disk is low.
 - One hand back is refused at most twice; the third attempt goes through and what it left is spooled
@@ -9394,8 +9544,9 @@ of them, 343 folders, 4.4 GB): half the folders held next to nothing, the 90th p
   found (once a session), an entry could not be read, the free space check gave no measurement (any
   exit but 0, 3, 4 or 5, or no answer in time), or the walk ran past its bound
   (`AGENT_SCRATCH_SECONDS`, 6; the agent's own folders are walked first, and one cut short is named; a walk of the 6.4 GB scratchpad, 191,756 files, took 3.4 s at load
-  13.5). Each gives the size it did see as a floor. A session with a temp folder and no scratchpad
-  holds nothing, and is quiet.
+  13.5). Each gives the size it did see as a floor. A walk cut short still tells folders from loose
+  files, and says how many entries it did not reach (#6050). A session with a temp folder and no
+  scratchpad holds nothing, and is quiet when the agent's transcript was read to its end.
 - **When another hand back holds the session's record past the wait it says COULD NOT TELL**, and
   lets the hand back through: a refusal it cannot count could be given without end, so none is
   given. What it measured is still said and spooled, and the agent's folders are not recorded as
@@ -9634,6 +9785,48 @@ Three gates close the three parts of that, all reading commands through one libr
   same commands from a subagent with the same words: both take them from the library's
   `stdin-device-refusal`, and this hook's suite holds the hook to them word for word. The rule here
   stays, since it costs nothing and catches the command if Claude Code ever runs the hooks first.
+  Since claude-config#5138 the gate asks all of this in one start of python3, where it started two
+  to four: its inline reader loads `lib/agent-overrides.py` and asks it the questions
+  (`no_verify_answers`), and the bash around it only reads the answers, each cut out by its length.
+  Which answers the gate reads for a command (the one about standard input's device path, and the
+  one about skips) is one rule, `nv_reads` in the gate. The library asks it by starting the gate's
+  own bash on the command (`no-verify-gate.sh reads`) and works out only those answers, or all of
+  them when that start fails, says anything else, or counted other bytes than it was sent. That
+  start has the hook timing off (`HOOK_TIME_OFF=1`), so one call of the gate still records one row
+  in `hook-times.tsv`, which a suite row holds with the timing on.
+  The gate's reader and every python3 that `lib/push-scope.sh` starts (15 starts, which a suite
+  row lists from the file, so a new one without the flags fails) are started `python3 -I -S`, so
+  no file of the folder the hook is started in, no `PYTHON*` setting and no site folder chooses
+  code that runs inside them. The python3 starts of the other hooks and libraries are unchanged
+  and stay with claude-config#5240.
+  Run on 2026-12-31 with a file planted in that folder: a `json.py` let a skip through the gate
+  as it was before this change, and a `json.py`, `shlex.py`, `subprocess.py`, `selectors.py`,
+  `signal.py` or `traceback.py` did so in this change's first build. All are refused now, as is a
+  `.pth` file in a project's virtual environment first on PATH, which `-I` alone still ran.
+  git's two reads of a folder (its config list, and where its repository is) run side by side, each
+  in a process group of its own, under one stop: the limit `settings.hooks.json` gives this hook,
+  less 3 seconds kept back for the refusal, counted from the hook's start. A read still running at
+  that stop is killed by its group and the call is refused in the gate's own words (it "ran out of
+  time", and "Send the same call again, unchanged"), where before Claude Code cut the hook off at
+  its limit and refused with nothing said. Where the time was gone before git could be asked, the
+  refusal says that and not that git was reading. A SIGTERM, SIGINT or SIGHUP that reaches the
+  python3 while git reads stops each group first. Not covered: SIGKILL leaves git running, and a
+  signal sent to the gate's bash alone does not reach the python3, which stops git at the gate's
+  own stop (11.9 s later when run on 2026-12-31, the limit at 15). Each read's own 5 second cut is
+  gone: a read has until the stop to answer, and one that never does is refused there, where it
+  used to be cut after 5 seconds and the call judged without it. No other answer changed for a
+  Bash call or a file edit, the only calls the settings send this gate. Replayed on 2026-12-31
+  through the gate before and the gate after: 4,881 distinct calls from the personal MacBook's agent
+  transcripts of 2026-12-16 to 2026-12-31 (every call recorded as refused by this gate, every one
+  the library before would not pass, every one naming one of 19 skip or config words, and 1 in 8
+  of the calls from 2026-12-28 on). All 4,881 got the same exit code and the same words, 33 of
+  them refusals. That says nothing of a read that hangs, which no replayed call met. Processor
+  time of the whole hook the same day, the median of 9 readings a side taken in turn: `ls -la`
+  0.165 s before and 0.156 after, `git status` 0.119 and 0.120, `git commit -m wip` 0.195 and
+  0.121, a refused `git commit --no-verify` 0.271 and 0.120. The start of bash that asks the rule
+  costs about what `-S` saves, so a command the gate used to start python3 twice for is little
+  faster. Most of what is left is python3 compiling the two libraries from their source on every
+  call.
 - `monitor-action-gate.sh` (PreToolUse, Monitor) refuses a Monitor whose command merges a pull
   request, pushes, commits, or runs `lib/merge-when-ready.sh`. Every merge and push gate is registered
   for Bash, and Claude Code runs a hook only for the tools its matcher names, so a merge inside a
@@ -11844,7 +12037,7 @@ registry with no process of its own running (#1787, #4564). A session left open 
 has no turn end to rewrite its file, so the
 file's age alone proves nothing, and its hold stays. Any doubt keeps the file too: no `python3`, a
 registry or a record that cannot be read, process records that name no running process for that
-session or for one stamped within five minutes (#6115), or a registry that does not show the session
+session or hold none, running or ended, for one stamped within five minutes (#6115), or a registry that does not show the session
 doing the cleanup as open. A finished merge in the foreground is quizzed at once, as before. Without a session id, or
 when the command runs several merges nothing can name, a hold could never be released, so the quiz
 fires at once and says the merge may still be running.
@@ -16078,9 +16271,12 @@ of 20 to 30 minutes is served, however long that takes in all; when the bound wa
 such a run was refused twice with nothing run though the line was moving. `HOOK_TESTS_SLOT_WAIT`,
 unset by default, bounds the whole wait, and claude-sync's pull sets it to keep its run inside its
 own deadline (#2758). A holder whose process has gone is passed over at once. So is a live one past
-`HOOK_TESTS_SLOT_HOLD` (45 minutes), and either is said. The queue is `hooks/lib/merge-turn.sh`, the
-merge helper's own turn, in `~/.claude/state/full-run-slot` (`hooks/lib/full-run-slot.sh`). Only a
-whole run queues, and a run naming directories counts as whole when they hold half the tree's suites
+`HOOK_TESTS_SLOT_HOLD` (45 minutes), or past the time its own ticket gives it where it carries one,
+as a large opening check's does (#5726), and either is said. Behind such a ticket a line may stand
+still for the ticket's time and 15 minutes, where that is longer than the hour.
+The queue is `hooks/lib/merge-turn.sh`, the merge helper's own turn, in `~/.claude/state/full-run-slot` (`hooks/lib/full-run-slot.sh`). Of the
+runner's own runs only a whole run queues, and a run naming
+directories counts as whole when they hold half the tree's suites
 or more and at least 3 of them (#2034). On 2026-11-01 the tree held 250 suites: `payload/hooks` 159
 (64%), `tests` 34, `tools` 20 and no other folder more than 6, so every folder but `payload/hooks`
 together is 36%. Half sits in that gap, so `run-all-tests.sh payload/hooks` queues and a run of
@@ -16260,7 +16456,14 @@ named with both figures and counted neither passed nor failed, and its piece pri
 the core count, or one that cannot be read, it is a failure (#5378). Beside it,
 `test-skill-integrity.sh` fails on a relative link in a skill's markdown that reaches no file and on
 a file shaped like a test that nothing runs, and `test-skill-helper-exits.sh` on a skill helper that
-can report success when it failed (claude-config#676, #677). That includes a long running process
+can report success when it failed (claude-config#676, #677). `test-skill-integrity.sh` also fails on
+a `SKILL.md` over 59,000 bytes, naming it and its length, because Claude Code puts a skill back after
+a compaction cut to 60,000 characters (claude-config#6130). A skill that long moves whole
+parts, steps and rules among them, to files beside `SKILL.md`, and leaves in each part's place a
+paragraph starting `**Read [<file>](<file>)` that says when to read it. Each of those files holds,
+within its first five lines, a paragraph starting `Part of [SKILL.md](SKILL.md)` with a blank line
+after it. `skill-audit.py whole <skill folder>` prints the skill with those parts put back, which is
+what a test of its words reads. What the check of skill helpers refuses includes a long running process
 whose status is checked only as it starts: one held on an attribute is followed through the methods
 of its class, and a method that ends it must read how it ended. A local process whose status was
 read while it ran and which is then handed to something the check cannot follow is printed as a
@@ -16514,8 +16717,22 @@ is, and a timeout in it is still recorded under no name. Each run adds one line 
 milliseconds counted from the hook process's own start, the strictest timeout settings.json gives
 it, and the one minute load average when it ended. The command is never written. The timing runs
 in a separate Perl process the hook does not wait on, which ends when the hook's process does,
-killed or not. The file is moved to `hook-times.tsv.1` past 256 KB, so the two hold the last few
-thousand runs. Nothing is recorded where no settings.json sits above the hooks folder (the
+killed or not. The file is moved to `hook-times.tsv.1` before a line would take it past 256 KB, so
+the two hold the last few thousand runs, which on a busy Mac is minutes.
+
+A run past a third of its limit is written a second time, to `hook-times-slow.tsv` beside it, so a
+slow spell can still be read a week later (#6163). That file is moved to `hook-times-slow.tsv.1`
+before a line would take it past 16 MB (16,777,216 bytes, `SLOW_CAP` in `hook-time.pl`), and the
+copy moved aside replaces the one before it. The cap was set from a reading taken on the personal
+MacBook at 4:23 AM ET on 2027-01-01, with the load near 70: about 12 slow runs a minute at about 60
+bytes each, which is about 1 MB a day. At that rate one file takes about 16 days to fill, so the
+copy moved aside still holds about 16 days, and the two never take more than 32 MB. If slow runs
+ever come more than twice as often as that for days on end, read the rate again and set the cap from
+it. A run whose limit could not be read (`?`) is kept in the ordinary record alone: with no limit,
+nothing says whether it was slow or fast. Each record has its own lock and is written apart from the
+other, so one that cannot be written never stops the other, or the hook.
+
+Nothing is recorded where no settings.json sits above the hooks folder (the
 repository's `payload/`), with `HOOK_TIME_OFF=1` (which every suite sets for what it runs as it arms,
 in `lib/suite-isolation.sh`, however it was started), in a run the hooks' own suites make
 (`HOOK_TESTS_RUNNING=1`, unless `HOOK_TIME_TESTED` is set too), or in the second process a gate
@@ -16527,11 +16744,21 @@ perl ~/.claude/hooks/lib/hook-time.pl report ~/.claude
 ```
 
 It lists each hook's runs, median and longest time and limit, and marks with `yes` every one whose
-longest run passed a third of its limit. `test-hook-time.sh` refuses a hook registered for Bash
-that does not source the helper, registered for some commands only or for all, and exempts
-`rtk-rewrite.sh` alone, by name. `test-hook-time-supervised.sh` drives the two gates that supervise
-their own run (`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and
-refuses one that hangs or answers differently with it on.
+longest run passed a third of its limit, and with `?` one that has no run whose limit could be read.
+A run with no readable limit is never what earns a `yes`, and a line names the hooks that had one.
+The slow record follows as a part of its own, none of it added to those runs and medians: from when
+to when it reaches, then for each day in this Mac's time and each hook, how many slow runs, how many
+reached their limit (`at_limit`, which counts a run from a quarter of a second short of it, since a
+hook killed at its limit is timed from its own start and not from the moment Claude Code began
+counting), the longest, and the limit that one had. It says how many slow runs of the first table never reached
+the slow record. A slow record with nothing in it, one that cannot be read, and lines in it that
+cannot be read each get their own sentence, and the report exits 1 when anything could not be read.
+
+`test-hook-time.sh` refuses a hook registered for Bash that does not source the helper, registered
+for some commands only or for all, and exempts `rtk-rewrite.sh` alone, by name.
+`test-hook-time-supervised.sh` drives the two gates that supervise their own run
+(`lib/gate-budget.sh` and `scanners-before-push.sh`) with the timing on and off, and refuses one
+that hangs or answers differently with it on.
 
 ### Measuring the section time budget's margin
 
@@ -16804,9 +17031,11 @@ only when it names no directories (or names directories holding half the tree's 
 least 3, #2034), sets no `HOOK_TESTS_ROOT`, was not started inside another run and is not under CI,
 and not when a run above it holds the slot. `HOOK_TESTS_SLOT_STILL` (`3600`) is how long the line
 may stand still (no run ahead finishing, leaving or passed over) before a waiting run refuses with
-exit 75 (#2835), `HOOK_TESTS_SLOT_WAIT` (unset, no bound) how long the whole wait may last before
+exit 75 (#2835), and unset it is longer behind a ticket that gives its holder more (#5726).
+`HOOK_TESTS_SLOT_WAIT` (unset, no bound) is how long the whole wait may last before
 the same refusal, `HOOK_TESTS_SLOT_HOLD` (`2700`) how long a live holder keeps the slot before a
-waiter passes it over, `HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says it is still waiting,
+waiter passes it over where its ticket gives no time of its own,
+`HOOK_TESTS_SLOT_SAY_EVERY` (`60`) how often a wait says it is still waiting,
 `HOOK_TESTS_SLOT_POLL` (`2`) how often it looks, and `HOOK_TESTS_SLOT_DIR` where the queue lives.
 They are settings, not measurements: the line may stand still longer than one hold so the run first
 in line is never refused while the holder is inside its own, and claude-sync's check after a pull
@@ -18218,10 +18447,15 @@ agents' finished folders. On a tool call the last answer is used again for
 every command, and nothing else (the Xcode sweep) is started from there. What the session's own
 tool call was told is recorded apart from what its prompts were told (the session's key with `-tool`
 after it), so its next prompt still says the warning, starts the sweep and names the disk-full
-skill; only the other order is quiet, a tool call after a prompt that said the same answer. A
-healthy answer on any event, an agent's tool call included, clears the record of every hearer of the
-session, so a second fall is told to all of them. Swap nearly full on a disk with room (exit 5) is a
-recovery of the disk too, and clears all but its own warning. A prompt always runs the check, and its reading
+skill; only the other order is quiet, a tool call after a prompt that said the same answer. A disk
+hovering at the floor is told once, not at each crossing (claude-config#6050): what was said is
+forgotten, for every session on the Mac, only once a fresh reading has `FREE_SPACE_NUDGE_CLEAR_GB` (5)
+more than the floor, or once readings have stayed healthy for `FREE_SPACE_NUDGE_CLEAR_SECONDS`
+(1800), counted from the first healthy one after a low one (`healthy-since` in the folder below). A
+second fall after that is told to everyone again. Swap nearly full on a disk with room (exit 5)
+counts as healthy for the disk, and its own warning is kept. That one is forgotten at the first
+reading with both swap and disk healthy, however near the floor the disk is, so swap that fills again
+is said again; swap hovering at its limit is therefore repeated (claude-config#6175). A prompt always runs the check, and its reading
 is kept as the last one just as a tool call's is, so a tool call inside the reuse window never
 answers from a reading older than one a prompt has already acted on. That reading and what each
 hearer was told are kept in `FREE_SPACE_NUDGE_STATE_DIR` (default
@@ -20534,9 +20768,10 @@ session's is just after the Mac wakes. Which processes run is read from Claude C
 session starts, to find its own. An answer about a quiet record is kept for a minute; while it
 cannot be read, a quiet session counts as open and its record is not archived, said once
 in the debug log (#5990). Records that name no running process for the session asking, or
-for one stamped within five minutes, cannot be read either, here and in the shell hooks' reader; an
-interactive session whose own process they lack says so once, in the transcript, about two minutes
-after it starts (#6115). A record that ended over an hour ago moves at the
+hold none, running or ended, for one stamped within five minutes, cannot be read either, here and
+in the shell hooks' reader; an interactive session whose own process they lack, or that finds the
+folder of them gone, says so once, in the transcript, two to five minutes after it starts (#6115,
+#6157). A record that ended over an hour ago moves at the
 next session start to `~/.claude/state/sessions-archive/<the UTC day it ended>`, never deleted on
 the way, unless it still names background jobs, which the job watcher reads for its full 7 days; a
 day's folder goes once that whole day is 7 days past (#633). The list reads again only the records
@@ -21019,16 +21254,18 @@ owner (`1 job running`, `dev server running 2h 14m`, `agent fix CI: PR 776 rerun
 this conversation's background command the watcher measured as stalled shows only once Claude's turn
 has ended, named with what was measured (`merge helper for #2733 quiet 12m, ask Claude to check`,
 settled with Dan in `docs/design/1583-quiet-background-command.html`, #1583), and background agents
-quiet twenty minutes (`agent fix CI quiet 34m, left to Claude`), and unpushed commits (kept as last
-read, with its age, when git cannot answer); under it the Compact row, each line saying why it shows
-(#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m: send any
-message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it (`, or [
-Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than the cold
-re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at that
-moment saying the same, neither for the cache while a turn runs. Claude Code refuses a compaction
-while a turn runs, so Compact pressed then is queued (#1278): the row reads `Compact queued, runs
-when this reply ends` with Cancel, the compaction runs when the turn ends and says in a toast if it
-then does not, and a `/clear` drops it. The session queues the same Compact itself with the tool
+quiet twenty minutes (`agent fix CI quiet 34m, left to Claude`), leaving out one whose claim with
+the bigger is better guard has moved in the last two minutes (#6165), and unpushed commits (kept
+as last read, with its age, when git cannot answer); under it the Compact row, each line saying why
+it shows (#1596): `context 82%` and Compact when context passes 70%, and `cache goes cold in 4m:
+send any message to keep it warm` when the cache is 5 minutes from cold, with Compact beside it
+(`, or [ Compact ]`) only from 150,000 tokens of context, where compacting starts costing less than
+the cold re-read (the arithmetic is on `COMPACT_SAVES_TOKENS` in `hooks/facts.ts`), and one toast at
+that moment saying the same, neither for the cache while a turn runs. Claude Code refuses a
+compaction while a turn runs, so Compact pressed then is queued (#1278): the row reads
+`Compact queued, runs when this reply ends` with Cancel, the compaction runs when the turn ends and
+says in a toast if it then does not, and a `/clear` drops it. The session queues the
+same Compact itself with the tool
 `mcp__status-bar__queue_compact` at the context line (#2025, the notice from
 `hooks/context-size-notice.sh` names it): it takes the absolute path of `handoff.md` at the root of
 the session's scratchpad folder and refuses a subagent, a missing, empty or non file note, and a
@@ -23135,7 +23372,15 @@ The same turn end holds a turn that ends on a question to Dan in plain text (#60
 `hooks/question.ts`), so a question he was shown no picker for is less likely to scroll past
 him. It turns the reply into plain text once (`plainOf`): bold and italic marks and the brackets
 and address of a link are gone, inline code is the letters in it, a list mark is one mark and each
-line of a code block is another, and the row's title is taken back from the words as written. It
+line of a code block is another. That text only decides whether the reply asks him something. What
+the hold quotes and the row shows is the question as the reply wrote it, its bold and italic marks
+included (`asWritten`, #6150), since a star or an underscore can be part of a name: `test-*.sh`,
+`__init__.py` and `**/ship**` each show whole. Only bold or italic marks around the whole question
+come off, a list mark before them or brackets inside them aside. Marks around a label ("**Order:**
+shall I push?") or around one name stay, and so do marks that open before the question and close in
+a later sentence. Where it cannot be told whether a mark belongs to a name, it stays. A question
+longer than 300 characters is cut on the row, and the cut ends in "...". Two that differ only past
+the cut are still two rows, since rows are matched on the whole question. The check
 reads the last paragraph of the last reply and nothing above it. A question that ends
 that paragraph is held. So is a question with at most 250 characters after it when it is put to
 him: it opens with words put to him ("Do you want me to", "Shall I", "Can I"), says "you", asks
@@ -23176,9 +23421,11 @@ hold names that question. A message that only reports a step done ("step 2 done"
 neither stops the pin nor takes a pinned question off, and "step 2 done, and yes, merge it" does
 both. His message answers only the question the turn was held for, so
 another question the turn then ends on is still pinned. The same one asked again is told by its
-exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to") left out; where
-that leaves a doubt, it is pinned. There are three things that name a question, and the log
-records each with the question it let go. Dan answered a picker about it, or closed one himself.
+exact words (`isSameQuestion`), its opening ("Should I", "Do you want me to"), quote marks,
+backticks and bold stars around whole words left out. Every other star or underscore counts, so
+`__init__.py` and `init.py` are two. Where that leaves a doubt, it is pinned.
+There are three things that name a question, and the log records each with the question it let go.
+Dan answered a picker about it, or closed one himself.
 A picker is about it (`isAskedIn`) when its question, its header and the labels of its options
 quote the question
 word for word, or hold enough of its telling words. A telling word has four letters or more and
@@ -23217,8 +23464,10 @@ under either rule, so on these records the stricter rule took wrong answers away
 way of letting a short question go was not seen once.
 A held turn that ends on another question has both
 pinned, the held one first, each unless something named here lets it go; the same question
-asked again, by the exact words above, is one row, and one asked again in other words is two,
-which his next message takes off together. Where the record shows the hold and not the reply
+asked again, by the exact words above, is one row, as is one pinned again at a later turn end with
+only its bold, quote marks or backticks changed, and one asked again in other words is two, which
+his next message takes off together.
+Where the record shows the hold and not the reply
 before it (a reply further back than the reader's window), the question kept in the session's
 state is the one pinned; where the hold itself is further back than the reader goes, that
 question is pinned
@@ -23298,7 +23547,7 @@ not judged. Behaviour in `docs/mods-design.md`, "Manual steps behaviour".
 </td><td>
 
 #614, #707, #708, #863, #886, #939, #1215, #1239, #1245, #1608, #1613, #1811, #1824, #1955, #3652,
-#3842, #3860, #6073, #6161
+#3842, #3860, #6073, #6150, #6161
 
 </td></tr>
 <tr><td>
@@ -23451,8 +23700,12 @@ turn of its own running), that notice starts a turn of its own through `$.prompt
 waking it once per quiet spell; one that reaches the twenty minutes while a turn runs rides on its
 next tool call, and one that turn ends without reading wakes it as the turn ends. A wake that is
 refused or fails is said once in a line
-and carried on the next tool call instead. While the Mac is asleep the conversation is still
-woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
+and carried on the next tool call instead. An agent quiet that long because it waits on a claim
+with the bigger is better guard is said to be waiting on the guard instead, once, with the claim's
+step and how long ago it last moved, and that notice wakes nobody. It holds only while the claim
+has moved in the last two minutes: once it stops, a second notice says the agent may be hung, and
+that one wakes an idle conversation as above (#6165). While the Mac is asleep the conversation is
+still woken (it reaches Claude, never Dan) and the agent is noted for the morning report (#1234). A
 session list that cannot be asked is said as such and asked again once a minute later; an unreadable
 record is named (#753). The status bar reads this session's jobs through `$.jobs.list()` and the
 quiet agents through `$.jobs.agents()`; each listed job carries its task id, which is it live reads
@@ -23963,7 +24216,9 @@ one line of this Mac's counts for the last 7 days (sessions loaded, first writes
 decisions by kind, judgements with the issue list unread, edits not judged, errors), never a path,
 and a missing or unreadable log is said as that rather than as zeros. When more than half of the
 week's first edits, of 50 or more, were judged with the file's growth unread, one more sentence says
-so with the two counts (#4595). The week restarts in
+so with the two counts (#4595). Another does the same when most were judged with no list of the
+default branch's files, counting only records that say whether the list was read (#6152). The week
+restarts in
 `~/.claude-area-check/weekly-line.stamp` only once the review carrying the line went out. A file in
 the review's own repository that five sessions proceeded past in 30 days (a reader's one time
 `proceed` does not count, #5706), whose newest judgement

@@ -68,10 +68,10 @@ EXPECTED=21
 
 cat >"$TMP/run.mjs" <<'JS'
 import { existsSync, readFileSync } from 'node:fs'
-const [offerPath, skillPath, shownPath, passesPath, agentsPath] = process.argv.slice(2)
+const [offerPath, skillPath, shownPath, passesPath, agentsPath, wholePath] = process.argv.slice(2)
 const O = await import(offerPath)
 const K = await import(shownPath)
-const skill = readFileSync(skillPath, 'utf8')
+const skill = readFileSync(wholePath, 'utf8')
 const say = (name, ok, evidence) => console.log(ok ? `PASS\t${name}` : `FAIL\t${name}\t${evidence}`)
 let n = 0
 // The entries the skill lists under a field of the tool: the list items straight after its line,
@@ -485,7 +485,12 @@ const V = await import(passesPath.replace(/passes\.ts$/, 'review.ts'))
 console.log(`DONE\t${n}`)
 JS
 
-out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" "$ROOT/payload/mods/bigger-is-better/hooks/passes.ts" "$ROOT/payload/mods/bigger-is-better/hooks/agents.ts" 2>&1)"; rc=$?
+if ! python3 "$ROOT/payload/hooks/lib/skill-audit.py" whole "$ROOT/payload/skills/bigger-is-better" >"$TMP/whole.md" 2>"$TMP/whole.err"; then
+  echo "FAIL: the skill could not be put back together with the parts beside it: $(cat "$TMP/whole.err" "$TMP/whole.md" | tail -3)"
+  printf 'SUITE-RESULT passed=0 failed=1\n'
+  exit 1
+fi
+out="$(node --experimental-strip-types --no-warnings "$TMP/run.mjs" "$ROOT/payload/mods/bigger-is-better/hooks/offer.ts" "$ROOT/payload/skills/bigger-is-better/SKILL.md" "$ROOT/payload/mods/bigger-is-better/hooks/mod-kit/shown.ts" "$ROOT/payload/mods/bigger-is-better/hooks/passes.ts" "$ROOT/payload/mods/bigger-is-better/hooks/agents.ts" "$TMP/whole.md" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   check "the skill was read against the guard's code under node" "exit=$rc out=$out"
 else
