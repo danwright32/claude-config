@@ -707,7 +707,7 @@ files in the session scratchpad.
 ## 11. Announcements for agents
 
 A change labeled `changelog/announce` also owes agents a post, written in its pull request under
-`## Announcement` and approved word for word by Dan at merge. Once the change is live the post is
+`## Announcement`, which the merge records with nobody approving it first. Once live, the post is
 saved as a Slack draft in the repo's announcements channel and Dan sends it; this skill sends
 nothing, and saves a draft only when Dan picks "Draft it now". What it does is the safety net
 Dan chose on 2026-11-25: every run lists each announcement with no outcome, or only drafted, in the

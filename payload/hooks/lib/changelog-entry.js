@@ -60,7 +60,6 @@ const KINDS = [VISIBLE, TECHNICAL, NONE, ANNOUNCE];
 // so a fourth kind would have been quiet there without anybody deciding it (L96). A kind added to
 // KINDS with no entry in each map fails changelog-entry.test.js, which walks KIND_FACTS.
 const MANAGER_VISIBLE = { visible: true, technical: false, none: false, announce: true };
-// The wording under this label is Dan's to approve before it merges.
 const NEEDS_DAN = { visible: false, technical: false, none: false, announce: true };
 // The label is in use only where the repository's registry entry names an announcements channel.
 const NEEDS_ANNOUNCE_CHANNEL = { visible: false, technical: false, none: false, announce: true };
@@ -93,6 +92,7 @@ function countWord(n) { return COUNT_WORDS[n] || String(n); }
 // a block.
 const BLOCK_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*changelog[ \t]*:?[ \t]*$/i;
 const ANNOUNCEMENT_HEADING = /^[ \t]{0,3}#{1,6}[ \t]*announcement[ \t]*:?[ \t]*$/i;
+const AGENTS_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+agents[ \t]*:?[ \t]*$/i;
 // Any other heading closes it. Whitespace after the hashes is required so that a
 // "#1186" cross reference at the start of a line is not read as a heading.
 const ANY_HEADING = /^[ \t]{0,3}#{1,6}[ \t]+\S/;
@@ -186,7 +186,7 @@ function extractAnnouncement(body) {
 }
 
 // The ONE normalised form of an announcement, for every hash and every comparison of two copies of
-// it (the approved wording against the pull request, the pull request against the draft): line
+// it (the recorded wording against the pull request, the pull request against the draft): line
 // endings, spaces at the end of a line, and every blank line dropped. Blank lines go everywhere and
 // not only at the ends because Slack moves them: measured 2026-11-25 (claude-config#3664), the
 // message box showed a blank line the draft did not have and the post read back had lost others.
@@ -203,9 +203,8 @@ function normalizeAnnouncement(text) {
 // number of the run's first line counting from 1; {0, 0} where no blank line stands before wording
 // (claude-config#3703). normalizeAnnouncement drops every blank line, so a file holding a post, three
 // hundred blank lines and then more text hashes the same as those lines written together, and the
-// hash cannot say the padding is there. The reader of the file Dan was shown asks here and refuses
-// a long run (lib/announce-approval.py), because the window it was opened in showed him the post and
-// then white space. Lines and blankness are read exactly as normalizeAnnouncement reads them, so
+// hash cannot say the padding is there. wordingRefusal asks here and refuses a long run in a
+// wording file, because a window the file is opened in shows the post and then white space. Lines and blankness are read exactly as normalizeAnnouncement reads them, so
 // what counts as blank here is what the hash drops. Blank lines after the last line of wording have
 // nothing below them to hide and are not counted.
 function blankRunBeforeWording(text) {
@@ -223,7 +222,7 @@ function blankRunBeforeWording(text) {
 
 // The ONE hash of an announcement (claude-config#3666): the sha256 of its normalised form, in hex, or
 // the empty string for wording that says nothing, so an empty file or an empty block is never a hash
-// anything could be approved under. The wording Dan approves is a file and the wording that merges
+// anything could be recorded under. The wording a session judges is a file and the wording that merges
 // is a block in a pull request, read by lib/announce-approval.py and by the merge gate, and both
 // come here (the announcement-hash command line below), so no reader normalises for itself.
 function announcementHash(text) {
@@ -370,7 +369,7 @@ function missingAnnouncement(announcement) {
 //
 // The opener: `@here` typed plainly on its own first line showed as a mention in the message box and
 // read back as a real one once sent. The other spelling, <!here>, was never measured. The post
-// carries its own opener because nothing is added to the wording after Dan approves it.
+// carries its own opener because nothing is added to the wording after it merges.
 const ANNOUNCEMENT_OPENER = '@here';
 
 // What arrived intact: bold, italics with asterisks or underscores, dot and dash bullets, a
@@ -480,10 +479,10 @@ function announcementRefusal(text) {
 // stands under the Announcement heading, as { code, reason }, or null when it is not. `block` is
 // extractAnnouncement's answer. The merge gate comes here for the pull request about to merge, and
 // so does everything that asks BEFORE the merge: the announcement-refusal command line, which a
-// session runs on the wording file before it is opened in front of Dan, and through it
-// lib/announce-approval.py, which counts no approval of wording refused here. On 2026-11-27 only the
-// gate read these rules, so Dan approved wording whose first line was the mention followed by a
-// sentence, the label went on, the merge was refused and he was asked a second time. A new rule
+// session runs on the wording file before the label goes on, and through it the label hook
+// (refusal_of in lib/announce-approval.py). On 2026-11-27, while the wording was approved before
+// the merge, only the gate read these rules, so wording whose first line was the mention followed
+// by a sentence was approved, the label went on and the merge was refused. A new rule
 // about what a post may hold goes in announcementRefusal, above, and is then asked everywhere.
 function blockRefusal(block) {
   return missingAnnouncement(block) || announcementRefusal(block);
@@ -499,25 +498,24 @@ function blockRefusal(block) {
 //   WORDING_FILE_HEADING   a line of the file is a heading. The block of a pull request ends at the
 //                          next heading, so the block could hold only the lines above it: the lines
 //                          below were judged by nothing, and the block's hash could never be the
-//                          hash of the file Dan approved. The --body form is right as it is, since
+//                          hash of the file. The --body form is right as it is, since
 //                          there the heading really does end the block.
 //   WORDING_FILE_BLANK_RUN a run of more than WORDING_BLANK_RUN blank lines stands above wording
 //                          (the review's L1). Blank lines are dropped before the hash, and the
-//                          window the file is opened in shows Dan the lines above such a run and
-//                          then white space, so lib/announce-approval.py counts no approval of the
-//                          file (claude-config#3703). This command is what a session runs before
-//                          he is asked, and it said such a file "refuses nothing". The count is
-//                          blankRunBeforeWording's, the one the approval reads, and the limit is
-//                          the approval's own BLANK_RUN, held equal by hooks/test-announce-approval.sh.
+//                          window the file is opened in shows the lines above such a run and
+//                          then white space, so the wording below goes unread
+//                          (claude-config#3703). This command said such a file "refuses nothing".
+//                          The count is blankRunBeforeWording's, and the limit is the BLANK_RUN of
+//                          lib/announce-approval.py, held equal by hooks/test-announce-approval.sh.
 //                          A block has no such rule: the merge gate has none, and a block is not a
-//                          window he was shown.
+//                          file opened in a window.
 // And two of the block's own refusals are given in words true of a file, under the block's codes
 // (the review's L2): EMPTY_ANNOUNCEMENT for a file that holds no post, and ANNOUNCEMENT_NO_OPENER
 // for a file that begins with a byte order mark.
 // A line of the file is a line as the hash reads one (normalizeAnnouncement's own line ends).
-// What this judges is what the file HOLDS. The approval also refuses a file larger than 256 KB and
-// a file name outside letters, digits, dot, dash and underscore, which are not content and are not
-// asked here.
+// What this judges is what the file HOLDS. The approval code kept in lib/announce-approval.py until
+// claude-config#6216 also refused a file larger than 256 KB and a file name outside letters, digits,
+// dot, dash and underscore, which are not content and are not asked here.
 const WORDING_HEADING = '## Announcement';
 const FILE_LINE_END = /\r\n?|\n/;
 const WORDING_BLANK_RUN = 2;
@@ -548,7 +546,7 @@ function wordingRefusal(text) {
       return gateRefuse('WORDING_FILE_HEADING',
         'The wording file holds a heading on line ' + (i + 1) + ': "' + lines[i].replace(/\s+$/, '') + '". The '
         + 'Announcement block of a pull request ends at the next heading, so the block could hold only the '
-        + 'lines above that one and could never be the wording Dan approves in this file. '
+        + 'lines above that one and could never be the whole of this file. '
         + (ANNOUNCEMENT_HEADING.test(lines[i])
           ? 'The file is the post alone: leave the Announcement heading out of it.'
           : 'Write that line without the # signs in front, in bold for example.'));
@@ -558,17 +556,159 @@ function wordingRefusal(text) {
   if (run.count > WORDING_BLANK_RUN) {
     return gateRefuse('WORDING_FILE_BLANK_RUN',
       'The wording file holds ' + run.count + ' blank lines in a row, from line ' + run.at + ', with more '
-      + 'wording below them. The window the file is opened in would show Dan the lines above and then '
-      + 'white space, so his approval of this file would approve nothing. Take the blank lines out, '
+      + 'wording below them. A window the file is opened in shows the lines above and then white '
+      + 'space, so the wording below them would go unread. Take the blank lines out, '
       + 'leaving no more than ' + WORDING_BLANK_RUN + ' blank lines in a row anywhere above the last line of wording.');
   }
   return blockRefusal(extractAnnouncement(WORDING_HEADING + '\n' + raw));
 }
 
-// What the MERGE GATE refuses, beyond what parseEntry refuses on every Mac (the head of this file).
-// Called by hooks/require-changelog-tag.sh and by nothing else: `entry` is parseEntry's answer for
-// the pull request, `body` its description, `scope` what repoScope said about its repository.
-// Returns null when the merge may go ahead, or { code, reason }.
+const AGENTS_TEST = 'must or can agents act differently?';
+const AGENTS_NO_LINE = 'No: <reason>';
+const AGENTS_ANSWER = /^(?:[-*+][ \t]+)?(?:\*\*|__|\*|_)?(yes|no)(?![a-z0-9])[\s:.,;!*_\u2014\u2013-]*(.*)$/i;
+const REASONS_THAT_SAY_NOTHING = ['none', 'nothing', 'no', 'nope', 'na', 'n a', 'reason', 'no reason', 'tbd', 'todo',
+  'not needed', 'no need', 'none needed', 'not applicable', 'not required', 'not relevant', 'see above', 'same', 'x', 'xx', 'xxx'];
+const AGENTS_QUOTED_CHARS = 120;
+const FENCE = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM_FENCE = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]{1,4})(`{3,}|~{3,})(.*)$/;
+const MARKDOWN_LINK = /\[([^\]]*)\]\(\s*<?https?:\/\/[^\s)>]+>?\s*\)/g;
+const BARE_LINK = /<?https?:\/\/[^\s)>\]]+>?/g;
+const LINK_AS_REFERENCE = ' #0 ';
+const HTML_COMMENT_CLOSE = '-'.repeat(2) + '>';
+const HTML_COMMENT = new RegExp(HTML_COMMENT_OPEN + '[\\s\\S]*?' + HTML_COMMENT_CLOSE, 'g');
+const COMMENT_OPENS_LINE = new RegExp('^[ \\t]{0,3}' + HTML_COMMENT_OPEN);
+const ISSUE_REFERENCE = /(?:\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*)?(?:\b[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+/gi;
+
+function indentOf(line) {
+  return /^[ \t]*/.exec(line)[0].length;
+}
+
+function closesFence(line, fence) {
+  const found = FENCE.exec(indentOf(line) >= fence.indent ? line.slice(fence.indent) : line);
+  return found !== null && found[1][0] === fence.mark[0] && found[1].length >= fence.mark.length && isBlank(found[2]);
+}
+
+function endsItemOf(line, fence) {
+  return fence.indent > 0 && !isBlank(line) && indentOf(line) < fence.indent;
+}
+
+function opensFence(line) {
+  const onItem = LIST_ITEM_FENCE.exec(line);
+  const found = onItem === null ? FENCE.exec(line) : onItem.slice(1);
+  if (found === null) return null;
+  if (found[1][0] === '`' && found[2].indexOf('`') !== -1) return null;
+  return { mark: found[1], indent: onItem === null ? 0 : onItem[1].length };
+}
+
+function linesOutsideFencesAndComments(body) {
+  const kept = [];
+  let fence = null;
+  let commented = false;
+  body.split(/\r?\n/).forEach(function (raw) {
+    if (fence !== null && endsItemOf(raw, fence)) fence = null;
+    if (fence !== null) {
+      if (closesFence(raw, fence)) fence = null;
+      return;
+    }
+    let line = raw;
+    if (commented) {
+      const end = line.indexOf(HTML_COMMENT_CLOSE);
+      if (end === -1) return;
+      commented = false;
+      line = line.slice(end + HTML_COMMENT_CLOSE.length);
+    }
+    line = line.replace(HTML_COMMENT, '');
+    const opens = COMMENT_OPENS_LINE.exec(line);
+    if (opens !== null) {
+      const end = line.indexOf(HTML_COMMENT_CLOSE, opens[0].length - 2);
+      if (end === -1) {
+        commented = true;
+        return;
+      }
+      line = line.slice(end + HTML_COMMENT_CLOSE.length);
+    }
+    fence = opensFence(line);
+    if (fence !== null) return;
+    kept.push(line);
+  });
+  return kept;
+}
+
+function extractAgents(body) {
+  if (typeof body !== 'string') return null;
+  const lines = linesOutsideFencesAndComments(body);
+  let heading = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (AGENTS_HEADING.test(lines[i])) { heading = i; break; }
+  }
+  if (heading === -1) return null;
+  for (let i = heading + 1; i < lines.length; i++) {
+    if (ANY_HEADING.test(lines[i])) break;
+    if (!isBlank(lines[i])) return lines[i].trim();
+  }
+  return '';
+}
+
+function reasonSaysNothing(reason) {
+  const plain = reason.replace(MARKDOWN_LINK, '$1' + LINK_AS_REFERENCE).replace(BARE_LINK, LINK_AS_REFERENCE)
+    .replace(ISSUE_REFERENCE, ' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return plain === '' || REASONS_THAT_SAY_NOTHING.indexOf(plain) !== -1;
+}
+
+function agentsAnswer(body) {
+  const line = extractAgents(body);
+  if (line === null) return { says: 'missing', line: '' };
+  if (line === '') return { says: 'empty', line: '' };
+  const answer = AGENTS_ANSWER.exec(line);
+  if (answer === null) return { says: 'other', line: line };
+  if (answer[1].toLowerCase() === 'no') return { says: 'no', line: line, reason: answer[2].trim() };
+  return { says: 'yes', line: line };
+}
+
+function quoted(text) {
+  return '"' + (text.length > AGENTS_QUOTED_CHARS ? text.slice(0, AGENTS_QUOTED_CHARS) + '...' : text) + '"';
+}
+
+function agentsBothWays() {
+  return 'The test to apply is "' + AGENTS_TEST + '" If they need not, write one line under an "## Agents" heading, "'
+    + AGENTS_NO_LINE + '", with the reason in plain words on that same line. If they must or can, write the post for '
+    + 'agents under an "## Announcement" heading first, then relabel this ' + LABEL_PREFIX + ANNOUNCE + '.';
+}
+
+function visibleAgentsRefusal(answer) {
+  const label = LABEL_PREFIX + VISIBLE;
+  if (answer.says === 'missing') {
+    return gateRefuse('AGENTS_MISSING',
+      'This pull request is labeled ' + label + ' in a repository that announces to agents, and its body has no '
+      + '"## Agents" heading, so nothing records whether agents should be told about this change. ' + agentsBothWays());
+  }
+  if (answer.says === 'empty') {
+    return gateRefuse('AGENTS_EMPTY',
+      'The "## Agents" heading in this pull request has no line under it, so it records neither a yes nor a no on '
+      + 'telling agents about this change. ' + agentsBothWays());
+  }
+  if (answer.says === 'yes') {
+    return gateRefuse('AGENTS_YES_WITHOUT_LABEL',
+      'The "## Agents" line in this pull request says yes, and its label (' + label + ') drafts nothing for agents. '
+      + 'A yes is the ' + LABEL_PREFIX + ANNOUNCE + ' label with the post for agents under an "## Announcement" heading: '
+      + 'write the post first, then relabel it. If agents need not act differently after all, change the line to "'
+      + AGENTS_NO_LINE + '".');
+  }
+  if (answer.says === 'other') {
+    return gateRefuse('AGENTS_NOT_AN_ANSWER',
+      'The "## Agents" line in this pull request reads ' + quoted(answer.line) + ', which is neither a yes nor a no on '
+      + 'telling agents about this change. ' + agentsBothWays());
+  }
+  if (reasonSaysNothing(answer.reason)) {
+    return gateRefuse('AGENTS_NO_REASON',
+      'The "## Agents" line in this pull request says No and '
+      + (answer.reason === '' ? 'gives no reason on the same line' : 'gives ' + quoted(answer.reason) + ' as its reason, which says nothing')
+      + ', so nobody reading it later can tell why agents were not told. The answer is the one line under the heading: '
+      + 'a reason on a later line is not read, and a link or a closing reference alone is not a reason. ' + agentsBothWays());
+  }
+  return null;
+}
+
 function gateRefusal(entry, body, scope) {
   const valid = kindsValidFor(scope);
   const announces = valid.indexOf(ANNOUNCE) !== -1;
@@ -584,6 +724,14 @@ function gateRefusal(entry, body, scope) {
       + 'is not in use here. An entry that lost its announceChannel key looks exactly the same as one '
       + 'that never had it, so check which this is with: ' + howToCheckChannel(scope) + '. If this '
       + 'repository does not announce, use one of: ' + labelList(valid) + '.');
+  }
+
+  if (labelKind === ANNOUNCE && agentsAnswer(body).says === 'no') {
+    return gateRefuse('AGENTS_NO_WITH_ANNOUNCE',
+      'This pull request is labeled ' + LABEL_PREFIX + ANNOUNCE + ', which says agents must or can act differently, '
+      + 'and its "## Agents" line says No, so the two contradict each other. If agents should be told, delete the '
+      + '"## Agents" block and keep the label with its post. If they need not be, relabel this ' + LABEL_PREFIX + VISIBLE
+      + ', delete the "## Announcement" block and keep the No with its reason.');
   }
 
   if (!entry || entry.ok !== true) {
@@ -606,6 +754,7 @@ function gateRefusal(entry, body, scope) {
         : 'This repository\'s registry entry names no announcements channel (announceChannel), so '
           + 'that label is not in use here: delete the block.'));
   }
+  if (announces && entry.kind === VISIBLE) return visibleAgentsRefusal(agentsAnswer(body));
   return null;
 }
 
@@ -777,6 +926,7 @@ module.exports = {
   gateRefusal: gateRefusal,
   extractBlock: extractBlock,
   extractAnnouncement: extractAnnouncement,
+  extractAgents: extractAgents,
   normalizeAnnouncement: normalizeAnnouncement,
   blankRunBeforeWording: blankRunBeforeWording,
   announcementHash: announcementHash,
@@ -825,11 +975,10 @@ module.exports = {
 //       reads a wording file, or standard input when the file is named `-`, changes nothing, and
 //       prints {refused, code, reason}: whether the merge gate would refuse a pull request whose
 //       Announcement block is that wording, with the gate's own code and words, or with both null
-//       when it would not (wordingRefusal, claude-config#3846). Run on the wording file BEFORE it
-//       is opened in front of Dan, so he is never asked about wording that cannot merge. Of a file
+//       when it would not (wordingRefusal, claude-config#3846). Run on the wording file BEFORE the
+//       label goes on, so the merge is not refused for wording that cannot merge. Of a file
 //       it also refuses what only a file can hold, each with a code of its own (WORDING_FILE_*): a
-//       heading, and a run of more than two blank lines above wording, which his approval is
-//       refused for. With --body
+//       heading, and a run of more than two blank lines above wording. With --body
 //       the input is a pull request description, judged by the block under its Announcement heading.
 //       It exits 0 for wording the gate takes and 1 for wording it refuses, so a caller that reads
 //       only the status is never told refused wording passed (L184); the answer is printed either

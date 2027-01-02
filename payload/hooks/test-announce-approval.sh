@@ -95,8 +95,9 @@ T="$WORK/none.jsonl"; new_talk "$T"
 r="$(asked "$T" acme/widget "$(hash_text "$POST")")"
 check "R2 wording nobody asked Dan about is not approved" "$([[ "$r" == "no|"* ]] && echo ok || echo "$r")"
 check "R2 the refusal names the repository and that he has not approved this wording" "$([[ "$r" == *"has not approved this wording for acme/widget"* ]] && echo ok || echo "$r")"
-# How to ask him is its own field of the answer, which each hook prints after the reason.
-how="$(printf '{"session_id": "s1", "transcript_path": "%s"}' "$T" | ANNOUNCE_APPROVALS_DIR="$STORE" python3 -B "$LIB" check --repo acme/widget --hash "$(hash_text "$POST")" \
+# How to ask him is its own field of the answer a hook got, which each hook printed after the reason
+# while one asked. The command a session can run no longer gives it (claude-config#6204, below).
+how="$(printf '{"session_id": "s1", "transcript_path": "%s", "hook_event_name": "PreToolUse", "tool_name": "Bash"}' "$T" | ANNOUNCE_APPROVALS_DIR="$STORE" aaf_hook_check "$LIB" acme/widget "$(hash_text "$POST")" \
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["how"], end="")')"
 check "R2 the refusal says how to ask him: the open in BBEdit, the picker, its options and its metadata" "$([[ "$how" == *"--front-window"* && "$how" == *"AskUserQuestion"* && "$how" == *"Approve the wording"* && "$how" == *"Not yet"* && "$how" == *'"source": "changelog-announce"'* ]] && echo ok || echo "$how")"
 check "nothing was written to the record for it" "$([ "$(recorded)" = 0 ] && echo ok || echo "$(recorded) lines")"
@@ -497,8 +498,12 @@ check "#3846 and the same file is approved once the judge answers, so it was the
 # How to ask him names the judge as the step before the file is opened, so a session that follows
 # it never puts wording the merge would refuse in front of him.
 T="$WORK/howto.jsonl"; new_talk "$T"
-how="$(printf '{"session_id": "s1", "transcript_path": "%s"}' "$T" | ANNOUNCE_APPROVALS_DIR="$WORK/store-howto" python3 -B "$LIB" check --repo acme/widget --hash "$(hash_text "$POST")" \
-  | python3 -c 'import json, sys; print(json.load(sys.stdin)["how"], end="")')"
+how="$(python3 -B -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("a", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(m.HOW_TO_ASK, end="")' "$LIB")"
+told="$(printf '{"session_id": "s1", "transcript_path": "%s"}' "$T" | ANNOUNCE_APPROVALS_DIR="$WORK/store-howto" python3 -B "$LIB" check --repo acme/widget --hash "$(hash_text "$POST")" \
+  | python3 -c 'import json, sys; d = json.load(sys.stdin); print(d["why"] + "|" + d["how"], end="")')"
+check "#6204 the check command a session can run asks for no approval, and says nobody approves the wording before the merge" "$([[ "$told" != *"To ask him"* && "$told" != *"AskUserQuestion"* && "$told" != *"when the label goes on"* && "$told" == *"reads the record only"*"nobody approves it beforehand"* ]] && echo ok || echo "$told")"
 check "#3846 how to ask him names the command that judges the wording file" "$([[ "$how" == *"node ~/.claude/hooks/lib/changelog-entry.js announcement-refusal <file>"* ]] && echo ok || echo "$how")"
 check "#3846 as the step after /no-ai-tells and before the file is opened in front of him" "$([[ "$how" == *"/no-ai-tells"*"announcement-refusal"*"--front-window"*"AskUserQuestion"* ]] && echo ok || echo "$how")"
 # D (the review's L1): "refuses nothing" must mean his Approve will count for what the file HOLDS.
@@ -664,6 +669,28 @@ check "a pull request whose issues stay unread is marked unread once" "$([ "$(gr
 used --repo acme/widget --hash "$H" --pr 8 --closes '[{"issue": 14, "milestone": null}]' >/dev/null
 used --repo acme/widget --hash "$H" --pr 8 --unread 'gh gave no answer a third time' >/dev/null
 check "and once they can be read, the line naming them is added, and nothing after it" "$([ "$(grep -c '"pr": 8' "$STORE_USED/record.jsonl")" = 2 ] && grep '"pr": 8' "$STORE_USED/record.jsonl" | tail -n 1 | grep -q '"issue": 14' && echo ok || grep '"pr": 8' "$STORE_USED/record.jsonl")"
+
+echo "wording put back to an earlier one is recorded as the latest (claude-config#6204)"
+STORE_BACK="$WORK/store-back"
+H_EDITED="$(hash_text "$POST edited")"
+back() { ANNOUNCE_APPROVALS_DIR="$STORE_BACK" python3 -B "$LIB" used --repo acme/widget --pr 7 "$@"; }
+back_hashes() { grep '"kind": "used"' "$STORE_BACK/record.jsonl" | python3 -c 'import json, sys
+print(" ".join(json.loads(line)["hash"] for line in sys.stdin if line.strip()))'; }
+back --hash "$H" --closes '[]' >/dev/null
+back --hash "$H_EDITED" --closes '[]' >/dev/null
+r="$(back --hash "$H" --closes '[]')"
+check "wording a pull request goes back to is written again, after the wording in between" "$([[ "$r" == *'"written": true'* ]] && [ "$(back_hashes)" = "$H $H_EDITED $H" ] && echo ok || echo "$r $(back_hashes)")"
+back --hash "$H" --closes '[]' >/dev/null
+back --hash "$H" --unread 'gh gave no answer' >/dev/null
+check "and tried again with that wording it is written no more" "$([ "$(back_hashes)" = "$H $H_EDITED $H" ] && echo ok || back_hashes)"
+back --hash "$H_EDITED" --unread 'gh gave no answer' >/dev/null
+back --hash "$H_EDITED" --unread 'gh gave no answer again' >/dev/null
+back --hash "$H_EDITED" --closes '[{"issue": 12, "milestone": null}]' >/dev/null
+back --hash "$H_EDITED" --closes '[{"issue": 12, "milestone": null}]' >/dev/null
+check "within one wording, unread is written once and the issues once they can be read" "$([ "$(back_hashes)" = "$H $H_EDITED $H $H_EDITED $H_EDITED" ] && tail -n 1 "$STORE_BACK/record.jsonl" | grep -q '"issue": 12' && echo ok || cat "$STORE_BACK/record.jsonl")"
+ANNOUNCE_APPROVALS_DIR="$STORE_BACK" python3 -B "$LIB" used --repo acme/widget --pr 8 --hash "$H" --closes '[]' >/dev/null
+r="$(back --hash "$H_EDITED" --closes '[]')"
+check "another pull request's line in between is not this one's latest" "$([ "$(back_hashes)" = "$H $H_EDITED $H $H_EDITED $H_EDITED $H" ] && echo ok || back_hashes)"
 
 echo "the listing is scoped to one repository's pull request when asked (claude-config#4723)"
 used --repo other/thing --hash "$H" --pr 7 --closes '[]' >/dev/null
