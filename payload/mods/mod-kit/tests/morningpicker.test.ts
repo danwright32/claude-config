@@ -214,11 +214,11 @@ test('#6043: an answer that twelve pairs of rows could each be read two ways, wi
   takesUnder({ times: 8, leastRounds: 7, yardstick: reading(q('Tick each.', each)), subject: reading(q('Tick each.', [...each, ...pairs.map(([left, right]) => `${left}, ${right}`)])) })
 })
 
-test('#6043: over four rows whose labels are one word said 2, 4, 8 and 16 times with commas between, twenty answers of 41 such words are read in under 4 times as long as forty answers of 21', () => {
+test('#6043: over four rows whose labels are one word said 2, 4, 8 and 16 times with commas between, four answers of 400 such words are read in under 4 times as long as forty answers of 40', () => {
   const said = (times: number): string => Array.from({ length: times }, () => 'w').join(', ')
   const of = q('Tick each.', [2, 4, 8, 16].map(said))
   const reading = (words: number, copies: number) => () => () => {
     for (let copy = 0; copy < copies; copy++) expect(ticksIn(of, { [of.question]: said(words) })).toEqual(typedAs(said(words)))
   }
-  takesUnder({ times: 4, leastRounds: 7, yardstick: reading(21, 40), subject: reading(41, 20) })
+  takesUnder({ times: 4, leastRounds: 7, yardstick: reading(40, 40), subject: reading(400, 4) })
 })
