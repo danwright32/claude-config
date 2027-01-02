@@ -45,6 +45,7 @@ export type StepsStep = {
   /** Drawn with no Done (#3770): the step is done by an act that ends the session, so a press could only start a turn. */
   isNoDone?: boolean
   isQuestion?: boolean
+  wholeQuestion?: string
   isAskPassed?: boolean
   passedOn?: { needs: 'he-asked' | 'tool-asked'; quote: string }
   isDrawn?: boolean

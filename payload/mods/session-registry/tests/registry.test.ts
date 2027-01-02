@@ -2025,12 +2025,76 @@ test("a look for this session's own process record that could not be made says n
   expect(w.transcript).toEqual([])
 })
 
-test("a Mac where Claude Code's folder of process records has never been says nothing in the transcript (#6115)", withConsumer, async ($, on) => {
+const FOLDER_GONE = `Claude Code's folder of records of running sessions, ${PROCESSES}, is not there`
+type LookFinds = 'gone' | 'not in it' | 'there' | 'no ps' | 'EIO: the disk did not answer' | 'EACCES' | 'ENOTDIR'
+const FAR_PAST_LAST_LOOK = 10 * MIN
+for (const [what, finds, said] of [
+  ['is gone at both of the first two looks', ['gone', 'gone'], { at: 2, line: FOLDER_GONE }],
+  ['is gone at one look and back at the next', ['gone', 'there'], null],
+  ['is gone at one look and the four after it fail', ['gone', 'EIO: the disk did not answer', 'no ps', 'EIO: the disk did not answer', 'no ps'], null],
+  ['is gone at two looks with a failed one between', ['gone', 'EIO: the disk did not answer', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is gone at two looks with one between that ps did not answer', ['gone', 'no ps', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is there without the session at one look and gone at the next two', ['not in it', 'gone', 'gone'], { at: 3, line: FOLDER_GONE }],
+  ['is gone at one look and there without the session at the next two', ['gone', 'not in it', 'not in it'], { at: 3, line: UNRECORDED }],
+  ['is there without the session, then gone, then there with it', ['not in it', 'gone', 'there'], null],
+  ['may not be read at any look', ['EACCES', 'EACCES', 'EACCES', 'EACCES', 'EACCES'], null],
+  ['is a file at every look', ['ENOTDIR', 'ENOTDIR', 'ENOTDIR', 'ENOTDIR', 'ENOTDIR'], null],
+] as [string, LookFinds[], { at: number; line: string } | null][]) {
+  test(`what a session says at its start where Claude Code's folder of process records ${what} (#6157)`, withConsumer, async ($, on) => {
+    const opts: WorldOpts = { isUnrecorded: true, ps: running }
+    const w = world(on, opts)
+    await start($)
+    await w.clock.advance(1)
+    const linesAfterEachLook: number[] = []
+    for (const found of finds) {
+      delete w.files[`${PROCESSES}/41.json`]
+      opts.ps = found === 'no ps' ? { exitCode: 1, stdout: '' } : running
+      if (found === 'there') w.touch(`${PROCESSES}/41.json`, processOf('s1'))
+      else if (found === 'no ps') w.touch(`${PROCESSES}/41.json`, processOf('older'))
+      else if (found === 'gone') w.failList(PROCESSES, 'ENOENT')
+      else if (found !== 'not in it') w.failList(PROCESSES, found)
+      await w.clock.advance(MIN)
+      linesAfterEachLook.push(w.transcript.length)
+    }
+    await w.clock.advance(FAR_PAST_LAST_LOOK)
+    expect(linesAfterEachLook).toEqual(finds.map((_, i) => (said !== null && i + 1 >= said.at ? 1 : 0)))
+    expect(w.transcript.length).toBe(said === null ? 0 : 1)
+    if (said !== null) expect(w.transcript[0]).toContain(said.line)
+    expect(looksOf(w)).toBe(finds.length)
+  })
+}
+
+test("a session that said Claude Code's folder of process records is gone names what follows and what to do, and does not say it again when its start fires again (#6157)", withConsumer, async ($, on) => {
   const w = world(on, { isUnrecorded: true })
-  w.failList(PROCESSES, ...Array<string>(6).fill('ENOENT: no such folder'))
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
   await start($)
-  await w.clock.advance(10 * MIN)
-  expect(looksOf(w)).toBe(5)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(w.transcript.length).toBe(1)
+  expect(w.transcript[0]).toContain('sleep mode hands out no new issues')
+  expect(w.transcript[0]).toContain('If the next new session says this too, ask it to file an issue on claude-config.')
+  expect(w.own()).toMatchObject({ extra: { 'session-registry': { saidUnrecorded: true } } })
+  await start($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(w.transcript.length).toBe(1)
+  expect(looksOf(w)).toBe(2)
+})
+
+test("a mod loaded afresh in a session that has said its line does not say Claude Code's folder of process records is gone (#6157)", withConsumer, async ($, on) => {
+  const said = recOf('s1', { lastSeen: NOW - MIN, extra: { 'session-registry': { saidUnrecorded: true } } })
+  const w = world(on, { files: { [`${DIR}/s1.json`]: said }, isUnrecorded: true })
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
+  await start($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(looksOf(w)).toBe(2)
+  expect(w.transcript).toEqual([])
+})
+
+test("a headless session says nothing where Claude Code's folder of process records is gone (#6157)", withConsumer, async ($, on) => {
+  const w = world(on, { isUnrecorded: true })
+  w.failList(PROCESSES, ...Array<string>(20).fill('ENOENT'))
+  await startHeadless($)
+  await w.clock.advance(FAR_PAST_LAST_LOOK)
+  expect(looksOf(w)).toBe(0)
   expect(w.transcript).toEqual([])
 })
 

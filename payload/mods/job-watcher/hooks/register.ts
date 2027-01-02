@@ -116,7 +116,7 @@ const noticesFact = ($: EngineInterface): Fact<WatcherNotice[]> => ({
   get: () => $.state.get({ plugin: 'job-watcher', key: 'notices' }),
   set: (value, ifVersion) => $.state.set({ plugin: 'job-watcher', key: 'notices' }, value, { ifVersion }),
 })
-const agentsFact = ($: EngineInterface): Fact<Record<string, AgentSeen>> => ({
+const agentsFact = ($: EngineInterface): Fact<Record<string, Seen>> => ({
   key: 'agents',
   get: () => $.state.get({ plugin: 'job-watcher', key: 'agents' }),
   set: (value, ifVersion) => $.state.set({ plugin: 'job-watcher', key: 'agents' }, value, { ifVersion }),
@@ -164,7 +164,7 @@ const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'obj
 const startersOf = recordOf<string>('agent that started each background task', x => typeof x === 'string')
 const refusalsOf = recordOf<number>('count of refused stops', x => Number.isInteger(x) && (x as number) >= 0)
 const cutStopsOf = recordOf<number>('count of answers to stops refused unchecked', x => Number.isInteger(x) && (x as number) >= 0)
-const seenOf = recordOf<AgentSeen>('last sign of life of an agent', x => isRecord(x) && typeof x.at === 'number' && typeof x.inFlight === 'number' && typeof x.told === 'boolean')
+const seenOf = recordOf<Seen>('last sign of life of an agent', x => isRecord(x) && typeof x.at === 'number' && typeof x.inFlight === 'number' && typeof x.told === 'boolean')
 const watchesOf = recordOf<JobWatch>(
   'measure of a job',
   x =>
@@ -301,10 +301,6 @@ const setTurn = async ($: EngineInterface, turn: 'idle' | 'busy') => {
 }
 let toldUnpublished = false
 let toldClockFailed = false
-// #759: each background agent's last sign of life, from its own tool calls (the transcript a loop
-// writes moves exactly when one starts or finishes), in $.state (#1703). quiet past QUIET_MS while
-// listed as running is told to this session once, until the agent moves again. 20 minutes is longer
-// than any single test run here (the issue's window).
 type Seen = AgentSeen
 const QUIET_MS = 20 * 60_000
 let toldAgentsUnlisted = false
@@ -755,12 +751,29 @@ const lookSafely = async ($: EngineInterface) => {
 type Listed = { id: string; description?: string; name?: string; type?: string; status: string }
 const nameOf = (a: Listed | undefined): string => a?.description?.trim() || a?.name?.trim() || a?.type?.trim() || 'a background agent'
 const mins = (ms: number) => Math.round(ms / 60_000)
+const secondsSaid = (ms: number) => {
+  const seconds = Math.max(0, Math.round(ms / 1000))
+  return `${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
+}
 
-// #759: each running agent listed by Claude Code is judged by its own last sign of life, never by
-// being listed (L106: a list entry says only that it exists). One quiet past QUIET_MS is told to this
-// session once, naming it, how long, and the last tool call it started and whether that returned.
-// An agent first seen here is dated from now. Its last sign of life is in $.state (#1703), so a
-// reload neither dates it afresh nor forgets that its quiet spell was said.
+const CLAIM_TAKEN_FOR_STOPPED_AFTER_MS = 2 * TICK_MS
+type GuardClaim = { step: string; at: number }
+const isGuardClaim = (x: unknown): x is GuardClaim => isRecord(x) && typeof x.step === 'string' && typeof x.at === 'number'
+let workerStartedAt: number | undefined
+const claimsMoving = async (read: () => Promise<{ value: unknown }>, log: (text: string) => void, now: number): Promise<(agentId: string) => GuardClaim | undefined> => {
+  let claiming: unknown
+  try {
+    claiming = (await read()).value
+  } catch (err) {
+    log(`job-watcher: could not read which claims the bigger is better guard has under way, so an agent waiting on one reads as quiet: ${message(err)}`)
+  }
+  return agentId => {
+    const claim = isRecord(claiming) ? claiming[agentId] : undefined
+    const isMoving = isGuardClaim(claim) && workerStartedAt !== undefined && claim.at >= workerStartedAt && now - claim.at < CLAIM_TAKEN_FOR_STOPPED_AFTER_MS
+    return isMoving ? claim : undefined
+  }
+}
+
 const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
   let agents: Listed[]
   try {
@@ -774,6 +787,11 @@ const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
     }
     return
   }
+  const claimMovingFor = await claimsMoving(
+    () => $.state.get({ plugin: 'bigger-is-better', key: 'claiming' } as never),
+    text => $.ui.log(text, { to: 'debug' }),
+    now,
+  )
   if (!live()) return
   // Live: every agent the list names as not ended, and any it does not name (a workflow's agent)
   // that has made a call within QUIET_MS, so its jobs stay its own between its calls (lessons
@@ -797,7 +815,11 @@ const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
           if (a.status !== 'running') {
             s.at = now
             s.told = false
-          } else if (now - s.at >= QUIET_MS) s.told = true
+            delete s.toldWaiting
+          } else if (now - s.at >= QUIET_MS) {
+            if (claimMovingFor(a.id) === undefined) s.told = true
+            else s.toldWaiting = true
+          }
         }
         return next
       },
@@ -811,17 +833,23 @@ const lookAtAgents = async ($: EngineInterface, now: number, live: Live) => {
     }
     return
   }
-  // Said once a spell: told by this look, and not by an earlier one.
   for (const a of agents) {
     const s = seen.after[a.id]
-    if (!s || a.status !== 'running' || !s.told || seen.before[a.id]?.told) continue
+    const before = seen.before[a.id]
+    if (!s || a.status !== 'running' || before?.told) continue
+    const isNewlyWaiting = !s.told && s.toldWaiting === true && before?.toldWaiting !== true
+    if (!s.told && !isNewlyWaiting) continue
     const quietMs = now - s.at
     const last = s.lastTool === undefined
       ? 'none of its tool calls has been seen since the watcher started'
       : s.inFlight > 0
         ? `the last one it started, ${s.lastTool}, started ${mins(now - (s.startedAt ?? s.at))} minutes ago and has not finished`
         : `the last one it started, ${s.lastTool}, finished ${mins(quietMs)} minutes ago`
-    await say($, undefined, `Background agent "${nameOf(a)}" (${a.id}) has been quiet for ${mins(quietMs)} minutes: no tool call of its has started or finished in that time, and ${last}. It is listed as running but may be hung: read its transcript, or stop it with TaskStop if it is.`, true)
+    const quiet = `Background agent "${nameOf(a)}" (${a.id}) has been quiet for ${mins(quietMs)} minutes: no tool call of its has started or finished in that time, and ${last}.`
+    const claim = claimMovingFor(a.id)
+    if (isNewlyWaiting && claim !== undefined)
+      await say($, undefined, `${quiet} It is waiting on the bigger is better guard (${claim.step}), which last moved ${secondsSaid(now - claim.at)} ago, so leave it running: you are told if the guard stops moving.`)
+    else await say($, undefined, `${quiet} It is listed as running but may be hung: read its transcript, or stop it with TaskStop if it is.`, true)
   }
 }
 
@@ -892,6 +920,7 @@ const stamp = async ($: EngineInterface, agentId: string, started: string | unde
         const s = all[agentId] ?? { at: now, inFlight: 0, told: false }
         s.at = now
         s.told = false
+        delete s.toldWaiting
         if (started !== undefined) {
           s.lastTool = started
           s.startedAt = now
@@ -1761,15 +1790,19 @@ export const register: Register = on => {
         }
       })
     }
-    // The running agents gone quiet past QUIET_MS (#759), for the status bar to name.
     const agents: Jobs['agents'] = async () => {
       const now = await built.clock.now()
       const listed = (await built.agent.list()) as Listed[]
       // Refuses when the record cannot be read, as when the list cannot (#1703).
       const seen = seenOf((await built.state.get({ plugin: 'job-watcher', key: 'agents' })).value)
+      const claimMovingFor = await claimsMoving(
+        () => built.state.get({ plugin: 'bigger-is-better', key: 'claiming' } as never),
+        text => built.ui.log(text, { to: 'debug' }),
+        now,
+      )
       return listed.flatMap(a => {
         const s = seen[a.id]
-        return a.status === 'running' && s && now - s.at >= QUIET_MS ? [{ name: nameOf(a), quietMs: now - s.at }] : []
+        return a.status === 'running' && s && now - s.at >= QUIET_MS && claimMovingFor(a.id) === undefined ? [{ name: nameOf(a), quietMs: now - s.at }] : []
       })
     }
     return { ...built, jobs: { list, agents } }
@@ -1781,6 +1814,7 @@ export const register: Register = on => {
   // starters, refusals, turn and measures an earlier copy recorded, and a new process starts with
   // none. The measures are cached here again from $.state.
   on('session.start', async ($, e, next) => {
+    workerStartedAt = await $.clock.now().catch(() => undefined)
     await loadWatch($)
     turnHere = undefined
     startedHere.clear()

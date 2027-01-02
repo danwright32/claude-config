@@ -3,7 +3,7 @@ import { cutOwn, watchesOnly } from './mod-kit/hold.ts'
 import { cutPasses } from './mod-kit/cutpass.ts'
 import type { ManualSteps, StepsCard, StepsHeldRecord, StepsPaneId, StepsStep } from '../types/index.d.ts'
 import { holderOf, standsDown, type Holder, type OwnedStep } from './mod-kit/stepowner.ts'
-import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, isAskedByStep, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS } from './card.ts'
+import { cardFrom, cardLines, carriedIn, carriedNote, donePrompt, DROPPED_AFTER_MS, emptiedBy, finish, fold, held as heldFor, heldNote, heldSteps, isAskedByStep, keepAdded, keepFinished, keepsSame, keptOf, nextStep, openStep, isQuestionRow, QUESTION_HEADING, settled, stepsOnly, withStep, paneColumns, pinnedBy, pressed, putBack, sent, stepsReported, unheld, untoldSteps, VERDICTS, wholeTitle } from './card.ts'
 import type { DrawnAt, StepsVerdict } from './card.ts'
 import { ASKED_PANE, FOLLOW_MS, follow, PANES, UNASKED_PANE } from './place.ts'
 import { clearTurnPages, notePinned, pagesAtStop, registerPages } from './pages.ts'
@@ -322,10 +322,10 @@ const drawnAt = async ($: EngineInterface): Promise<DrawnAt> => {
 }
 
 const noteDrawn = async ($: EngineInterface, card: StepsCard): Promise<void> => {
-  const titles = new Set(card.steps.filter(s => isQuestionRow(s) && !s.finished && s.isDrawn !== true).map(s => s.title))
+  const titles = new Set(card.steps.filter(s => isQuestionRow(s) && !s.finished && s.isDrawn !== true).map(wholeTitle))
   if (!titles.size) return
   try {
-    await change($, held => ({ card: held === null ? held : { ...held, steps: held.steps.map(s => (isQuestionRow(s) && titles.has(s.title) ? { ...s, isDrawn: true } : s)) }, out: undefined }))
+    await change($, held => ({ card: held === null ? held : { ...held, steps: held.steps.map(s => (isQuestionRow(s) && titles.has(wholeTitle(s)) ? { ...s, isDrawn: true } : s)) }, out: undefined }))
   } catch (err) {
     $.ui.log(`Manual steps could not record that the steps card was drawn with a question to Dan on it, so a message from him does not take the question off: ${message(err)}`)
   }
@@ -946,7 +946,10 @@ const holdOf = (card: StepsCard) => (!card.isCarried ? ('shown' as const) : card
 
 type Pinned = { value: Awaited<ReturnType<ManualSteps['add']>>; deny?: undefined } | { deny: string; value?: undefined }
 
-const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0], mark: Pick<StepsStep, 'isQuestion'> = {}): Promise<Pinned> => {
+const isSameRow = (one: StepsStep, other: StepsStep): boolean =>
+  isQuestionRow(one) && isQuestionRow(other) ? isSameQuestion(wholeTitle(one), wholeTitle(other)) : wholeTitle(one) === wholeTitle(other)
+
+const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0], mark: Pick<StepsStep, 'isQuestion' | 'wholeQuestion'> = {}): Promise<Pinned> => {
   if (!interactive) return { value: { isShown: false, reason: 'this session has nobody at its prompt' } }
   const made = cardFrom({ heading: e.heading, steps: [{ ...e.step, checked: 'not-done' }] })
   if ('refusal' in made) return { deny: made.refusal }
@@ -961,7 +964,7 @@ const pinStep = async ($: EngineInterface, e: Parameters<ManualSteps['add']>[0],
   }
   const how = await change($, card => {
     if (!card || nextStep(card) === undefined) return { card: { ...made.card, steps: [added] }, out: 'shown' as const }
-    if (card.steps.some(s => !s.finished && s.title === added.title)) return { card, out: holdOf(card) }
+    if (card.steps.some(s => !s.finished && isSameRow(s, added))) return { card, out: holdOf(card) }
     return { card: withStep(card, added, made.card.heading), out: holdOf(card) }
   })
   if (how === HELD_UNCHECKED) return { value: { isShown: false, held: HELD_UNCHECKED, reason: CARRIED_HELD } }
@@ -986,7 +989,7 @@ const pinQuestion = async ($: EngineInterface, question: string): Promise<void> 
     return
   }
   const step = { title: clipped(question, QUESTION_TITLE_MAX), location: QUESTION_PLACE, sessionOnly: true, noDone: true }
-  const pinned = await pinStep($, { heading: QUESTION_HEADING, step }, { isQuestion: true })
+  const pinned = await pinStep($, { heading: QUESTION_HEADING, step }, { isQuestion: true, wholeQuestion: question })
   if (pinned.deny === undefined && pinned.value.isShown) return
   const why = pinned.deny ?? pinned.value.reason ?? 'the card gave no reason'
   const isKeptUnseen = pinned.deny === undefined && pinned.value.held !== undefined
@@ -1348,7 +1351,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined || r.deny !== undefined || r.isError === true || !interactive) return r
     if (askFault(e as unknown as Record<string, unknown>) !== undefined) return r
     const answered = answeredIn(r.result)
-    if (answered.length) await dropQuestions($, row => answered.some(asked => isAbout(row.title, asked)))
+    if (answered.length) await dropQuestions($, row => answered.some(asked => isAbout(wholeTitle(row), asked)))
     return r
   }).catch(watchesOnly)
 
