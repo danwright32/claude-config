@@ -1417,6 +1417,31 @@ has "and what it could not read anywhere carries none (#4931)" "look|||Not check
 has "a claim given back carries its repository (#4931)" "look|cccc3333|o/planner|o/planner#5 was given back by cccc3333" "$G73"
 has "a save carries the one repository its session worked in (#4931)" "look|cccc3333|o/planner|Save waiting for you: Name the file." "$G73"
 
+quiet_night g5968 40 no
+MADE_UP="SAMPLEVALUE-123"
+{
+  echo '{"v":1,"kind":"claim","at":'"$((SINCE + 610000))"',"by":"aaaa1111","repo":"o/planner","issue":7,"generation":"g5968"}'
+  echo '{"v":1,"kind":"confirmation","at":'"$((SINCE + 620000))"',"by":"aaaa1111","cwd":"/r/repo","service":"claude.ai Supabase","tools":["execute_sql"],"message":"Confirm DROP '"$MADE_UP"'","statement":"drop function a(); -- '"$MADE_UP"'","text":"'"$MADE_UP"'","generation":"g5968"}'
+  echo '{"v":1,"kind":"confirmation","at":'"$((SINCE + 680000))"',"by":"aaaa1111","service":"claude.ai Supabase","tools":["execute_sql","apply_migration"],"generation":"g5968"}'
+  echo '{"v":1,"kind":"confirmation","at":'"$((SINCE + 740000))"',"by":"cccc3333","service":"claude.ai  Supabase","tools":[],"generation":"g5968"}'
+  echo '{"v":1,"kind":"confirmation","at":'"$((SINCE + 800000))"',"by":"cccc3333","service":7,"tools":"execute_sql '"$MADE_UP"'","generation":"g5968"}'
+} >> "$WORK/g5968/.claude/state/sleep/notes/g5968.jsonl"
+NOW=$WOKE HOME="$WORK/hm" SLEEP_REPORT_NOW_MS=$WOKE python3 "$PY" render --record "$WORK/g5968/.claude/state/sleep/ended/g5968.json" --final >/dev/null 2>&1
+G5968="$(needs_rows "$WORK/g5968/.claude/state/sleep/notes/g5968.needs.json")"
+G5968_WRITTEN="$(cat "$WORK/g5968/.claude/state/sleep/notes/g5968.needs.json" "$WORK/g5968/.claude/state/sleep/notes/g5968.report.md" "$WORK/g5968/.claude/state/sleep/reports/g5968/"* 2>/dev/null)"
+has "a confirmation a connected service asked for overnight is handed to the morning with the service, the tool, the time, the session and the issue it held (#5968)" \
+  "look|aaaa1111|o/planner|claude.ai Supabase asked for its own confirmation of execute_sql at 11:52 PM ET, and sleep mode declined it. Nothing ran (session aaaa1111, while o/planner#7 was being worked)." "$G5968"
+has "with two calls open to the service both are named, and it says it is not known which (#5968)" \
+  "look|aaaa1111|o/planner|claude.ai Supabase asked for its own confirmation at 11:53 PM ET while 2 calls to it were open (execute_sql and apply_migration), and sleep mode declined it. Which call it was for is not known, and that one did not run (session aaaa1111, while o/planner#7 was being worked)." "$G5968"
+has "with no call open the service is named alone, by a session that held no issue (#5968)" \
+  "look|cccc3333||claude.ai Supabase asked for its own confirmation at 11:54 PM ET, and sleep mode declined it. No open call to it was found, so the call it was for is not known, and nothing ran (session cccc3333)." "$G5968"
+has "a note whose service is no text and whose tools are no list names neither (#5968)" \
+  "look|cccc3333||A connected service asked for its own confirmation at 11:55 PM ET, and sleep mode declined it. No open call to it was found, so the call it was for is not known, and nothing ran (session cccc3333)." "$G5968"
+has "the whole night's report lists it under Needs a look (#5968)" "- claude.ai Supabase asked for its own confirmation of execute_sql at 11:52 PM ET" "$G5968_WRITTEN"
+lacks "nothing the service or the statement said is written to the rows or to any report, whatever field of the note held it (#5968)" "$MADE_UP" "$G5968_WRITTEN"
+lacks "and a confirmation is no unknown kind of note, whose fields would be printed whole (#5968)" "confirmation from" "$G5968_WRITTEN"
+has "the made up value was in the notes the report was built from (#5968)" "$MADE_UP" "$(cat "$WORK/g5968/.claude/state/sleep/notes/g5968.jsonl")"
+
 # ---- the report leads with the night's merges that deploy, and how each deploy ended (#4920) ----
 # Sleep mode keeps one folder a night of the merges it let through where a merge deploys
 # (mods/scope-modes/hooks/deploynight.ts). The rows are that file's nightReport, asked through

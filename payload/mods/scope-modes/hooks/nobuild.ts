@@ -174,37 +174,51 @@ const wranglerReads = (a: string[]): boolean =>
 
 const SUPABASE_DATABASE_CHANGES = ['db push', 'migration up']
 export const SUPABASE_VALUED: ReadonlySet<string> = new Set(['--workdir', '--profile', '--output', '-o', '--output-format', '--dns-resolver', '--network-id', '--db-url', '--password', '-p', '--schema', '-s', '--project-ref', '--version', '--file', '-f'])
-const supabaseRead = (a: readonly string[]): { path: string[]; flags: string[] } => {
-  const path: string[] = []
+const supabaseFlags = (a: readonly string[]): string[] => {
   const flags: string[] = []
   let taken = -1
   for (const [i, w] of a.entries()) {
     if (i === taken) continue
-    if (w === '--') {
-      path.push(...a.slice(i + 1))
-      break
-    }
-    if (!isFlag(w)) path.push(w)
-    else {
-      flags.push(w)
-      if (SUPABASE_VALUED.has(w)) taken = i + 1
-    }
+    if (w === '--') break
+    if (!isFlag(w)) continue
+    flags.push(w)
+    if (SUPABASE_VALUED.has(w)) taken = i + 1
   }
-  return { path, flags }
+  return flags
 }
-export const supabaseReadings = (a: readonly string[]): string[][] => [supabaseRead(a).path, a.filter((w, i) => !isFlag(w) && a[i - 1] !== '--workdir')]
+type Reading = { seen: readonly string[]; skips: boolean }
+const ALWAYS_TAKES_NEXT = '--workdir'
+export const readEitherWay = (args: readonly string[], paths: readonly (readonly string[])[]): string | undefined => {
+  let readings: Reading[] = [{ seen: [], skips: false }]
+  for (const w of args) {
+    const next = new Map<string, Reading>()
+    const keep = (seen: readonly string[], skips: boolean) => next.set(`${skips} ${seen.join(' ')}`, { seen, skips })
+    for (const { seen, skips } of readings) {
+      if (skips) keep(seen, false)
+      else if (isFlag(w)) {
+        if (w !== ALWAYS_TAKES_NEXT) keep(seen, false)
+        if (w !== '--' && !w.includes('=')) keep(seen, true)
+      } else {
+        const now = [...seen, w]
+        const open = paths.filter(path => now.every((word, i) => path[i] === word))
+        if (open.some(path => path.length === now.length)) return now.join(' ')
+        if (open.length) keep(now, false)
+      }
+    }
+    readings = [...next.values()]
+  }
+  return undefined
+}
 const dryRunIn = (flags: string[]): boolean => flags.reduce((dry, w) => (w === '--dry-run' ? true : w.startsWith('--dry-run=') ? /^(?:1|t|true)$/i.test(w.slice('--dry-run='.length)) : dry), false)
+const OTHER_SUPABASE_DEPLOYS = [['db', 'reset'], ['functions', 'deploy'], ['secrets', 'set']]
+const spellingsOf = (sub: string): string[][] => [sub.split(' '), sub.replace(/^migration /, 'migrations ').split(' ')]
 const supabaseDatabaseChange = (a: string[]): string | undefined => {
-  const { flags } = supabaseRead(a)
+  const flags = supabaseFlags(a)
   if (flags.some(w => w === '--help' || w === '-h')) return undefined
   const dry = dryRunIn(flagWords(a)) && dryRunIn(flags)
-  return supabaseReadings(a)
-    .map(words => words.slice(0, 2).join(' ').replace(/^migrations /, 'migration '))
-    .find(sub => SUPABASE_DATABASE_CHANGES.includes(sub) && !(sub === 'db push' && dry))
+  return SUPABASE_DATABASE_CHANGES.find(sub => !(sub === 'db push' && dry) && readEitherWay(a, spellingsOf(sub)) !== undefined)
 }
-const supabaseDeploys = (a: string[]): boolean =>
-  supabaseDatabaseChange(a) !== undefined ||
-  supabaseReadings(a).some(([group, sub]) => (group === 'db' && sub === 'reset') || (group === 'functions' && sub === 'deploy') || (group === 'secrets' && sub === 'set'))
+const supabaseDeploys = (a: string[]): boolean => supabaseDatabaseChange(a) !== undefined || readEitherWay(a, OTHER_SUPABASE_DEPLOYS) !== undefined
 
 export const DEPLOYERS: Record<string, (args: string[]) => boolean> = {
   wrangler: a => !wranglerReads(a),

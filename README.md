@@ -16119,8 +16119,9 @@ call, as `db-write-ask.sh` does for database writes. The rule is `hooks/lib/conn
 - The question names the connector, the tool, what it does by its name, and what it was called
   with (the first 300 characters).
 - While sleep mode is on the call is refused, with the reason, and nothing is asked. An ask
-  alone would not hold at night: sleep mode refuses only the connector calls in its four bans, and
-  answers an enrolled session's own permission prompt yes for every other one (#4583).
+  alone would not hold at night: sleep mode refuses the connector calls in its four bans and
+  the Supabase connector's three that can add to the bill (#6074), and answers an enrolled
+  session's own permission prompt yes for any other call to these three servers (#4583).
 - What it cannot read it asks about, or refuses at night: a name on one of these servers with no
   tool after it; a payload that is not a tool call whose text names a tool the rule asks about, or
   names one of the three connectors anywhere but in a tool name it holds whole, since a whole name
@@ -22853,7 +22854,8 @@ notes a save rather than asking); the turn end sound (`hooks/turn-end-sound.sh`)
 reflection and issue review, the PR quiz, the lesson fan out notice and claude-sync's desktop alert
 (written to its log instead) all stand down. `tests/test-sleep-silence.sh` derives every route that
 can reach Dan (settings hooks on turn end and waiting events, every mod's notifier, sound, question
-and classic Stop, Notification or PermissionRequest hook, claude-sync's `notify`) and fails on one
+and classic Stop, Notification, PermissionRequest or Elicitation hook, claude-sync's `notify`)
+and fails on one
 that neither reads the sleep record nor sits on its exempt list with a reason. It also keeps a
 recorded list of the routes that read it, held both ways, so one that is no longer found, or no
 longer reads it, fails by name until the list changes in the same pull request (#3411). It then
@@ -22946,7 +22948,9 @@ allowed, and everything else was refused; about 300 calls were refused in 30 day
 Since #4583 it is a list of what is banned, the same in every repository, and everything not on it
 goes ahead, code the reader cannot follow included. The four bans are in `hooks/nightbans.ts`: a
 message to a person (Slack drafts allowed), a force push or the delete of an unmerged branch, a
-change to a password or key, and a delete, archive, disable or pause in an outside service. A
+change to a password or key, and a delete, archive, disable or pause in an outside service. Beside
+them it refuses three calls of the Supabase connector by name, the ones that make or wake a paid
+database, and the typed commands that do the same (#6074, below). A
 connector's tool is judged by the words of its own name and a pause its input carries, and a
 service's command line tool by its verb. Each call's commands are expanded once
 (`expandCommands`), and the bans, the admin merge judge and the merge and deploy lists all judge
@@ -25890,7 +25894,10 @@ once ("scope modes could not check whether this turn may end") and lets the next
 it cannot check that either, saying so. Its hook at a permission prompt, cut while Dan is asleep
 and the session is one of the night's workers, denies the prompt rather than leave it waiting
 until morning, leaves every other prompt as it was, and never approves one. Its hook at a refused
-permission, cut while asleep, still keeps the refused call from being run again. None of the four
+permission, cut while asleep, still keeps the refused call from being run again. Its hook at a
+connected service's own confirmation (`classic.Elicitation`, #5968), an event the check does not
+hold, has a catch through `neverThrows` all the same: cut while the session is one of the night's
+workers it declines the confirmation, and it answers nothing for any other session. None of the five
 has been cut in a live session: they are read in the test engine. The list of hooks owed a catch
 is still inside the check (`CATCH_OWED` in `tools/lib/ts_source.py`) and holds no entry:
 `python3 -I tools/lib/ts_source.py owed-list` prints it, and the check's suite fails any entry put
@@ -26180,6 +26187,63 @@ only in the morning. `supabase db reset` aimed at a live database (`--linked`, h
 or `--db-url`) is refused, because it empties it. A word after a bare `--` is no flag, so a `--local`,
 `--dry-run` or `--help` written there lifts no ban.
 
+**The Supabase connector's calls that deploy or can add to the bill** (#6074). Its
+`deploy_edge_function` is held to tonight's lists as a typed `supabase functions deploy` is, by
+the same reader (`policyOf` and `refusalOf` in `hooks/mergedeploy.ts`, the lists the sleep record
+carries from `mods/sleep-repos.local.json`), so there is one list and one rule. The repository is
+the one of the folder the session or the agent sending it is in, as for the connector's database
+changes: the deploy runs where that repository is listed `mayDeploy`, and is refused where it is
+listed `mergeOnly`, waits tonight, has no entry or cannot be told, in the words the typed deploy
+gets, then kept for the morning. Its `create_branch`, `create_project` and `restore_project` make
+or wake a database that is paid for, so each is refused at night in every session and every
+repository, at the call and at its permission prompt, in words that say it can add to the bill
+and waits for the morning. These are named by the server (any whose name holds `supabase`: the
+claude.ai connector, a plugin's, a project's own) and the tool's exact name (`connectorBan` and
+`connectorDeploy` in `hooks/nightbans.ts`), so GitHub's `create_branch`, Linear's `create_project`
+and the connector's own reads (`list_projects`, `get_cost`, `list_edge_functions`) go ahead. By
+day none of the four is changed. A deploy or a paid create on another service's connector is not
+read: only these four names are. The typed commands that make or wake a paid database are refused
+in the same words (`serviceBan` in that file): `supabase projects create`,
+`supabase branches create`, `supabase branches unpause` and `supabase bootstrap`, which makes a
+project, whether typed plainly, through `npx`, or with flags in front of the words or between
+them. A flag may or may not take the word after it (`supabase projects --region us-east-1 create`
+runs as the create), so the command is read both ways for each flag and refused where any
+reading is one of the four; `--workdir` alone always takes its value. The same reading finds
+`supabase db reset` behind a flag such as `--last 2`. Only `--help`
+lets one through, since `--local` and `--dry-run` mean nothing to them, and only where no flag
+sits right before it: a flag may take it for its value, so `--db-password --help` sets a password
+and asks for no help. `supabase projects list`,
+`supabase branches list` and `supabase branches get` go ahead, and by day nothing changes.
+What counts as a deploy or a database change is read the same way, by day and by night
+(`readEitherWay` in `hooks/nobuild.ts`, one copy for both files): `supabase functions --jobs 2
+deploy hello`, `supabase secrets --env-file x set` and `supabase db --jobs 2 push` are the
+deploy and the database change they run as, where the value of a flag off the list used to be
+read as the subcommand. A dry run and a request for help are judged as before.
+
+**A connected service's own confirmation is declined while you sleep** (#5968). A connector can
+stop in the middle of a call and ask for a confirmation in a dialog of its own (Claude Code's
+`Elicitation` event), which is no permission prompt, so nothing above answered it and the session
+sat on it until morning. In a session working overnight, and only while the sleep record reads
+asleep, the mod's hook at `classic.Elicitation` declines it at once. It never accepts one. By
+day, in a session that is not one of the night's workers, and whenever the sleep record cannot be
+read, it answers nothing and the dialog appears as before. The event names the service and not
+the tool, so the hook matches it to the connector calls open at that moment: with one call open
+to that service it names the tool; with two or more it names each and says it is not known which;
+with none it names the service alone. It never picks one. The call that asked, a subagent's
+included, gets a line on its own result saying the confirmation was declined, that the call did
+not run, not to send it again tonight, not to do the same thing another way, and to go on with
+other work; with no call open to the service the line goes to every connector call that is open,
+or to the main conversation's next tool result. What the service asked (its message, the form it
+sent, its address) is never copied: not to that line, the note, the report or a log, since it can
+hold a statement or a person's data. The night's notes get a `confirmation` note holding the
+service, the tool names, the session, its folder and the time, and the report lists it under
+Needs a look. If the note cannot be written the confirmation is still declined and the session
+is told to say so in its last message. If the hook is cut or throws once the session is known to
+be a worker, its catch declines. A dialog already open when you go to sleep is not closed (the
+hook runs when a dialog is raised), and no real connector's confirmation has been declined at
+night yet: the proof is a stand in server in a scratch home, so the first real one is the last
+check.
+
 **A database change that deletes data waits for you** (your decision of 2026-12-30, #5964, which
 replaced your answer of 2026-12-29 on the same issue). A `supabase db push` or `supabase migration
 up` is no longer counted as a deploy, so it runs in a repository listed `mergeOnly` as well as one
@@ -26212,11 +26276,11 @@ is refused too, naming the value and saying to `cd` to the folder and leave the 
 the same flag would be refused again. Only a push with something else in its command (another
 command, a pipe, a redirection, a program that starts the client, a shell variable) is told it is
 not the whole of its command. By day each of the three is asked about in the same words. `--dry-run` after a
-bare `--` is no flag, so that push is a real one. A flag of the client that takes a value
-(`--profile`, `--workdir`, `-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a
-test holds the guard's copy in `nobuild.ts` to) takes the word after it, so `supabase --profile x
-migration up` is counted as the database change it is, and a `--dry-run` or `--help` that is such
-a flag's value is neither a dry run nor a request for help. `supabase migrations up` is counted
+bare `--` is no flag, so that push is a real one. The words of a command are read both ways at each
+flag, as above, so `supabase --profile x migration up` is counted as the database change it is. A
+`--dry-run` or `--help` that is the value of a flag known to take one (`--profile`, `--workdir`,
+`-o` and the rest of `SUPABASE_VALUED` in `db-write-calls.py`, which a test holds the guard's copy
+in `nobuild.ts` to) is neither a dry run nor a request for help. `supabase migrations up` is counted
 as `migration up` is, and a client fetched at a named version (`npx supabase@latest`, `npx --yes`,
 `bunx`, `pnpm dlx`) is the client: each language has one rule for the name of a fetched package,
 and `tests/database-change-cases.ts` in the mod is run through both. The guard reads `pnpx` as it
@@ -26556,7 +26620,8 @@ and is rebuilt after every note, so it is there however the night ends. At wake 
 done is read from GitHub (merged pull requests and closed issues) and checked against what the
 sessions noted, with any disagreement flagged. Above that comes Needs a look (anything outward,
 anything that could not be checked, any session or claim that went quiet without saying why, any
-limit that reached 100%, and any lasting save held for you),
+limit that reached 100%, any lasting save held for you, and any confirmation a connected service
+asked for on its own, which sleep mode declined, #5968),
 then Questions for you; below it Parked and failed, Proposed issues, Proposed lessons, Progress
 toward goals, Findings, and Limits and usage (each wait on a limit, the usage readings and paid
 usage). Its header says which sessions had no goal, and so did no work, and each worker's row at the

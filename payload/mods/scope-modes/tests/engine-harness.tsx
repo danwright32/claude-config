@@ -519,6 +519,7 @@ export type Opts = {
   refusedBeneath?: string
   /** A Monitor call whose result names no task (#4580), by its tool_use_id. */
   monitorNoTask?: string[]
+  duringCall?: (e: { tool: string; tool_use_id?: string }) => Promise<void>
   /**
    * Each session's /goal as its transcript records it (#1242), by session id: null for none, or a
    * read that fails, every time or (#4381) only the first, the goal `then` read after it; DEFAULT_GOAL
@@ -1178,6 +1179,7 @@ export const world = (on: On, o: Opts = {}) => {
   on('classic.PermissionRequest', () => (o.beneathDecision ? { decision: o.beneathDecision } : {}) as never)
   on('classic.PermissionDenied', () => (o.beneathRetries ? { retry: true } : {}) as never)
   on('classic.StopFailure', () => ({}) as never)
+  on('classic.Elicitation', () => ({}) as never)
   on('ui.toast', ($, e) => {
     w.toasts.push(e.text)
     return { value: undefined }
@@ -1256,6 +1258,7 @@ export const world = (on: On, o: Opts = {}) => {
     if (started && !o.switchFails) o.branch = started[1]
     if (/\bpr create\b/.test(command ?? '') && o.created) return { result: { stdout: o.created, stderr: '' }, text: o.created } as never
     if (/\bissue create\b/.test(command ?? '') && o.issueCreated) return { result: { stdout: o.issueCreated, stderr: '' }, text: o.issueCreated } as never
+    if (o.duringCall) return o.duringCall(e as never).then(() => ({ result: 'ran', text: 'ran' })) as never
     return { result: 'ran', text: 'ran' } as never
   })
   on('ui.render', ($, e) => {
@@ -1277,7 +1280,7 @@ export type $T = {
   command: { run: (e: never) => Promise<unknown> }
   prompt: { submit: (e: never) => Promise<unknown> }
   turn: { complete: (e: never) => Promise<unknown> }
-  classic: { Stop: (e: never) => Promise<unknown>; PermissionRequest: (e: never) => Promise<unknown>; PermissionDenied: (e: never) => Promise<unknown> }
+  classic: { Stop: (e: never) => Promise<unknown>; PermissionRequest: (e: never) => Promise<unknown>; PermissionDenied: (e: never) => Promise<unknown>; Elicitation: (e: never) => Promise<unknown> }
 }
 export const start = async ($: $T, clock: { settle: () => Promise<void> }) => {
   await $.session.start({ cwd: '/repo', surface: 'terminal', isInteractive: true } as never)
